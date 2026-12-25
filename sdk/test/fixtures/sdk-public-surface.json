@@ -1665,6 +1665,7 @@
       "ConfigAffectedPaths",
       "ConfigKeyDescription",
       "ConfigLintResult",
+      "ConfigLintRule",
       "ConfigLintRuleDescriptor",
       "ConfigLintRuleId",
       "ConfigLintViolation",

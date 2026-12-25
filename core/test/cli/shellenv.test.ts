@@ -853,6 +853,60 @@ describe("record-backed shellenv", () => {
     expect(expected).toEqual({ owned: true });
     expect(shellenvBinDir(root)).toBe(alias);
   });
+  test("accepts the pending candidate an interrupted update published (#2090)", async () => {
+    await using fixture = await installFixture();
+    const { root, custom, record, paths } = fixture;
+    const candidate = "candidate executable v2";
+    const pending = {
+      sha256: new Bun.CryptoHasher("sha256").update(candidate).digest("hex"),
+      size: candidate.length,
+      releaseVersion: "4.3.0",
+    };
+    const withPending = {
+      ...record,
+      data: { ...record.data, executable: { ...record.data.executable, pending } },
+    };
+    await writeFile(paths.installRecordFile, JSON.stringify(withPending));
+    // Interrupted before publication: the installed binary still owns.
+    expect(shellenvBinDir(root)).toBe(custom);
+    // Interrupted after publication, before refresh: the candidate owns.
+    await writeFile(record.data.executable.path, candidate);
+    expect(shellenvBinDir(root)).toBe(custom);
+    // A digest/size pair split across candidates proves nothing.
+    await writeFile(
+      paths.installRecordFile,
+      JSON.stringify({
+        ...withPending,
+        data: {
+          ...withPending.data,
+          executable: {
+            ...withPending.data.executable,
+            pending: { ...pending, size: record.data.executable.size },
+          },
+        },
+      }),
+    );
+    expect(() => shellenvBinDir(root)).toThrow(
+      expect.objectContaining({
+        _tag: "InstallRecordError",
+        detail: expect.stringContaining("size-mismatch"),
+      }),
+    );
+    // A malformed pending entry is a schema failure, as in the engine.
+    await writeFile(
+      paths.installRecordFile,
+      JSON.stringify({
+        ...withPending,
+        data: {
+          ...withPending.data,
+          executable: { ...withPending.data.executable, pending: { ...pending, extra: true } },
+        },
+      }),
+    );
+    expect(() => shellenvBinDir(root)).toThrow(
+      expect.objectContaining({ _tag: "InstallRecordError", reason: "schema" }),
+    );
+  });
   test("agrees with the engine ownership predicate for owned and every rejection verdict", async () => {
     for (const reason of ["owned", "not-regular-file", "digest-mismatch", "size-mismatch"] as const) {
       await using fixture = await installFixture();

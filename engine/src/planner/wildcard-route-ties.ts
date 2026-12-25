@@ -1,6 +1,7 @@
 import type { NormalizedRoute } from "@lando/landofile/route-normalize";
 import {
   type AppPlanBase,
+  ConfigLintRule,
   type LandoCommandWarning,
   type RoutePlan,
   hostnamePatternsOverlap,
@@ -93,7 +94,7 @@ export const wildcardRouteTieIssues = (
     };
   };
   return wildcardRouteTies(plan).map(({ route, other, message, suggestion }) => ({
-    rule: "landofile.route",
+    rule: ConfigLintRule.LandofileRoute,
     reason: "wildcard-tie",
     severity: "warning",
     ...locate(route),

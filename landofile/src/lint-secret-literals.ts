@@ -1,5 +1,10 @@
 import { eligibleBindingPath, isPlainRecord, landofilePolicyPath } from "@lando/sdk/landofile";
-import { type ConfigLintViolation, LANDO_DOCS_URL, type ValidationIssuePath } from "@lando/sdk/schema";
+import {
+  ConfigLintRule,
+  type ConfigLintViolation,
+  LANDO_DOCS_URL,
+  type ValidationIssuePath,
+} from "@lando/sdk/schema";
 import {
   isPublicDefaultCredential,
   isSecretStructuralName,
@@ -164,7 +169,7 @@ const committedFindings = (file: SecretLiteralFile, state: GitFileState | undefi
     : file.literals.map((literal) =>
         attributeLintIssue(
           {
-            rule: "env.committed-secret-literal",
+            rule: ConfigLintRule.EnvCommittedSecretLiteral,
             reason: "committed-file",
             severity: "warning",
             path: literal.path,
@@ -191,7 +196,7 @@ const localFileFinding = (file: SecretLiteralFile, state: GitFileState | undefin
   return [
     attributeLintIssue(
       {
-        rule: "env.committed-secret-literal",
+        rule: ConfigLintRule.EnvCommittedSecretLiteral,
         reason: warning.reason,
         severity: "warning",
         path: first.path,

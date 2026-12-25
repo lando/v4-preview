@@ -1,12 +1,14 @@
 import { LandofileValidationError, NotImplementedError } from "@lando/sdk/errors";
 import type { AuthoredValueRefusal } from "@lando/sdk/landofile/execution-sites";
-import { formatValidationIssuePath } from "@lando/sdk/schema";
+import { ConfigLintRule, formatValidationIssuePath } from "@lando/sdk/schema";
 import type { LandofileLoadSource } from "./load-expression-file.ts";
 
 type RefusalSource = Pick<LandofileLoadSource, "sourcePath" | "layer">;
 
 type ConfigPath = ReadonlyArray<string | number>;
-type SiteRule = "unsupported-expression" | "unsupported-secret-reference";
+type SiteRule =
+  | typeof ConfigLintRule.UnsupportedExpression
+  | typeof ConfigLintRule.UnsupportedSecretReference;
 
 interface Refusal {
   readonly path: ConfigPath;
@@ -31,7 +33,7 @@ export const expressionRefusal = (
   text: {
     readonly message: string;
     readonly suggestion: string;
-    readonly rule: "unsupported-expression" | undefined;
+    readonly rule: typeof ConfigLintRule.UnsupportedExpression | undefined;
   },
 ) =>
   refusal(source, {
@@ -55,7 +57,7 @@ const siteRefusal = (
 /** The refusal for an authored form the load walk never expands, such as a mapping-key expression. */
 export const unsupportedFormRefusal = (source: LandofileLoadSource, path: ConfigPath, description: string) =>
   siteRefusal(source, path, {
-    rule: "unsupported-expression",
+    rule: ConfigLintRule.UnsupportedExpression,
     message: `${description} are not supported at ${path.join(".")}.`,
     suggestion:
       "Use {{ env.NAME }} for host values, $${NAME} for literal shell text, or a supported deferred scope.",

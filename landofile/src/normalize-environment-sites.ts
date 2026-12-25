@@ -1,6 +1,6 @@
 import { LandofileValidationError } from "@lando/sdk/errors";
 import { normalizeEnvironmentSites as normalizeSites, valueOriginAt } from "@lando/sdk/landofile";
-import { ToolingEnvironment, type ValidationIssuePath } from "@lando/sdk/schema";
+import { ConfigLintRule, ToolingEnvironment, type ValidationIssuePath } from "@lando/sdk/schema";
 import { Result, Schema, SchemaIssue } from "effect";
 import type { LoadFailureRecorder } from "./load-failures.ts";
 import type { PreparedOverlay } from "./pipeline/prepare.ts";
@@ -68,7 +68,7 @@ const canonicalEnvironmentError = (
     issues: landofileIssuesFromSchema(new SchemaIssue.Pointer(path, decoded.failure.issue), input.value).map(
       (issue) => ({
         ...issue,
-        rule: "landofile.validation" as const,
+        rule: ConfigLintRule.LandofileValidation,
         ...assignmentLocation(input, issue.path),
       }),
     ),

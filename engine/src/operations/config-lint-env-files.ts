@@ -6,7 +6,7 @@ import {
   overlapsUnavailable,
 } from "@lando/landofile/lint";
 import { provenanceOf } from "@lando/landofile/provenance";
-import type { ConfigLintViolation, LoadScopedLandofile } from "@lando/sdk/schema";
+import { ConfigLintRule, type ConfigLintViolation, type LoadScopedLandofile } from "@lando/sdk/schema";
 import type { FileSystem } from "@lando/sdk/services";
 import { Cache, type Context, Effect, Result } from "effect";
 
@@ -55,7 +55,7 @@ export const lintEnvFiles = Effect.fnUntraced(function* (
       const source = resolve(dirname(file), authoredPath);
       const attributed = attributeEffectiveLintIssue(
         authored,
-        { rule: "env-file.read", path, message: "" },
+        { rule: ConfigLintRule.EnvFileRead, path, message: "" },
         provenance,
       );
       const content =
@@ -72,7 +72,7 @@ export const lintEnvFiles = Effect.fnUntraced(function* (
       if (!parsed.ok) {
         findings.push({
           ...attributed,
-          rule: "env-file.syntax",
+          rule: ConfigLintRule.EnvFileSyntax,
           message: `Invalid env file entry at ${source}:${parsed.issue.line}: ${parsed.issue.message}`,
           ...(parsed.issue.suggestion === undefined ? {} : { suggestion: parsed.issue.suggestion }),
         });
@@ -81,7 +81,7 @@ export const lintEnvFiles = Effect.fnUntraced(function* (
       for (const warning of parsed.warnings) {
         findings.push({
           ...attributed,
-          rule: "env-file.literal",
+          rule: ConfigLintRule.EnvFileLiteral,
           severity: "warning",
           message: `${source}:${warning.line}: ${warning.message}`,
           suggestion: warning.suggestion,

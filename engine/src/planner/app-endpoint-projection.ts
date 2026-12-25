@@ -1,6 +1,6 @@
 import type { LandofileProvenance } from "@lando/landofile/provenance";
 import { selectAppFeatureServices } from "@lando/sdk/app-features";
-import type { LandofileShape, PluginManifest } from "@lando/sdk/schema";
+import { ConfigLintRule, type LandofileShape, type PluginManifest } from "@lando/sdk/schema";
 import type { PluginRegistry } from "@lando/sdk/services";
 import { type Context, Effect, Result } from "effect";
 import {
@@ -30,7 +30,7 @@ export const declareAppEndpoints = Effect.fnUntraced(function* (input: {
   const allNames = [...input.rows.keys()];
   const record = (error: unknown) => {
     const reasons = appFeatureError(input.appRoot, error).issues.map((issue) =>
-      attributePlannerIssue(input.provenance, { ...issue, rule: "landofile.service" }),
+      attributePlannerIssue(input.provenance, { ...issue, rule: ConfigLintRule.LandofileService }),
     );
     issues.push(...reasons);
     return reasons;

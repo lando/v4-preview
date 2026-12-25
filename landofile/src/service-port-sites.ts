@@ -2,7 +2,7 @@ import { LandofileValidationError } from "@lando/sdk/errors";
 import { expressionScopeMembers } from "@lando/sdk/expressions";
 import { isPlainRecord } from "@lando/sdk/landofile";
 import { servicePortRefusal } from "@lando/sdk/landofile/execution-sites";
-import type { ParsedPendingSite, ValidationIssueSource } from "@lando/sdk/schema";
+import { ConfigLintRule, type ParsedPendingSite, type ValidationIssueSource } from "@lando/sdk/schema";
 
 export const servicePortSiteError = (source: ValidationIssueSource, reason: "host-readiness") => {
   const { message, suggestion } = servicePortRefusal(reason);
@@ -10,7 +10,7 @@ export const servicePortSiteError = (source: ValidationIssueSource, reason: "hos
     file: "file" in source ? source.file : "<landofile>",
     message,
     remediation: suggestion,
-    issues: [{ path: source.path, source, rule: "unsupported-expression", message, suggestion }],
+    issues: [{ path: source.path, source, rule: ConfigLintRule.UnsupportedExpression, message, suggestion }],
   });
 };
 

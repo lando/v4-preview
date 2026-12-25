@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import type { ConfigLintViolation } from "@lando/sdk/schema";
+import { ConfigLintRule, type ConfigLintViolation } from "@lando/sdk/schema";
 import type { Effect } from "effect";
 import { LANDOFILE_LAYER_POSITIONS } from "./layers.ts";
 import type { finalizeLandofile } from "./pipeline/finalize.ts";
@@ -61,7 +61,7 @@ export const loadFailureViolation = (
       ?.layer ??
     "canonical";
   return {
-    rule: "landofile.load",
+    rule: ConfigLintRule.LandofileLoad,
     reason: error._tag,
     severity: "error",
     path,

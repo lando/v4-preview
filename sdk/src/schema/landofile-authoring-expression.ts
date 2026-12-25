@@ -1,5 +1,4 @@
 import { Effect, Result, Schema, SchemaIssue, SchemaTransformation } from "effect";
-
 import { admitExpression, landofileFragmentPolicy } from "../expressions/admission.ts";
 import { ExpressionValueKind } from "../expressions/analysis.ts";
 import { ExpressionTemplate } from "../expressions/ast.ts";
@@ -15,6 +14,7 @@ import {
   secretCompositeTemplatePattern,
   wholeTagPattern,
 } from "./authoring-text-pattern.ts";
+import { ConfigLintRule } from "./config-lint-rules.ts";
 
 // ==== Parsed authoring expressions retain source without resolving values.
 // The published name for the expression value kinds, as an authoring site requires them.
@@ -140,9 +140,9 @@ export const authoringExpressionSlot = (
             const { message, suggestion } = expressionCauseText(cause);
             const reason =
               cause._tag === "ShellParameter"
-                ? "unsupported-expression"
+                ? ConfigLintRule.UnsupportedExpression
                 : cause._tag === "SecretNotAdmitted"
-                  ? "unsupported-secret-reference"
+                  ? ConfigLintRule.UnsupportedSecretReference
                   : undefined;
             return fail(message, {
               [EXPRESSION_CAUSE]: JSON.stringify(cause),

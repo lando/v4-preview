@@ -1,6 +1,7 @@
 import { LandofileValidationError } from "@lando/sdk/errors";
 import type { ExpressionTemplate } from "@lando/sdk/expressions";
 import { routeReadRefusal } from "@lando/sdk/landofile/execution-sites";
+import { ConfigLintRule } from "@lando/sdk/schema";
 
 /** Load admission for public service URL reads at one authored value site. */
 export const routeUrlSiteError = (
@@ -15,6 +16,6 @@ export const routeUrlSiteError = (
     file: source.file,
     message,
     remediation: suggestion,
-    issues: [{ path: source.path, message, rule: "unsupported-expression", suggestion, source }],
+    issues: [{ path: source.path, message, rule: ConfigLintRule.UnsupportedExpression, suggestion, source }],
   });
 };

@@ -8,6 +8,31 @@ import { Effect, Option, Schema, Stream } from "effect";
 import { writeFileAtomicViaRename } from "../cache/atomic";
 
 const Sha256 = Schema.String.pipe(Schema.check(Schema.isPattern(/^[0-9a-f]{64}$/)));
+const ByteSize = Schema.Number.pipe(
+  Schema.check(Schema.isInt()),
+  Schema.check(Schema.isGreaterThanOrEqualTo(0)),
+);
+
+/**
+ * The candidate a self-update is about to publish, recorded in the record
+ * itself before the binary swap (#2090). Keeping it in the v1 record (rather
+ * than a sidecar file) makes recording it, accepting it, and clearing it on
+ * refresh one atomic rewrite under the record lock, and every record reader
+ * sees it without a second file to keep consistent or clean up. The cost is
+ * that a pre-#2090 binary rejects a record carrying `pending` as excess
+ * property; that state is transient (only between recording the candidate
+ * and the refresh that clears it, or after an interruption in that window),
+ * and the only binary that can roll back into it is the one that recorded
+ * it, which understands it. A manual downgrade to a pre-#2090 binary while
+ * `pending` is present fails closed with the installer remediation instead
+ * of adopting an unrecognized executable.
+ */
+const PendingInstallCandidate = Schema.Struct({
+  sha256: Sha256,
+  size: ByteSize,
+  releaseVersion: Schema.String,
+});
+export type PendingInstallCandidate = typeof PendingInstallCandidate.Type;
 
 export const InstallRecord = Schema.Struct({
   version: Schema.Literal(1),
@@ -15,10 +40,11 @@ export const InstallRecord = Schema.Struct({
     executable: Schema.Struct({
       path: Schema.String,
       sha256: Sha256,
-      size: Schema.Number.pipe(Schema.check(Schema.isInt()), Schema.check(Schema.isGreaterThanOrEqualTo(0))),
+      size: ByteSize,
       channel: Schema.String,
       platform: Schema.String,
       releaseVersion: Schema.optionalKey(Schema.String),
+      pending: Schema.optionalKey(PendingInstallCandidate),
     }),
     shellProfiles: Schema.Array(Schema.Struct({ path: Schema.String, blockSha256: Sha256 })),
   }),
@@ -91,6 +117,10 @@ export type InstallRecordOwnership =
     };
 
 // Four required arguments prevent callers from omitting the record, path, metadata, or content proof.
+// The digest/size pair must match one candidate whole: the installed
+// executable, or the pending candidate an interrupted self-update published
+// before it could refresh the record (#2090). A digest from one candidate
+// paired with the size of the other proves nothing.
 export const installRecordOwnsDestination = (
   record: InstallRecord,
   destination: string,
@@ -101,9 +131,13 @@ export const installRecordOwnsDestination = (
   if (resolve(executable.path) !== resolve(destination)) return { owned: false, reason: "path-mismatch" };
   if (!stat.isFile || stat.isSymbolicLink || stat.isDirectory)
     return { owned: false, reason: "not-regular-file" };
-  if (digest !== executable.sha256) return { owned: false, reason: "digest-mismatch" };
-  if (stat.size !== executable.size) return { owned: false, reason: "size-mismatch" };
-  return { owned: true };
+  const candidates = executable.pending === undefined ? [executable] : [executable, executable.pending];
+  if (candidates.some((candidate) => candidate.sha256 === digest && candidate.size === stat.size)) {
+    return { owned: true };
+  }
+  if (candidates.some((candidate) => candidate.sha256 === digest))
+    return { owned: false, reason: "size-mismatch" };
+  return { owned: false, reason: "digest-mismatch" };
 };
 
 export const readInstallRecord = Effect.fnUntraced(function* (

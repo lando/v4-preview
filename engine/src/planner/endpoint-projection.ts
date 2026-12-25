@@ -3,6 +3,7 @@ import type { NormalizedRoute } from "@lando/landofile/route-normalize";
 import { mapFailures } from "@lando/sdk/command-result";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import {
+  ConfigLintRule,
   type LandofileShape,
   type PluginManifest,
   type ProviderId,
@@ -47,7 +48,7 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
   const issues: PlannerIssue[] = [];
   const record = (error: LandofileValidationError) => {
     const reasons = error.issues.map((issue) =>
-      attributePlannerIssue(input.provenance, { ...issue, rule: "landofile.service" }),
+      attributePlannerIssue(input.provenance, { ...issue, rule: ConfigLintRule.LandofileService }),
     );
     issues.push(...reasons);
     return reasons;
@@ -244,7 +245,12 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
       });
       if (Result.isFailure(binding) && !reported.has(binding.failure)) {
         reported.add(binding.failure);
-        issues.push(attributePlannerIssue(input.provenance, { ...binding.failure, rule: "landofile.route" }));
+        issues.push(
+          attributePlannerIssue(input.provenance, {
+            ...binding.failure,
+            rule: ConfigLintRule.LandofileRoute,
+          }),
+        );
       }
     }
   }

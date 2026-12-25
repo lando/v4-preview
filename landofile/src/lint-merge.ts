@@ -1,5 +1,5 @@
 import { canonicalJson } from "@lando/sdk/digest";
-import type { ConfigLintViolation } from "@lando/sdk/schema";
+import { ConfigLintRule, type ConfigLintViolation } from "@lando/sdk/schema";
 
 export const mergeLintFindings = (
   findings: ReadonlyArray<ConfigLintViolation>,
@@ -23,8 +23,8 @@ export const mergeLintFindings = (
 
 // Loading's refusals of an authored value; lint reworded the fragment decode's copy to match.
 const isValueRefusal = ({ rule, reason }: ConfigLintViolation) =>
-  rule === "landofile.load" &&
-  (reason === "unsupported-expression" || reason === "unsupported-secret-reference");
+  rule === ConfigLintRule.LandofileLoad &&
+  (reason === ConfigLintRule.UnsupportedExpression || reason === ConfigLintRule.UnsupportedSecretReference);
 
 /**
  * Merges lint findings. A fragment copy of a value refusal that matches no effective finding at its

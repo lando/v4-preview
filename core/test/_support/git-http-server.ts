@@ -3,6 +3,8 @@ export interface GitHttpRequest {
   readonly path: string;
   readonly protocol: string;
   readonly fetch: boolean;
+  /** Object ids named by `want` lines in a fetch request body. */
+  readonly wants: readonly string[];
 }
 
 export interface GitHttpServer {
@@ -35,6 +37,7 @@ export const startGitHttpServer = (
         path: url.pathname,
         protocol,
         fetch: upload.includes("command=fetch") || upload.includes("want "),
+        wants: [...upload.matchAll(/want ([0-9a-f]{40,64})\b/gu)].map((match) => match[1] ?? ""),
       });
       const segments = url.pathname.split("/");
       const repo = segments[1];

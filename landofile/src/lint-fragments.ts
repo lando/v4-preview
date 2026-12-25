@@ -1,7 +1,11 @@
 import { containsExpressionOpener } from "@lando/sdk/expressions";
 import { isPlainRecord } from "@lando/sdk/landofile";
 import { decideAuthoredValue, includeEntryPath } from "@lando/sdk/landofile/execution-sites";
-import { type ConfigLintViolation, LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
+import {
+  ConfigLintRule,
+  type ConfigLintViolation,
+  LandofileAuthoringFragmentNative,
+} from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 import { analyzeComposeDispositions, analyzeComposeRejections } from "./compose/rejections.ts";
 import { authoredStrings } from "./lint-authored-literals.ts";
@@ -24,7 +28,7 @@ import { valueAtPath } from "./validation-suggestions.ts";
 const refusalViolation = (
   finding: ReturnType<typeof scanToolingForUnsupported>[number],
 ): ConfigLintViolation => ({
-  rule: "landofile.load",
+  rule: ConfigLintRule.LandofileLoad,
   reason: "NotImplementedError",
   severity: "error",
   path: finding.path,
@@ -101,8 +105,8 @@ const expressionFinding = (
   if (
     issue.kind === "unexpected" ||
     (issue.reason !== undefined &&
-      issue.reason !== "unsupported-expression" &&
-      issue.reason !== "unsupported-secret-reference")
+      issue.reason !== ConfigLintRule.UnsupportedExpression &&
+      issue.reason !== ConfigLintRule.UnsupportedSecretReference)
   )
     return issue;
   const value = valueAtPath(source.document, issue.path);
@@ -126,7 +130,7 @@ const expressionFinding = (
   ).issues;
   if (loaded === undefined) return issue;
   const finding = loadIssueFinding(loaded);
-  return { ...finding, rule: finding.rule ?? "landofile.validation", severity: "error" };
+  return { ...finding, rule: finding.rule ?? ConfigLintRule.LandofileValidation, severity: "error" };
 };
 
 // Selection can skip a whole subtree. Check admission without executing helpers,
@@ -149,7 +153,7 @@ const variantExpressions = (source: SourceDocument): ConfigLintViolation[] => {
         if (expression.kind === "Call" && expression.callee === "import" && !acceptsImport(path))
           issues.push({
             path,
-            rule: "landofile.load",
+            rule: ConfigLintRule.LandofileLoad,
             severity: "error",
             reason: "LandofileImportRefMisuseError",
             message: "import() is not accepted here.",
@@ -161,7 +165,7 @@ const variantExpressions = (source: SourceDocument): ConfigLintViolation[] => {
     if (refusal.reason === "deferred-scope") {
       issues.push({
         path,
-        rule: "landofile.load",
+        rule: ConfigLintRule.LandofileLoad,
         reason: "NotImplementedError",
         severity: "error",
         message: refusal.message,
@@ -172,7 +176,11 @@ const variantExpressions = (source: SourceDocument): ConfigLintViolation[] => {
     const [issue] = refusedValueError({ sourcePath: source.file, layer: source.layer }, path, refusal).issues;
     if (issue) {
       const finding = loadIssueFinding(issue);
-      issues.push({ ...finding, rule: finding.rule ?? "landofile.validation", severity: "error" });
+      issues.push({
+        ...finding,
+        rule: finding.rule ?? ConfigLintRule.LandofileValidation,
+        severity: "error",
+      });
     }
   }
   return issues;

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { InstallOwnershipError } from "@lando/engine/install/owned-executable";
+import { InstallOwnershipError, resolveOwnedExecutable } from "@lando/engine/install/owned-executable";
 import {
   type UpdateChecksumSignatureVerifier,
   UpdateLaunchProbeError,
@@ -973,6 +973,15 @@ describe("update signed manifest", () => {
     expect(replacement?.manualFallback).toContain("lando4.exe.bak");
     expect(replacement?.stagedBinaryPath).not.toBe(executablePath);
     expect(await readFile(replacement?.stagedBinaryPath ?? "", "utf8")).toBe("new-windows-binary");
+    // The candidate is recorded before the deferred swap (#2090), while the
+    // record still names the running binary as current.
+    const record = await Bun.file(join(root, "install", "record.json")).json();
+    expect(record.data.executable.sha256).toBe(sha256(textBytes("old-binary")));
+    expect(record.data.executable.pending).toEqual({
+      sha256: binarySha,
+      size: binaryBytes.byteLength,
+      releaseVersion: "4.4.0",
+    });
   });
 
   test("Windows self-update reports manual fallback instructions when replacement scheduling fails", async () => {
@@ -1033,6 +1042,17 @@ describe("update signed manifest", () => {
     if (failure instanceof UpdatePermissionError) {
       expect(failure.remediation).toContain(stagedBinaryPath);
     }
+    // The candidate stays recorded (#2090), so following the manual
+    // fallback leaves a binary the record owns instead of a stale digest.
+    await rename(stagedBinaryPath, executablePath);
+    const owned = await Effect.runPromise(
+      resolveOwnedExecutable({
+        recordFile: join(root, "install", "record.json"),
+        platform: "win32",
+        destination: executablePath,
+      }),
+    );
+    expect(owned.sha256).toBe(binarySha);
   });
 
   test("Windows batch delegates every replacement to the locked helper and honors failure", () => {

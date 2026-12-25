@@ -204,7 +204,7 @@ If you are looking for a public surface or policy:
 | Project host approval for host code and host exposure | 07 | §7.9 |
 | Include-entry failure paths and declaring-file attribution | 07 | §7.7.2 |
 | Schema and generated-reference publication, build and environment input parity, encoded decoding-default metadata, indexed endpoint diagnostics, resolved `kind` encoding, and shared provider-free route listener derivation | 07 | §7.8 |
-| Shared resolved-Landofile validation, open diagnostic reasons, env/build repairs, and the generated lint rule reference | 07 + 08 | §7.3.1 + §7.8 + §8.2.1 + §8.11.1 |
+| Shared resolved-Landofile validation, open diagnostic reasons, env/build repairs, the `ConfigLintRule` constants export, and the generated lint rule reference | 07 + 08 | §7.3.1 + §7.8 + §8.2.1 + §8.11.1 |
 | Committed credential lint (`env.committed-secret-literal`), its git file-state port, public credential exclusions, and the docs-site root for remediation links | 03 + 07 | §3.7 + §7.8 |
 | Bare Compose variable lint (`landofile.literal-shell-parameter`) at environment values and service name and path fields, source coordinates, and quoted whole-value repairs | 07 | §7.8 |
 | Canonical authored key spelling, cross-service defaults, and unreleased spelling removals | 06 + 07 + 16 | §6.2 + §7.4–§7.6 + §7.8 + §18.1 |
@@ -324,8 +324,8 @@ If you are looking for a public surface or policy:
 | Boundary gate policy | 13 | §13.8 |
 | Provider-neutral vocabulary, forbidden dependencies, acceptance, glossary | 14 | §15 |
 | Release pipeline, codegen ownership, and embedded assets | 15 | §17.1 + §17.3 |
-| Paired Tomcat image/config maintenance, offline catalog generation, stock freshness canary, and automation and main CI failure reporting | 15 | §17.2 |
-| Signing, supply chain, update, and installation | 15 | §17.4 + §17.7 |
+| Paired Tomcat image/config maintenance, WP-CLI pin maintenance (newest stable, gated on every supported PHP line), Toolbox image maintenance (Debian 12 family, `linux/amd64` + `linux/arm64` index digest), offline catalog generation, stock freshness canary, and automation and main CI failure reporting | 15 | §17.2 |
+| Signing, supply chain, update (including the pending-candidate ownership invariant and pre-change excess-property rejection), and installation | 15 | §17.4 + §17.6.2 + §17.7 |
 | Release workflow and shipping criteria | 15 | §17.8 + §17.9 |
 | Unreleased endpoint/filter `kind` vocabulary, declaration wire form, applied/cache bumps, and authored spelling removals; unreleased provider applied-state contract changes for newer-format protection; `HealthcheckTargetUnsupportedError.probeRole`, `mapStreamCause`, `resolveRedactedObjectKey`, `collectSensitiveInputTokens`, `ExecutableCommandFlagSpec.sensitive`/`ExecutableCommandArgSpec.sensitive`, and retirement of the public `HealthcheckRunner` tag and test contract | 16 | §18.1 |
 | Deprecation schema, service, event, and surface matrix | 16 | §18.2 + §18.5 |

@@ -40,7 +40,7 @@ gpg --homedir <installer-trust-root> --verify SHA256SUMS.asc SHA256SUMS
 
 Only a verified binary gets installed. It lands at `${LANDO_INSTALL_DIR:-<userDataRoot>/bin}/lando`, creating the directory if it does not exist. The data root is `~/.local/share/lando` on Linux (or `$XDG_DATA_HOME/lando`) and `~/Library/Application Support/Lando` on macOS.
 
-The installer refuses to overwrite a `lando` it did not install. It replaces an existing file only when the install record at `<userDataRoot>/install/record.json` names that path and the file still matches the recorded size and SHA-256. A symlink or an unrecorded binary at the destination stops the install with a message asking you to back it up or set `LANDO_INSTALL_DIR`.
+The installer refuses to overwrite a `lando` it did not install. It replaces an existing file only when the install record at `<userDataRoot>/install/record.json` names that path and the file still matches the recorded size and SHA-256, or the size and SHA-256 of the pending candidate an interrupted `lando update` published before it could refresh the record. A symlink or an unrecorded binary at the destination stops the install with a message asking you to back it up or set `LANDO_INSTALL_DIR`.
 
 ## Finish on PATH and run setup
 

@@ -85,7 +85,12 @@ export { parseShortVolume } from "./compose-volumes.ts";
 export * from "./config.ts";
 export * from "./config-key.ts";
 export * from "./config-lint.ts";
-export { CONFIG_LINT_RULES, ConfigLintRuleDescriptor, ConfigLintRuleId } from "./config-lint-rules.ts";
+export {
+  CONFIG_LINT_RULES,
+  ConfigLintRule,
+  ConfigLintRuleDescriptor,
+  ConfigLintRuleId,
+} from "./config-lint-rules.ts";
 export * from "./config-translate.ts";
 export * from "./config-view.ts";
 export * from "./container-destination.ts";

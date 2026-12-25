@@ -1,12 +1,17 @@
 import { isLandofileOverride, isPlainRecord } from "@lando/sdk/landofile";
-import type { ConfigLintViolation, ValidationIssue, ValidationIssuePath } from "@lando/sdk/schema";
+import {
+  ConfigLintRule,
+  type ConfigLintViolation,
+  type ValidationIssue,
+  type ValidationIssuePath,
+} from "@lando/sdk/schema";
 import type { SchemaIssue } from "effect";
 import { Predicate } from "effect";
 import type { ComposeDocumentPath, ComposeRejectionMatch } from "./compose/rejections.ts";
 import { landofileIssuesFromSchema } from "./validation-suggestions.ts";
 
 export const rejectionViolation = (match: ComposeRejectionMatch): ConfigLintViolation => ({
-  rule: "landofile.compose-rejection",
+  rule: ConfigLintRule.LandofileComposeRejection,
   severity: "error",
   path: match.path,
   message: `Compose key "${match.matrixPath}" is rejected: ${match.rationale}`,
@@ -90,7 +95,7 @@ export const violationsFromSchema = (
   covered: RejectionCoverage = { rejected: [], emptied: [] },
 ): readonly (ConfigLintViolation & Pick<ValidationIssue, "kind">)[] =>
   landofileIssuesFromSchema(issue, parsed)
-    .map((issue) => ({ ...issue, rule: "landofile.validation" as const, severity: "error" as const }))
+    .map((issue) => ({ ...issue, rule: ConfigLintRule.LandofileValidation, severity: "error" as const }))
     // Rejection analysis belongs to a single source document, not the merged effective value.
     .filter(
       (violation) =>

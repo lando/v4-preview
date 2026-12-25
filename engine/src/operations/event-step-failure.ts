@@ -12,6 +12,7 @@ import {
   ToolingStepSelectorUnavailableError,
   causeMessage,
 } from "@lando/sdk/errors";
+import { ConfigLintRule } from "@lando/sdk/schema";
 import { Predicate } from "effect";
 import { approveStepAdvice } from "../commands/event-command-policy.ts";
 import { markInvocationRefusal, preserveInvocationRefusal } from "../tooling/event-errors.ts";
@@ -139,7 +140,7 @@ export const eventStepFailure = (
       remediation: error.remediation,
       issues: [
         {
-          rule: "landofile.tooling",
+          rule: ConfigLintRule.LandofileTooling,
           reason: "applied-state-newer",
           path,
           ...(step.source === "host"

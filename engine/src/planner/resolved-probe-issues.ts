@@ -2,6 +2,7 @@ import type { LandofileProvenance } from "@lando/landofile/provenance";
 import { probeTargetIsBlocked } from "@lando/landofile/validation";
 import {
   ComposeDurationSecondsField,
+  ConfigLintRule,
   type ServiceConfig,
   ServiceName,
   type ValidationIssuePath,
@@ -72,7 +73,11 @@ const healthcheckDurationIssues = (input: {
     const lowered = nativeHealthcheckDurationNs(seconds);
     if (Result.isSuccess(lowered) || input.isBlocked(path)) return [];
     const subject = `Service ${input.service} healthcheck ${field} of ${numberText(seconds)} seconds`;
-    const issue = { path, rule: "landofile.healthcheck", reason: "duration-out-of-range" } as const;
+    const issue = {
+      path,
+      rule: ConfigLintRule.LandofileHealthcheck,
+      reason: "duration-out-of-range",
+    } as const;
     switch (lowered.failure) {
       case "below-minimum":
         return [
@@ -122,7 +127,10 @@ export const resolvedProbeIssues = (input: {
     if (invalid !== undefined)
       issues.push({
         path: probePath,
-        rule: `${role}.execution-target`,
+        rule:
+          role === "healthcheck"
+            ? ConfigLintRule.HealthcheckExecutionTarget
+            : ConfigLintRule.ReadinessExecutionTarget,
         message: invalid.message,
         suggestion: invalid.remediation,
       });

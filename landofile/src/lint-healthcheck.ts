@@ -1,5 +1,5 @@
 import { isPlainRecord, valueOriginAt } from "@lando/sdk/landofile";
-import type { ConfigLintViolation, ValidationIssue } from "@lando/sdk/schema";
+import { ConfigLintRule, type ConfigLintViolation, type ValidationIssue } from "@lando/sdk/schema";
 import { type LoadUnavailableSite, overlapsUnavailable } from "./lint-diagnostic.ts";
 import { attributeLintIssue } from "./lint-source.ts";
 import type { AuthoredDocument } from "./provenance.ts";
@@ -48,7 +48,10 @@ function* probeFindings(
         ["CMD", "CMD-SHELL", "NONE"].includes(healthcheck[0])
       ) {
         yield {
-          rule: `${role}.bare-compose-marker`,
+          rule:
+            role === "healthcheck"
+              ? ConfigLintRule.HealthcheckBareComposeMarker
+              : ConfigLintRule.ReadinessBareComposeMarker,
           severity: "warning",
           path,
           message: `A Compose test marker in bare ${role} argv is executed literally.`,
@@ -59,7 +62,10 @@ function* probeFindings(
       if (!isPlainRecord(healthcheck)) continue;
       const lando = LANDO_FIELDS.filter((field) => Object.hasOwn(healthcheck, field));
       const compose = COMPOSE_FIELDS.filter((field) => Object.hasOwn(healthcheck, field));
-      const rule = `${role}.mixed-dialects` as const;
+      const rule =
+        role === "healthcheck"
+          ? ConfigLintRule.HealthcheckMixedDialects
+          : ConfigLintRule.ReadinessMixedDialects;
       if (severity === "error") {
         for (const field of compose) {
           const fieldPath = [...path, field];

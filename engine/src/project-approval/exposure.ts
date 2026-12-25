@@ -6,6 +6,7 @@ import { mapFailures } from "@lando/sdk/command-result";
 import type { HostApprovalRequiredError, LandofileValidationError } from "@lando/sdk/errors";
 import {
   type AppPlanBase,
+  ConfigLintRule,
   type ConfigLintViolation,
   type LoadScopedLandofile,
   effectiveReadiness,
@@ -256,7 +257,7 @@ export const lintProjectHostAccess = Effect.fnUntraced(function* (
   );
   const report = (finding: Pick<ConfigLintViolation, "reason" | "path" | "source" | "message">) =>
     attributeLintIssue(
-      { rule: "landofile.host-access", severity: "info", ...finding },
+      { rule: ConfigLintRule.LandofileHostAccess, severity: "info", ...finding },
       "effective",
       inventory.provenance.documents,
     );

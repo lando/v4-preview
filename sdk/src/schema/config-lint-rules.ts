@@ -639,6 +639,61 @@ export const CONFIG_LINT_RULES = {
   },
 } as const satisfies Readonly<Record<string, ConfigLintRuleDescriptor>>;
 
+/**
+ * Named constants for every catalog rule id, for producers and consumers that
+ * would otherwise hand-type the id. The `defineConfigLintRules` check fails
+ * typecheck when a catalog rule has no constant or a constant names no rule.
+ */
+const defineConfigLintRules = <const T extends Record<string, keyof typeof CONFIG_LINT_RULES>>(
+  rules: T & Record<Exclude<keyof typeof CONFIG_LINT_RULES, T[keyof T]>, never>,
+): T => rules;
+
+export const ConfigLintRule = defineConfigLintRules({
+  ScriptFrontMatter: "script.front-matter",
+  ScriptHostShell: "script.host-shell",
+  LandofileValidation: "landofile.validation",
+  LandofileComposeRejection: "landofile.compose-rejection",
+  LandofileLoad: "landofile.load",
+  LandofileExpression: "landofile.expression",
+  LandofileService: "landofile.service",
+  LandofileHostname: "landofile.hostname",
+  LandofileDnsName: "landofile.dns-name",
+  LandofileRoute: "landofile.route",
+  LandofileNetwork: "landofile.network",
+  ServiceProjectUser: "service.projectUser",
+  ServiceSettings: "service.settings",
+  ServicePhpEol: "service.php-eol",
+  ServicePhpunitEnv: "service.phpunit-env",
+  ServiceRailsDatabase: "service.rails-database",
+  ServiceFrameworkEnv: "service.framework-env",
+  ServiceSystemDatabase: "service.system-database",
+  LandofileCapability: "landofile.capability",
+  LandofileHealthcheck: "landofile.healthcheck",
+  LandofileReadiness: "landofile.readiness",
+  LandofileEvent: "landofile.event",
+  LandofileTooling: "landofile.tooling",
+  LandofileHostAccess: "landofile.host-access",
+  LandofileHostShell: "landofile.host-shell",
+  LandofileDiscovery: "landofile.discovery",
+  LandofileLiteralShellParameter: "landofile.literal-shell-parameter",
+  LandofileRecipeOption: "landofile.recipe-option",
+  LandofileLocalOverrideGit: "landofile.local-override-git",
+  RouterBindAddressGlobalOnly: "router.bind-address-global-only",
+  ServiceRouterTlsTermination: "service.router-tls-termination",
+  HealthcheckBareComposeMarker: "healthcheck.bare-compose-marker",
+  HealthcheckMixedDialects: "healthcheck.mixed-dialects",
+  HealthcheckExecutionTarget: "healthcheck.execution-target",
+  ReadinessBareComposeMarker: "readiness.bare-compose-marker",
+  ReadinessMixedDialects: "readiness.mixed-dialects",
+  ReadinessExecutionTarget: "readiness.execution-target",
+  EnvFileRead: "env-file.read",
+  EnvFileSyntax: "env-file.syntax",
+  EnvFileLiteral: "env-file.literal",
+  EnvCommittedSecretLiteral: "env.committed-secret-literal",
+  UnsupportedExpression: "unsupported-expression",
+  UnsupportedSecretReference: "unsupported-secret-reference",
+});
+
 export const ConfigLintRuleId = Schema.Union(
   Record.keys(CONFIG_LINT_RULES).map((id) =>
     Schema.Literal(id).annotate({ description: CONFIG_LINT_RULES[id].summary }),

@@ -11,7 +11,12 @@ import { recordUpdateOutcomeTelemetry, updateOutcomeFromError } from "@lando/tel
 import { scrubTelemetryValue } from "@lando/telemetry/redaction";
 import { Effect, Option } from "effect";
 import { withConfigRootResolution } from "../config/roots";
-import { refreshInstallRecord, resolveOwnedExecutable } from "../install/owned-executable.ts";
+import {
+  clearPendingInstallCandidate,
+  recordPendingInstallCandidate,
+  refreshInstallRecord,
+  resolveOwnedExecutable,
+} from "../install/owned-executable.ts";
 import { CORE_VERSION } from "../version";
 import { binarySwapFileSystem, swapBinary } from "./binary-swap.ts";
 import type { CoreReplacementPrecondition } from "./compatibility.ts";
@@ -251,6 +256,21 @@ const applyPosixSelfUpdate = ({
               platform: selfUpdate.platform,
               destination: executablePath,
             });
+            // Record the candidate before publication (#2090): dying after
+            // the swap but before the refresh then still leaves a binary
+            // the record owns, instead of a stale digest every later update
+            // or uninstall refuses.
+            const candidate = {
+              sha256: sha256Hex(binaryBytes),
+              size: binaryBytes.byteLength,
+              releaseVersion: attemptedVersion,
+            };
+            const pending = {
+              recordFile: selfUpdate.installRecordFile,
+              destination: executablePath,
+              candidate,
+            };
+            yield* recordPendingInstallCandidate(pending);
             yield* swapBinary(
               { executablePath, stagedBinaryPath: tempBinaryPath, backupPath },
               Effect.gen(function* () {
@@ -292,6 +312,14 @@ const applyPosixSelfUpdate = ({
                         cause,
                       }),
               },
+            ).pipe(
+              // A failed replacement restored the previous binary (or never
+              // published), so the candidate no longer needs recording.
+              // Best-effort: retaining it is safe, and clearing must never
+              // mask the replacement failure.
+              Effect.tapError(() =>
+                clearPendingInstallCandidate(pending).pipe(Effect.catch(() => Effect.void)),
+              ),
             );
           }),
         );
@@ -374,20 +402,36 @@ const applyWindowsSelfUpdate = Effect.fn("Update.applyWindowsSelfUpdate")(functi
   // that cleans up like write/probe failures (#2096).
   let schedulingAttempted = false;
   yield* guardCoreReplacement(
-    Effect.suspend(() => {
-      schedulingAttempted = true;
-      return selfUpdate.replaceWindows(replacementInput);
-    }).pipe(
-      mapFailures(
-        (cause) =>
-          new UpdatePermissionError({
-            message: `Failed to schedule Windows Lando replacement for ${executablePath}.`,
-            path: executablePath,
-            remediation: manualFallback,
-            cause,
-          }),
-      ),
-    ),
+    Effect.gen(function* () {
+      // Record the candidate before scheduling the deferred swap (#2090),
+      // so the helper, an interruption, and the manual fallback below all
+      // publish a binary the record already owns. It is deliberately not
+      // cleared when scheduling fails: the manual fallback moves the same
+      // staged candidate into place by hand.
+      yield* recordPendingInstallCandidate({
+        recordFile: selfUpdate.installRecordFile,
+        destination: executablePath,
+        candidate: {
+          sha256: sha256Hex(binaryBytes),
+          size: binaryBytes.byteLength,
+          releaseVersion: attemptedVersion,
+        },
+      });
+      yield* Effect.suspend(() => {
+        schedulingAttempted = true;
+        return selfUpdate.replaceWindows(replacementInput);
+      }).pipe(
+        mapFailures(
+          (cause) =>
+            new UpdatePermissionError({
+              message: `Failed to schedule Windows Lando replacement for ${executablePath}.`,
+              path: executablePath,
+              remediation: manualFallback,
+              cause,
+            }),
+        ),
+      );
+    }),
   ).pipe(Effect.tapError(() => (schedulingAttempted ? Effect.void : cleanupUpdateTempDir(tempDir))));
 });
 

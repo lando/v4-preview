@@ -1,6 +1,6 @@
 import { expressionScopeMembers } from "@lando/sdk/expressions";
 import type { ParsedPendingSite, ToolingTaskShape } from "@lando/sdk/schema";
-import { suggestionForUnknownKey } from "@lando/sdk/schema";
+import { ConfigLintRule, suggestionForUnknownKey } from "@lando/sdk/schema";
 import { rawPlacementRefused } from "./tooling-raw-placement.ts";
 
 export const toolingInvocationIssues = (task: ToolingTaskShape, sites: readonly ParsedPendingSite[]) =>
@@ -11,7 +11,7 @@ export const toolingInvocationIssues = (task: ToolingTaskShape, sites: readonly 
       readonly message: string;
       readonly suggestion: string;
       readonly reason: string;
-      readonly rule: "landofile.tooling";
+      readonly rule: typeof ConfigLintRule.LandofileTooling;
     }[] = [];
     for (const group of ["flags", "args"] as const) {
       const declared = Object.keys(task[group] ?? {});
@@ -20,7 +20,7 @@ export const toolingInvocationIssues = (task: ToolingTaskShape, sites: readonly 
         const suggestion = suggestionForUnknownKey(name, declared);
         issues.push({
           reason: "unknown-input-reference",
-          rule: "landofile.tooling",
+          rule: ConfigLintRule.LandofileTooling,
           path: site.path,
           source: site.source,
           message: `Unknown tooling input ${group}.${name}.`,
@@ -33,7 +33,7 @@ export const toolingInvocationIssues = (task: ToolingTaskShape, sites: readonly 
     if (Object.keys(task.flags ?? {}).length > 0 || Object.keys(task.args ?? {}).length > 0)
       issues.push({
         reason: "raw-with-declared-inputs",
-        rule: "landofile.tooling",
+        rule: ConfigLintRule.LandofileTooling,
         path: site.path,
         source: site.source,
         message: "raw is unavailable on tasks with declared flags or args.",
@@ -42,7 +42,7 @@ export const toolingInvocationIssues = (task: ToolingTaskShape, sites: readonly 
     else if (rawPlacementRefused(site, task))
       issues.push({
         reason: "raw-placement",
-        rule: "landofile.tooling",
+        rule: ConfigLintRule.LandofileTooling,
         path: site.path,
         source: site.source,
         message: "raw must occupy a whole unquoted argument word.",

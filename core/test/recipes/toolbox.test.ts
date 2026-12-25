@@ -14,10 +14,10 @@ describe("toolbox canonical recipe", () => {
     expect(Schema.decodeUnknownSync(RecipeManifest)(recipe.manifest).id).toBe("toolbox");
     expect(recipe.manifest.prompts).toEqual([]);
   });
-  test("renders exactly one lando service with a version-pinned image", () => {
+  test("renders exactly one lando service with a digest-pinned image", () => {
     const { fragment } = decomposeBuiltinRecipe("toolbox");
     expect(fragment).toMatchObject({ services: { toolbox: { type: "lando", image: TOOLBOX_IMAGE } } });
     expect(Object.keys(Reflect.get(Object(fragment), "services"))).toEqual(["toolbox"]);
-    expect(TOOLBOX_IMAGE).toMatch(/:[0-9][A-Za-z0-9_.-]*$/u);
+    expect(TOOLBOX_IMAGE).toMatch(/^debian:12\.\d+-slim@sha256:[a-f0-9]{64}$/u);
   });
 });

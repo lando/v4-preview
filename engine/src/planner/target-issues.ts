@@ -4,6 +4,7 @@ import { getLandofileValueSource } from "@lando/landofile/validation";
 import {
   type AppPlan,
   type AppPlanBase,
+  ConfigLintRule,
   type EventStep,
   type LandoCommandWarning,
   type LoadScopedLandofile,
@@ -118,7 +119,7 @@ const commandTargets = (manifests: readonly PluginManifest[]): TargetScope["comm
 const serviceIssue = (
   scope: TargetScope,
   target: {
-    readonly rule: "landofile.event" | "landofile.tooling";
+    readonly rule: typeof ConfigLintRule.LandofileEvent | typeof ConfigLintRule.LandofileTooling;
     readonly name: string;
     readonly path: ValidationIssuePath;
     readonly source: PlannerIssue["source"];
@@ -150,7 +151,7 @@ const serviceIssue = (
       suggestion:
         skipped === undefined
           ? text.remediation
-          : `Define the service unconditionally, or put this ${rule === "landofile.event" ? "step" : "task"} in a variant with the same condition. ${text.remediation}`,
+          : `Define the service unconditionally, or put this ${rule === ConfigLintRule.LandofileEvent ? "step" : "task"} in a variant with the same condition. ${text.remediation}`,
       ...(source === undefined ? {} : { source }),
     },
   ];
@@ -181,9 +182,13 @@ const toolingServiceIssues = (
       )
         return [];
       const source = toolingIssueSource(tooling.provenance, name, relative);
-      return serviceIssue(scope, { rule: "landofile.tooling", name: service, path, source, tolerated }).map(
-        (issue) => ({ key: JSON.stringify([service, source ?? path]), issue }),
-      );
+      return serviceIssue(scope, {
+        rule: ConfigLintRule.LandofileTooling,
+        name: service,
+        path,
+        source,
+        tolerated,
+      }).map((issue) => ({ key: JSON.stringify([service, source ?? path]), issue }));
     };
     const vars = Object.entries(task.vars ?? {}).flatMap(([key, value]) =>
       typeof value === "object" ? [{ key, service: value.service }] : [],
@@ -256,7 +261,7 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
     const source = getLandofileValueSource(scope.provenance, path);
     return [
       {
-        rule: "landofile.event",
+        rule: ConfigLintRule.LandofileEvent,
         reason,
         severity: hidden ? "warning" : "error",
         path,
@@ -303,7 +308,7 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
       if (leaf.service === undefined || leaf.service === ":host" || neverRuns(step)) return [];
       return literal("service")
         ? serviceIssue(scope, {
-            rule: "landofile.event",
+            rule: ConfigLintRule.LandofileEvent,
             name: leaf.service,
             path,
             source: getLandofileValueSource(scope.provenance, path),
