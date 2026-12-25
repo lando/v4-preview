@@ -79,6 +79,7 @@ const dispatch = async (
                 status: 200,
                 body: '{"Id":"sha256:base","Os":"linux","Architecture":"amd64","Config":{}}',
               };
+            if (!http.path.startsWith("/build?")) return { status: 200, body: "[]" };
             const chunks: Uint8Array[] = [];
             for await (const chunk of http.stdin ?? []) chunks.push(chunk);
             const query = new URLSearchParams(http.path.split("?")[1]);
