@@ -10,10 +10,10 @@ import { TestRuntimeProvider } from "@lando/sdk/test";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect, Layer, Result } from "effect";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
+import { projectApprovalLayer } from "../../src/project-approval/authorize.ts";
 import {
   admitProjectExposures,
   lintProjectHostAccess,
-  projectExposureApprovalLayer,
   recheckProjectExposure,
   rememberProjectExposure,
 } from "../../src/project-approval/exposure.ts";
@@ -72,7 +72,7 @@ const app = async (services: string, file = landofile, store = makeTestStateStor
     const started = { ...plan, metadata: { ...plan.metadata }, services };
     rememberProjectExposure(started, { landofile: loaded });
     return run(
-      recheckProjectExposure(started).pipe(Effect.provide(projectExposureApprovalLayer()), Effect.result),
+      recheckProjectExposure(started).pipe(Effect.provide(projectApprovalLayer()), Effect.result),
     ).then((result) =>
       Result.isSuccess(result)
         ? []

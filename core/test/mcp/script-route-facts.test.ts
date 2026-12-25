@@ -179,7 +179,7 @@ test("an MCP tool call for another app resolves that app's script route fact", a
               error: { _tag: "HostApprovalRequiredError" },
             });
             expect(frames).toEqual([]);
-            yield* admitProjectScripts(called, () => Effect.succeed(true)).pipe(
+            yield* admitProjectScripts(called).pipe(
               Effect.provideService(StateStore, Context.get(context, StateStore)),
             );
             return yield* dispatchTool(call, deps);

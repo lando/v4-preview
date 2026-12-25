@@ -8,10 +8,10 @@ import { readFileContent } from "@lando/landofile/source";
 import { mapFailures } from "@lando/sdk/command-result";
 import { HostApprovalRequiredError } from "@lando/sdk/errors";
 import { StateStore } from "@lando/sdk/services";
-import { Context, Effect, Layer } from "effect";
+import { Effect } from "effect";
 import { resolveScriptPath } from "../services/host-tooling-engine.ts";
-import { type DecideProjectApproval, requireProjectApproval } from "./authorize.ts";
-import { coveredContentDigest, makeHostApprovalStore } from "./store.ts";
+import { requireApprovals, requireProjectApprovals } from "./authorize.ts";
+import { coveredContentDigest } from "./store.ts";
 
 /** `file` is a script under a project's `.lando/scripts/`. */
 export const scriptApproval = (file: string): PendingApproval => {
@@ -38,7 +38,7 @@ const reviewScript = Effect.fnUntraced(function* (appRoot: string, file: string,
     const selected = yield* resolveScriptPath(file, [canonicalRoot]);
     const reread = yield* readFileContent(selected);
     if (selected !== physical || reread.digest !== digest) return yield* denied(canonicalRoot, file);
-  });
+  }).pipe(mapFailures(() => denied(canonicalRoot, file)));
   return {
     canonicalRoot,
     scope: `script:${relativePath}`,
@@ -57,56 +57,33 @@ const denied = (appRoot: string, file: string) =>
     remediation: "Review the script and run `lando app:trust` again.",
   });
 
-/** One script's approval, for a caller that asks about more than the script. */
+/** One script's approval, with the content it covers. */
 export const reviewProjectScript = (appRoot: string, file: string, relativePath: string) =>
   reviewScript(appRoot, file, relativePath).pipe(
     mapFailures((error) => (error._tag === "HostApprovalRequiredError" ? error : denied(appRoot, file))),
   );
 
-export const admitProjectScripts = Effect.fnUntraced(function* (
-  appRoot: string,
-  decide: DecideProjectApproval,
-) {
-  const paths = yield* bunShellScriptPaths(appRoot);
-  if (paths.length === 0) return [];
-  const store = yield* makeHostApprovalStore(yield* StateStore);
-  const reviews = yield* Effect.forEach(paths, ({ absolutePath, relativePath }) =>
-    reviewScript(appRoot, absolutePath, relativePath),
+export const admitProjectScripts = Effect.fnUntraced(function* (appRoot: string) {
+  const reviews = yield* Effect.forEach(yield* bunShellScriptPaths(appRoot), (script) =>
+    reviewScript(appRoot, script.absolutePath, script.relativePath),
   );
-  for (const review of reviews) yield* requireProjectApproval(store, review, decide);
+  const canonicalRoot = reviews[0]?.canonicalRoot ?? appRoot;
+  yield* requireProjectApprovals(yield* StateStore, { canonicalRoot, grants: reviews }, () =>
+    Effect.succeed(true),
+  );
   return reviews.flatMap(({ items }) => items);
 });
 
-type ReadApprovedProjectScript = (
+/** The content of a script that is about to run, once it is approved. */
+export const readApprovedProjectScript = Effect.fnUntraced(function* (
   appRoot: string,
   file: string,
   relativePath: string,
-  decide?: DecideProjectApproval,
-) => Effect.Effect<string, HostApprovalRequiredError>;
-
-export const readApprovedProjectScript = Context.Reference<ReadApprovedProjectScript | undefined>(
-  "@lando/engine/readApprovedProjectScript",
-  { defaultValue: () => undefined },
-);
-
-export const projectScriptApprovalLayer = (defaultDecision?: DecideProjectApproval) =>
-  Layer.effect(
-    readApprovedProjectScript,
-    Effect.gen(function* () {
-      const stateStore = yield* StateStore;
-      return (appRoot, file, relativePath, decide) =>
-        Effect.gen(function* () {
-          const review = yield* reviewProjectScript(appRoot, file, relativePath);
-          const store = yield* makeHostApprovalStore(stateStore);
-          yield* requireProjectApproval(store, review, defaultDecision ?? decide);
-          return review.content;
-        }).pipe(
-          mapFailures((error) =>
-            error._tag === "HostApprovalRequiredError" ? error : denied(appRoot, file),
-          ),
-        );
-    }),
-  );
+) {
+  const review = yield* reviewProjectScript(appRoot, file, relativePath);
+  yield* requireApprovals({ canonicalRoot: review.canonicalRoot, grants: [review] }, "ask");
+  return review.content;
+});
 
 /** Run the reviewed bytes from a private path while retaining the original invocation cwd. */
 export const stageApprovedProjectScript = Effect.fnUntraced(function* (

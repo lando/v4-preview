@@ -4,15 +4,26 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PendingApproval } from "@lando/landofile/approval-text";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
-import { type ConfirmSpec, HostEnvironment, InteractionService, StateStore } from "@lando/sdk/services";
-import { makeTestStateStore } from "@lando/state-store/testing";
-import { Effect } from "effect";
+import { HostApprovalRequiredError } from "@lando/sdk/errors";
 import {
+  type ConfirmSpec,
+  HostEnvironment,
+  InteractionService,
+  StateStore,
+  type StateStoreShape,
+} from "@lando/sdk/services";
+import { makeTestStateStore } from "@lando/state-store/testing";
+import { Effect, Layer } from "effect";
+import {
+  ApprovalsSettled,
+  type DecideProjectApproval,
+  ProjectApprovalPrompt,
   ProjectApprovalRootPin,
-  ReserveProjectApprovalPrompt,
   confirmProjectHostApproval,
   pinProjectApprovalRoot,
-  requireProjectApproval,
+  projectApprovalLayer,
+  requireApprovals,
+  requireProjectApprovals,
   verifyNativeProjectRootPin,
   withProjectApprovalTransaction,
 } from "../../src/project-approval/authorize.ts";
@@ -28,21 +39,42 @@ const first = {
   ] satisfies [PendingApproval],
 };
 
+type Approval = Omit<typeof first, "items"> & {
+  readonly items: [PendingApproval, ...PendingApproval[]];
+  readonly verifyUnchanged?: Effect.Effect<void, HostApprovalRequiredError>;
+};
+const require = (
+  state: StateStoreShape,
+  { canonicalRoot, ...grant }: Approval,
+  decide?: DecideProjectApproval,
+) => requireProjectApprovals(state, { canonicalRoot, grants: [grant] }, decide);
+const has = (state: StateStoreShape, { canonicalRoot, scope, digest }: typeof first) =>
+  Effect.gen(function* () {
+    const store = yield* makeHostApprovalStore(state);
+    return (yield* store.missing(canonicalRoot, [{ scope, digest }])).length === 0;
+  });
+const drifted = (message: string) =>
+  Effect.fail(
+    new HostApprovalRequiredError({
+      appRoot: "/example",
+      items: [{ kind: "typescript", file: "/example/.lando.ts", path: [], detail: ["Run it"] }],
+      message,
+      remediation: "Try again.",
+    }),
+  );
+const yes: DecideProjectApproval = () => Effect.succeed(true);
+
 test("a refusal lists locations and records no grant", async () => {
   await Effect.runPromise(
     Effect.gen(function* () {
-      const store = yield* makeHostApprovalStore(makeTestStateStore().service);
-      const error = yield* Effect.flip(
-        requireProjectApproval(store, { ...first, verifyUnchanged: Effect.void }, () =>
-          Effect.succeed(false),
-        ),
-      );
+      const state = makeTestStateStore().service;
+      const error = yield* Effect.flip(require(state, first, () => Effect.succeed(false)));
       expect(error._tag).toBe("HostApprovalRequiredError");
       if (error._tag === "HostApprovalRequiredError") {
         const [{ kind, file, path }] = first.items;
         expect(error.items).toEqual([{ kind, file, path, detail: ["Run it"] }]);
       }
-      expect(yield* store.has(first)).toBe(false);
+      expect(yield* has(state, first)).toBe(false);
     }),
   );
 });
@@ -59,14 +91,13 @@ test("a changed native identity refuses before the decision and leaves no grant"
     await Effect.runPromise(
       Effect.gen(function* () {
         let decisions = 0;
-        const store = yield* makeHostApprovalStore(makeTestStateStore().service);
+        const state = makeTestStateStore().service;
         const denied = yield* Effect.flip(
-          requireProjectApproval(store, { ...first, canonicalRoot, verifyUnchanged: Effect.void }, () =>
+          require(state, { ...first, canonicalRoot }, () =>
             Effect.sync(() => {
               decisions++;
               return true;
-            }),
-          ),
+            })),
         );
         expect(denied).toMatchObject({
           _tag: "HostApprovalRequiredError",
@@ -74,7 +105,7 @@ test("a changed native identity refuses before the decision and leaves no grant"
           remediation: expect.stringContaining("run the command again"),
         });
         expect(decisions).toBe(0);
-        expect(yield* store.has({ ...first, canonicalRoot })).toBe(false);
+        expect(yield* has(state, { ...first, canonicalRoot })).toBe(false);
       }).pipe(Effect.provideService(ProjectApprovalRootPin, pin)),
     );
   } finally {
@@ -86,23 +117,20 @@ test("a late refusal leaves earlier pending approval absent from durable state",
   const state = makeTestStateStore().service;
   await Effect.runPromise(
     Effect.gen(function* () {
-      const store = yield* makeHostApprovalStore(state);
-      const staged = requireProjectApproval(store, { ...first, verifyUnchanged: Effect.void }, () =>
-        Effect.succeed(true),
-      );
+      const staged = require(state, first, yes);
       const result = yield* Effect.flip(
         withProjectApprovalTransaction(
           Effect.gen(function* () {
             yield* staged;
-            expect(yield* store.has(first)).toBe(true);
+            expect(yield* has(state, first)).toBe(true);
             return yield* Effect.fail("late discovery refusal");
           }),
         ),
       );
       expect(result).toBe("late discovery refusal");
-      expect(yield* store.has(first)).toBe(false);
+      expect(yield* has(state, first)).toBe(false);
       yield* withProjectApprovalTransaction(staged);
-      expect(yield* store.has(first)).toBe(true);
+      expect(yield* has(state, first)).toBe(true);
     }).pipe(Effect.provideService(StateStore, state)),
   );
 });
@@ -110,76 +138,124 @@ test("a late refusal leaves earlier pending approval absent from durable state",
 test("a stored grant still needs matching content and snapshot verification", async () => {
   await Effect.runPromise(
     Effect.gen(function* () {
-      const store = yield* makeHostApprovalStore(makeTestStateStore().service);
+      const state = makeTestStateStore().service;
       const changed = { ...first, digest: coveredContentDigest("typescript", "changed") };
       const rejected = yield* Effect.flip(
-        requireProjectApproval(store, { ...first, verifyUnchanged: Effect.fail("stale") }, () =>
-          Effect.succeed(true),
-        ),
+        require(state, { ...first, verifyUnchanged: drifted("stale") }, yes),
       );
-      expect(rejected).toBe("stale");
-      expect(yield* store.has(first)).toBe(false);
-      yield* requireProjectApproval(store, { ...first, verifyUnchanged: Effect.void }, () =>
-        Effect.succeed(true),
-      );
-      expect(yield* store.has(first)).toBe(true);
+      expect(rejected.message).toBe("stale");
+      expect(yield* has(state, first)).toBe(false);
+      yield* require(state, first, yes);
+      expect(yield* has(state, first)).toBe(true);
       const cached = yield* Effect.flip(
-        requireProjectApproval(store, { ...first, verifyUnchanged: Effect.fail("stale again") }),
+        require(state, { ...first, verifyUnchanged: drifted("stale again") }),
       );
-      expect(cached).toBe("stale again");
-      const newContent = yield* Effect.flip(
-        requireProjectApproval(store, { ...changed, verifyUnchanged: Effect.void }),
-      );
+      expect(cached.message).toBe("stale again");
+      const newContent = yield* Effect.flip(require(state, changed));
       expect(newContent._tag).toBe("HostApprovalRequiredError");
     }),
   );
 });
 
-test("a later phase reports unapproved access without opening another native prompt", async () => {
-  const phaseTwo = { ...first, scope: "script", digest: coveredContentDigest("script", "other") };
-  let asked = false;
-  let confirmations = 0;
+const answering = (answers: boolean[], asked: ConfirmSpec[]) =>
+  Effect.provideService(InteractionService, {
+    id: "test",
+    isInteractive: Effect.succeed(true),
+    prompt: () => Effect.die("unexpected prompt"),
+    promptAll: () => Effect.die("unexpected prompt"),
+    select: () => Effect.die("unexpected selection"),
+    secret: () => Effect.die("unexpected credential prompt"),
+    confirm: (spec) =>
+      Effect.sync(() => {
+        asked.push(spec);
+        return answers.shift() ?? true;
+      }),
+  });
+
+test("a no ends the asking, and everything after it is refused without a question", async () => {
+  const state = makeTestStateStore().service;
+  const scoped = (scope: string) => ({ ...first, scope });
+  const asked: ConfirmSpec[] = [];
   await Effect.runPromise(
     Effect.gen(function* () {
-      const store = yield* makeHostApprovalStore(makeTestStateStore().service);
-      yield* requireProjectApproval(
-        store,
-        { ...first, verifyUnchanged: Effect.void },
-        confirmProjectHostApproval,
-      );
-      const error = yield* Effect.flip(
-        requireProjectApproval(
-          store,
-          { ...phaseTwo, verifyUnchanged: Effect.void },
-          confirmProjectHostApproval,
-        ),
-      );
-      expect(error._tag).toBe("HostApprovalRequiredError");
-      expect(yield* store.has(first)).toBe(true);
-      expect(yield* store.has(phaseTwo)).toBe(false);
-    }).pipe(
-      Effect.provideService(ReserveProjectApprovalPrompt, () => {
-        if (asked) return false;
-        asked = true;
-        return true;
-      }),
-      Effect.provideService(InteractionService, {
-        id: "test",
-        isInteractive: Effect.succeed(true),
-        prompt: () => Effect.die("unexpected prompt"),
-        promptAll: () => Effect.die("unexpected prompt"),
-        select: () => Effect.die("unexpected selection"),
-        secret: () => Effect.die("unexpected credential prompt"),
-        confirm: ({ default: defaultAnswer }) =>
-          Effect.sync(() => {
-            expect(defaultAnswer).toBe(false);
-            confirmations++;
-            return true;
-          }),
-      }),
-    ),
+      yield* require(state, scoped("one"), confirmProjectHostApproval);
+      const no = yield* Effect.flip(require(state, scoped("two"), confirmProjectHostApproval));
+      const after = yield* Effect.flip(require(state, scoped("three"), confirmProjectHostApproval));
+      for (const error of [no, after]) expect(error._tag).toBe("HostApprovalRequiredError");
+      expect(yield* has(state, scoped("one"))).toBe(true);
+      expect(yield* has(state, scoped("two"))).toBe(false);
+      expect(yield* has(state, scoped("three"))).toBe(false);
+    }).pipe(Effect.provideService(ProjectApprovalPrompt, { allowed: true }), answering([true, false], asked)),
   );
-  expect(confirmations).toBe(1);
+  expect(asked).toHaveLength(2);
+});
+
+test("one question covers everything that is missing, and names a covered approval nowhere else", async () => {
+  const state = makeTestStateStore().service;
+  const grant = (scope: string) => ({
+    scope,
+    digest: coveredContentDigest(scope, scope),
+    items: [
+      { kind: "event-command", file: "/example/.lando.yml", path: [scope], describe: () => [scope] },
+    ] satisfies [PendingApproval],
+  });
+  const step = { ...grant("step"), covers: [grant("task")] };
+  const asked: string[][] = [];
+  const decide: DecideProjectApproval = ({ items }) =>
+    Effect.sync(() => {
+      asked.push(items.map(({ path }) => String(path[0])));
+      return true;
+    });
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const ask = (grants: Parameters<typeof requireProjectApprovals>[1]["grants"]) =>
+        requireProjectApprovals(state, { canonicalRoot: "/example", grants }, decide);
+      const refused = yield* Effect.flip(
+        requireProjectApprovals(state, { canonicalRoot: "/example", grants: [step] }, "check"),
+      );
+      expect(refused.items.map(({ path }) => path[0])).toEqual(["step", "task"]);
+      yield* ask([grant("mount"), step]);
+      // The yes recorded each of them by itself.
+      yield* ask([grant("task"), grant("mount")]);
+      yield* ask([step]);
+      // A step whose task changed is shown again, because its text shows the task.
+      yield* ask([{ ...step, covers: [{ ...grant("task"), digest: coveredContentDigest("task", "new") }] }]);
+    }),
+  );
+  expect(asked).toEqual([["mount", "step"], ["step"]]);
+});
+
+test.each(["check", "settled"] as const)("a %s run asks and approves nothing", async (mode) => {
+  const state = makeTestStateStore().service;
+  const request = { canonicalRoot: "/example", grants: [first] };
+  const run = (explicitRoot?: string) =>
+    requireApprovals(request, mode === "check" ? "check" : "ask").pipe(
+      Effect.provideService(ApprovalsSettled, mode === "settled"),
+      Effect.provide(
+        projectApprovalLayer(explicitRoot, () => Effect.die("asked")).pipe(
+          Layer.provide(Layer.succeed(StateStore, state)),
+        ),
+      ),
+    );
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      // `--trust-project` approves what an operation asks at its start, and nothing later.
+      for (const root of [undefined, "/example"])
+        expect(yield* Effect.flip(run(root))).toMatchObject({
+          message: expect.stringContaining("changed after Lando asked"),
+        });
+      expect(yield* has(state, first)).toBe(false);
+      yield* require(state, first, yes);
+      yield* run();
+    }),
+  );
+});
+
+test("without an approval layer nothing passes", async () => {
+  const refused = await Effect.runPromise(
+    Effect.flip(requireApprovals({ canonicalRoot: "/example", grants: [first] }, "ask")),
+  );
+  expect(refused.message).toContain("cannot verify project approval");
 });
 
 test("the question shows a project's text whole, hides only the user's own secrets, and asks once", async () => {
@@ -199,28 +275,11 @@ test("the question shows a project's text whole, hides only the user's own secre
     await Effect.runPromise(redaction.registerValues([theirs]));
     await Effect.runPromise(
       Effect.gen(function* () {
-        const store = yield* makeHostApprovalStore(makeTestStateStore().service);
-        yield* requireProjectApproval(
-          store,
-          { ...first, items, verifyUnchanged: Effect.void },
-          confirmProjectHostApproval,
-        );
+        yield* require(makeTestStateStore().service, { ...first, items }, confirmProjectHostApproval);
       }).pipe(
         Effect.provideService(RedactionService, redaction),
         Effect.provideService(HostEnvironment, { MY_API_TOKEN: mine }),
-        Effect.provideService(InteractionService, {
-          id: "test",
-          isInteractive: Effect.succeed(true),
-          prompt: () => Effect.die("unexpected prompt"),
-          promptAll: () => Effect.die("unexpected prompt"),
-          select: () => Effect.die("unexpected selection"),
-          secret: () => Effect.die("unexpected credential prompt"),
-          confirm: (spec) =>
-            Effect.sync(() => {
-              asked.push(spec);
-              return true;
-            }),
-        }),
+        answering([], asked),
       ),
     );
     return asked;
@@ -247,14 +306,14 @@ test("revocation rechecks the original pin inside the mutation and preserves the
   await mkdir(root);
   const pin = await pinProjectApprovalRoot(root);
   const { root: canonicalRoot } = await verifyNativeProjectRootPin(pin);
-  const state = makeTestStateStore();
+  const { service: state } = makeTestStateStore();
   const approval = { ...first, canonicalRoot };
   const neighbor = { ...first, canonicalRoot: temp };
   let mutations = 0;
   const drift = StateStore.of({
-    ...state.service,
+    ...state,
     open: (spec) =>
-      Effect.map(state.service.open(spec), (bucket) => ({
+      Effect.map(state.open(spec), (bucket) => ({
         ...bucket,
         mutate: (write) =>
           bucket.mutate((previous) =>
@@ -272,16 +331,15 @@ test("revocation rechecks the original pin inside the mutation and preserves the
   try {
     await Effect.runPromise(
       Effect.gen(function* () {
-        const store = yield* makeHostApprovalStore(state.service);
-        yield* store.approve(approval);
-        yield* store.approve(neighbor);
+        yield* require(state, approval, yes);
+        yield* require(state, neighbor, yes);
         const denied = yield* Effect.flip(
           revokeProjectHostApproval(canonicalRoot, pin).pipe(Effect.provideService(StateStore, drift)),
         );
         expect(denied._tag).toBe("HostApprovalRequiredError");
         expect(mutations).toBe(1);
-        expect(yield* store.has(approval)).toBe(true);
-        expect(yield* store.has(neighbor)).toBe(true);
+        expect(yield* has(state, approval)).toBe(true);
+        expect(yield* has(state, neighbor)).toBe(true);
       }),
     );
   } finally {
@@ -316,23 +374,15 @@ test.each(["direct", "transaction"] as const)(
     });
     await Effect.runPromise(
       Effect.gen(function* () {
-        const store = yield* makeHostApprovalStore(storeWithDrift);
-        const approval = requireProjectApproval(
-          store,
-          {
-            ...first,
-            verifyUnchanged: Effect.suspend(() =>
-              insideMutation ? Effect.fail("changed content") : Effect.void,
-            ),
-          },
-          () => Effect.succeed(true),
-        );
+        const approval = require(storeWithDrift, {
+          ...first,
+          verifyUnchanged: Effect.suspend(() => (insideMutation ? drifted("changed content") : Effect.void)),
+        }, () => Effect.succeed(true));
         const denied = yield* Effect.flip(
           mode === "direct" ? approval : withProjectApprovalTransaction(approval),
         );
-        if (mode === "direct") expect(denied).toBe("changed content");
-        else expect(denied).toMatchObject({ _tag: "HostApprovalRequiredError" });
-        expect(yield* store.has(first)).toBe(false);
+        expect(denied).toMatchObject({ message: "changed content" });
+        expect(yield* has(storeWithDrift, first)).toBe(false);
       }).pipe(Effect.provideService(StateStore, storeWithDrift)),
     );
   },

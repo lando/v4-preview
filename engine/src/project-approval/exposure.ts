@@ -3,27 +3,21 @@ import { join } from "node:path";
 import { typeScriptApproval } from "@lando/landofile/approval-text";
 import { attributeLintIssue } from "@lando/landofile/lint";
 import { provenanceOf } from "@lando/landofile/provenance";
-import { mapFailures } from "@lando/sdk/command-result";
-import {
-  HostApprovalRequiredError,
-  type LandofileValidationError,
-  type StateStoreError,
-} from "@lando/sdk/errors";
+import { HostApprovalRequiredError, type LandofileValidationError } from "@lando/sdk/errors";
 import {
   type AppPlanBase,
   type ConfigLintViolation,
   type LoadScopedLandofile,
   effectiveReadiness,
 } from "@lando/sdk/schema";
-import { ConfigService, StateStore, type StateStoreShape } from "@lando/sdk/services";
-import { Context, Effect, Layer, Option } from "effect";
+import { ConfigService, StateStore } from "@lando/sdk/services";
+import { Effect, Option } from "effect";
 import {
-  type DecideProjectApproval,
-  ProjectApprovalRootPin,
-  confirmProjectHostApproval,
-  missingProjectApproval,
+  type ApprovalGrant,
+  type ApprovalRequest,
   projectRootChanged,
-  requireProjectApproval,
+  requireApprovals,
+  requireProjectApprovals,
   verifyNativeProjectRootPin,
 } from "./authorize.ts";
 import {
@@ -44,36 +38,9 @@ import { managedGlobalRootPin } from "./global-defaults.ts";
 import { lintApproval, reportApprovals } from "./masking.ts";
 import { rememberReviewedSecretFiles } from "./reviewed-secret-files.ts";
 import { ScratchForkApproval, reportAtSource } from "./scratch-fork.ts";
-import { PendingProjectApprovals, makeHostApprovalStore } from "./store.ts";
 
 export { rememberScratchInfrastructureMounts } from "./scratch-infrastructure.ts";
 export { enrollTemplateProjectExposures, prepareTemplateProjectExposures } from "./template-exposure.ts";
-
-type PlanExposureApproval = (
-  input: ExposureInput,
-) => Effect.Effect<void, HostApprovalRequiredError | LandofileValidationError>;
-
-export const requireProjectExposure = Context.Reference<PlanExposureApproval | undefined>(
-  "@lando/engine/requireProjectExposure",
-  { defaultValue: () => undefined },
-);
-
-const storeUnavailable = (appRoot: string, file: string, { remediation }: StateStoreError) =>
-  new HostApprovalRequiredError({
-    appRoot,
-    items: [{ kind: "approval-store", file, path: [] }],
-    message: "Lando could not read or write your saved approvals.",
-    remediation,
-  });
-
-/** What was approved can only be looked up with the Landofile a plan came from. */
-const landofileUnavailable = (appRoot: string, file: string) =>
-  new HostApprovalRequiredError({
-    appRoot,
-    items: [{ kind: "plan-exposure", file, path: [] }],
-    message: "Lando no longer has the Landofile this plan came from, so it can't tell what was approved.",
-    remediation: "Run the command again, so that Lando reads the Landofile.",
-  });
 
 const landofileInvalid = (
   appRoot: string,
@@ -87,12 +54,8 @@ const landofileInvalid = (
     remediation,
   });
 
-const approveExposures = Effect.fnUntraced(function* (
-  stateStore: StateStoreShape | undefined,
-  input: ExposureInput,
-  explicitRoot?: string,
-  decide: DecideProjectApproval = confirmProjectHostApproval,
-) {
+/** What the project exposes, as one request to approve it. */
+const exposureRequest = Effect.fnUntraced(function* (input: ExposureInput) {
   const appRoot = input.landofile.context.appRoot;
   const { fork } = input;
   const file = provenanceOf(input.landofile)?.landofilePath ?? join(appRoot, ".lando.yml");
@@ -143,15 +106,6 @@ const approveExposures = Effect.fnUntraced(function* (
     if (input.plan !== undefined && secretFiles !== undefined)
       rememberReviewedSecretFiles(input.plan, secretFiles.paths);
   };
-  const [first, ...remaining] = items;
-  if (first === undefined) {
-    rememberSecretFiles();
-    return [];
-  }
-  yield* verifyRoot;
-  const locations = [exposureItem(first), ...remaining.map(exposureItem)] as const;
-  if (stateStore === undefined)
-    return yield* missingProjectApproval(root, (yield* reportApprovals)(locations));
   const [unresolved, ...otherUnresolved] = items.filter((item) => item.unresolved === true);
   if (unresolved !== undefined)
     return yield* new HostApprovalRequiredError({
@@ -161,81 +115,48 @@ const approveExposures = Effect.fnUntraced(function* (
       remediation:
         "Give each listed setting a plain value that Lando supports, in the service that uses it, then run the command again.",
     });
-  const store = yield* makeHostApprovalStore(stateStore).pipe(
-    mapFailures((error) => storeUnavailable(root, file, error)),
-  );
-  const approvalRoot = fork?.source.root ?? root;
-  const rootPin = fork?.source.pin ?? globalPin;
-  const exposureRecord = (item: Exposure) => exposureGrant(approvalRoot, input, item);
-  const [firstUnapproved, ...otherUnapproved] = yield* Effect.filter(items, (item) =>
-    store.has(exposureRecord(item)).pipe(
-      Effect.map((approved) => !approved),
-      mapFailures((error) => storeUnavailable(root, file, error)),
-    ),
-  );
-  const reviewLocations =
-    firstUnapproved === undefined
-      ? locations
-      : ([exposureItem(firstUnapproved), ...otherUnapproved.map(exposureItem)] as const);
-  let answer: boolean | undefined;
-  const decision: DecideProjectApproval =
-    explicitRoot === approvalRoot || input.explicit === true
-      ? () => Effect.succeed(true)
-      : (request) =>
-          Effect.gen(function* () {
-            answer ??= yield* decide(request);
-            return answer;
-          });
-  for (const item of items) {
-    const { verifyUnchanged } = item;
-    const approval = requireProjectApproval(
-      store,
-      {
-        ...exposureRecord(item),
-        items: reviewLocations,
-        verifyUnchanged: verifyRoot.pipe(Effect.andThen(verifyUnchanged ?? Effect.void)),
-      },
-      decision,
-    );
-    yield* (
-      rootPin === undefined ? approval : approval.pipe(Effect.provideService(ProjectApprovalRootPin, rootPin))
-    ).pipe(
-      mapFailures((error) =>
-        error._tag === "HostApprovalRequiredError" ? error : storeUnavailable(root, file, error),
-      ),
-    );
-  }
-  rememberSecretFiles();
-  return items.map(exposureItem);
+  const request: ApprovalRequest = {
+    canonicalRoot: fork?.source.root ?? root,
+    grants: items.map((item) => exposureGrant(input, item)),
+    verify: Effect.asVoid(verifyRoot),
+    rootPin: fork?.source.pin ?? globalPin,
+  };
+  return { request, rememberSecretFiles };
 });
 
-const approvePlan = (...request: Parameters<typeof approveExposures>) => {
-  const { fork } = request[1];
-  const approval = approveExposures(...request);
-  return fork === undefined
-    ? approval
-    : approval.pipe(Effect.provideService(ScratchForkApproval, fork), reportAtSource(fork));
-};
+const approveExposures = Effect.fnUntraced(
+  function* <E, R>(input: ExposureInput, approve: (request: ApprovalRequest) => Effect.Effect<void, E, R>) {
+    const { request, rememberSecretFiles } = yield* exposureRequest(input);
+    yield* approve(request);
+    rememberSecretFiles();
+    return request.grants;
+  },
+  (approval, { fork }) =>
+    fork === undefined
+      ? approval
+      : approval.pipe(Effect.provideService(ScratchForkApproval, fork), reportAtSource(fork)),
+);
 
-export const projectExposureApprovalLayer = (explicitRoot?: string, decide?: DecideProjectApproval) =>
-  Layer.effect(
-    requireProjectExposure,
-    Effect.map(
-      StateStore,
-      (store) => (input: ExposureInput) =>
-        approvePlan(store, input, explicitRoot, decide).pipe(Effect.asVoid),
-    ),
+/** `grants` are asked about together with what the project exposes. */
+export const requireProjectExposures = (
+  input: ExposureInput,
+  mode: "ask" | "check",
+  grants: readonly ApprovalGrant[] = [],
+) =>
+  approveExposures(input, (request) =>
+    requireApprovals({ ...request, grants: [...request.grants, ...grants] }, mode),
   );
 
 /** Approve everything the project exposes, and return it. */
 export const admitProjectExposures = Effect.fnUntraced(function* (landofile: LoadScopedLandofile) {
   const config = yield* Effect.serviceOption(ConfigService);
   const globalConfig = Option.isSome(config) ? yield* config.value.load : undefined;
-  return yield* approvePlan(yield* StateStore, {
-    landofile,
-    explicit: true,
-    ...(globalConfig === undefined ? {} : { globalConfig }),
-  });
+  const stateStore = yield* StateStore;
+  const grants = yield* approveExposures(
+    { landofile, ...(globalConfig === undefined ? {} : { globalConfig }) },
+    (request) => requireProjectApprovals(stateStore, request, () => Effect.succeed(true)),
+  );
+  return grants.flatMap(({ items }) => items);
 });
 
 const reviewedPlans = new WeakMap<AppPlanBase["metadata"], ExposureInput>();
@@ -244,40 +165,22 @@ const reviewedPlans = new WeakMap<AppPlanBase["metadata"], ExposureInput>();
 export const rememberProjectExposure = (plan: AppPlanBase, input: ExposureInput): void => {
   reviewedPlans.set(plan.metadata, input);
 };
+export const reviewedInput = (plan: AppPlanBase) => reviewedPlans.get(plan.metadata);
 
-export const recheckProjectExposure = Effect.fnUntraced(function* (plan: AppPlanBase, mode?: "lookup-only") {
-  const authorize = yield* requireProjectExposure;
-  const input = reviewedPlans.get(plan.metadata);
+export const recheckProjectExposure = Effect.fnUntraced(function* (
+  plan: AppPlanBase,
+  mode: "ask" | "check" = "check",
+) {
+  const input = reviewedInput(plan);
   const file = plan.metadata.source;
   if (input !== undefined) {
-    if (mode === "lookup-only" && provenanceOf(input.landofile) === undefined)
-      return yield* landofileUnavailable(plan.root, file);
-    const store = yield* Effect.serviceOption(StateStore);
-    const scoped = { ...input, plan };
-    const check =
-      mode === "lookup-only"
-        ? Option.isNone(store)
-          ? Effect.fail(missingProjectApproval(plan.root, [{ kind: "approval-store", file, path: [] }]))
-          : approvePlan(
-              store.value,
-              // A lookup accepts what was approved before, and approves nothing.
-              input.fork === undefined ? scoped : { ...scoped, fork: { ...input.fork, trusted: false } },
-              undefined,
-              () => Effect.succeed(false),
-            ).pipe(Effect.provideService(PendingProjectApprovals, undefined))
-        : authorize === undefined
-          ? approvePlan(undefined, scoped)
-          : authorize(scoped);
-    yield* check.pipe(
+    yield* requireProjectExposures({ ...input, plan }, mode).pipe(
       Effect.catchTag("LandofileValidationError", (error) =>
         Effect.fail(landofileInvalid(plan.root, file, error)),
       ),
       reportAtSource(input.fork),
     );
     return;
-  }
-  if (mode === "lookup-only") {
-    return yield* landofileUnavailable(plan.root, file);
   }
   const services = Object.entries(plan.services);
   const [security, ...otherSecurity] = effectiveComposeSecurity(plan, file);

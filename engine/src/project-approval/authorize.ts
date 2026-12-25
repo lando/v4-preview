@@ -1,24 +1,13 @@
 import { realpath, stat } from "node:fs/promises";
+import type { PendingApproval } from "@lando/landofile/approval-text";
 import { mapFailures } from "@lando/sdk/command-result";
-import { HostApprovalRequiredError } from "@lando/sdk/errors";
+import { HostApprovalRequiredError, type StateStoreError } from "@lando/sdk/errors";
 import { hostApprovalItemLines, hostApprovalLimits, quoteProjectText } from "@lando/sdk/renderer";
-import { InteractionService, Renderer, StateStore } from "@lando/sdk/services";
-import { Context, Effect, Option } from "effect";
-import { type ReportApprovals, itemsForDecision, reportApprovals } from "./masking.ts";
+import { InteractionService, Renderer, StateStore, type StateStoreShape } from "@lando/sdk/services";
+import { Context, Effect, Layer, Option } from "effect";
+import { itemsForDecision, reportApprovals } from "./masking.ts";
 import { ScratchForkApproval, forkCovers, forkRefusal, forkSubject } from "./scratch-fork.ts";
 import { PendingProjectApprovals, makeHostApprovalStore } from "./store.ts";
-
-export type PendingApprovals = NonNullable<typeof PendingProjectApprovals.Service>;
-type ApprovalStore = Effect.Success<ReturnType<typeof makeHostApprovalStore>>;
-
-export type ObserveProjectApprovalWrite = (approval: {
-  readonly canonicalRoot: string;
-  readonly scope: string;
-}) => void;
-export const ProjectApprovalWrites = Context.Reference<ObserveProjectApprovalWrite | undefined>(
-  "@lando/engine/ProjectApprovalWrites",
-  { defaultValue: () => undefined },
-);
 
 const readProjectIdentity = async (directory: string) => {
   const root = await realpath(directory);
@@ -64,41 +53,29 @@ export const ProjectApprovalRootPin = Context.Reference<RootPin | undefined>(
   { defaultValue: () => undefined },
 );
 
-const verifyProjectApprovalRoot = (canonicalRoot: string, items: () => HostApprovalRequiredError["items"]) =>
-  Effect.flatMap(ProjectApprovalRootPin, (pin) =>
-    pin === undefined
-      ? Effect.void
-      : Effect.tryPromise({
-          try: async () => {
-            const anchored = await verifyNativeProjectRootPin(pin);
-            if (anchored.root !== canonicalRoot) throw new Error("Project identity changed");
-          },
-          catch: () => projectRootChanged(canonicalRoot, items()),
-        }),
-  );
-
-const saveApprovals = Effect.fnUntraced(function* (
-  entries: PendingApprovals["entries"],
-  verify: Effect.Effect<void, HostApprovalRequiredError>,
-) {
-  if (entries.length === 0) return;
-  const store = yield* makeHostApprovalStore(yield* StateStore);
-  const written = yield* store.commit(entries, verify);
-  const report = yield* ProjectApprovalWrites;
-  for (const approval of written) report?.(approval);
-});
-
-/** Hold invocation-local receipts through discovery, then commit all verified grants in one mutation. */
+/**
+ * Hold invocation-local receipts through discovery, then commit all verified grants in one mutation.
+ * `replaces` is a project that keeps only the approvals `work` asked for.
+ */
 export const withProjectApprovalTransaction = Effect.fnUntraced(function* <A, E, R>(
   work: Effect.Effect<A, E, R>,
+  replaces?: string,
 ) {
   if ((yield* PendingProjectApprovals) !== undefined) return yield* work;
-  const pending: PendingApprovals = { entries: [], checks: [] };
+  const pending: NonNullable<typeof PendingProjectApprovals.Service> = {
+    entries: [],
+    checks: [],
+    ...(replaces === undefined ? {} : { replaces }),
+  };
   const result = yield* work.pipe(Effect.provideService(PendingProjectApprovals, pending));
-  yield* saveApprovals(
-    pending.entries,
-    Effect.forEach(pending.checks, (check) => check, { discard: true }),
-  );
+  if (pending.entries.length > 0 || replaces !== undefined) {
+    const store = yield* makeHostApprovalStore(yield* StateStore);
+    yield* store.commit(
+      pending.entries,
+      Effect.forEach(pending.checks, (check) => check, { discard: true }),
+      replaces,
+    );
+  }
   return result;
 });
 
@@ -137,22 +114,35 @@ export const projectRootChanged = (
     remediation: `Check that nothing else is changing the ${directory}, then run the command again.`,
   });
 
-interface ProjectApprovalRequest<E> {
-  readonly canonicalRoot: string;
+type Items = readonly [PendingApproval, ...PendingApproval[]];
+
+/** One thing a project does on this computer. `scope` names it, and `digest` is all an approval of it covers. */
+export interface ApprovalGrant {
   readonly scope: string;
   readonly digest: string;
-  readonly items: Parameters<ReportApprovals>[0];
-  readonly verifyUnchanged: Effect.Effect<void, E>;
+  readonly items: Items;
+  readonly verifyUnchanged?: Effect.Effect<void, HostApprovalRequiredError>;
+  /** What the text of `items` shows too, though each has an approval of its own. */
+  readonly covers?: readonly ApprovalGrant[];
+}
+
+export interface ApprovalRequest {
+  readonly canonicalRoot: string;
+  readonly grants: readonly ApprovalGrant[];
+  readonly verify?: Effect.Effect<void, HostApprovalRequiredError>;
+  /** The directory as it was first read, when that is not the invocation's own project. */
+  readonly rootPin?: RootPin | undefined;
 }
 
 /** The items are written out only by a decision that shows them to somebody: see `itemsForDecision`. */
-export type DecideProjectApproval = (
-  request: Pick<ProjectApprovalRequest<never>, "items"> & { readonly appRoot: string },
-) => Effect.Effect<boolean>;
+export type DecideProjectApproval = (request: {
+  readonly appRoot: string;
+  readonly items: Items;
+}) => Effect.Effect<boolean>;
 
-/** One interactive approval attempt per native invocation, shared across bootstrap phases. */
-export const ReserveProjectApprovalPrompt = Context.Reference<(() => boolean) | undefined>(
-  "@lando/engine/ReserveProjectApprovalPrompt",
+/** Shared by everything one invocation asks. A "no" ends the asking, and what is left is refused. */
+export const ProjectApprovalPrompt = Context.Reference<{ allowed: boolean } | undefined>(
+  "@lando/engine/ProjectApprovalPrompt",
   { defaultValue: () => undefined },
 );
 
@@ -175,9 +165,8 @@ export const confirmProjectHostApproval: DecideProjectApproval = ({ appRoot, ite
     const renderer = yield* Effect.serviceOption(Renderer);
     const interaction = yield* Effect.serviceOption(InteractionService);
     if (Option.isNone(interaction) || (Option.isSome(renderer) && renderer.value.id === "json")) return false;
-    if (!(yield* interaction.value.isInteractive)) return false;
-    const reserve = yield* ReserveProjectApprovalPrompt;
-    if (reserve?.() === false) return false;
+    const prompt = yield* ProjectApprovalPrompt;
+    if (prompt?.allowed === false || !(yield* interaction.value.isInteractive)) return false;
     const shown = yield* itemsForDecision(items);
     const limits = hostApprovalLimits(shown);
     const message = [
@@ -186,53 +175,151 @@ export const confirmProjectHostApproval: DecideProjectApproval = ({ appRoot, ite
       ...(limits === undefined ? [] : [limits]),
       shown.length === 1 ? "Allow this?" : `Allow all ${shown.length}?`,
     ].join("\n\n");
-    return yield* interaction.value
+    const answer = yield* interaction.value
       .confirm({ message, default: false, reviewed: true })
       .pipe(Effect.orElseSucceed(() => false));
+    if (!answer && prompt !== undefined) prompt.allowed = false;
+    return answer;
   }).pipe(Effect.scoped);
 
-/** Require consent for the exact covered snapshot before handing it to the next stage. */
-export const requireProjectApproval = Effect.fnUntraced(function* <E>(
-  store: ApprovalStore,
-  request: ProjectApprovalRequest<E>,
-  decide?: DecideProjectApproval,
+/** Set while a project's own event step runs. All it reaches was asked about before the first step. */
+export const ApprovalsSettled = Context.Reference<boolean>("@lando/engine/ApprovalsSettled", {
+  defaultValue: () => false,
+});
+
+const reachedBy = (grant: ApprovalGrant): readonly ApprovalGrant[] => [
+  grant,
+  ...(grant.covers ?? []).flatMap(reachedBy),
+];
+const itemsOf = (grants: readonly ApprovalGrant[]) =>
+  grants.flatMap(({ items }) => items) as unknown as Items;
+
+/**
+ * Require an approval of the exact content behind every grant before its caller goes on. One question
+ * covers all that is missing, and a yes records each of them. A `"check"` only looks approvals up.
+ */
+export const requireProjectApprovals = Effect.fnUntraced(function* (
+  stateStore: StateStoreShape,
+  { canonicalRoot, grants, verify: verifyRequest = Effect.void, rootPin }: ApprovalRequest,
+  how: DecideProjectApproval | "check" | undefined,
 ) {
-  const { canonicalRoot, scope, digest, items, verifyUnchanged } = request;
+  const decide = (yield* ApprovalsSettled) ? "check" : how;
+  const wanted = [
+    ...new Map(grants.flatMap(reachedBy).map((grant) => [`${grant.scope} ${grant.digest}`, grant])).values(),
+  ];
+  const [first] = wanted;
+  if (first === undefined) return;
   const report = yield* reportApprovals;
-  const written = () => report(items);
-  const verify = verifyProjectApprovalRoot(canonicalRoot, written).pipe(Effect.andThen(verifyUnchanged));
-  const record = { canonicalRoot, scope, digest };
-  if (yield* store.has(record)) {
-    yield* verify;
-    return;
-  }
+  const stored = mapFailures(
+    (error: StateStoreError | HostApprovalRequiredError): HostApprovalRequiredError =>
+      error._tag === "HostApprovalRequiredError"
+        ? error
+        : new HostApprovalRequiredError({
+            appRoot: canonicalRoot,
+            items: [{ kind: "approval-store", file: first.items[0].file, path: [] }],
+            message: "Lando could not read or write your saved approvals.",
+            remediation: error.remediation,
+          }),
+  );
+  const store = yield* makeHostApprovalStore(stateStore).pipe(stored);
+  const missing = yield* store.missing(canonicalRoot, wanted).pipe(stored);
+  const items = () => report(itemsOf(missing.length > 0 ? missing : wanted));
+  const pin = rootPin ?? (yield* ProjectApprovalRootPin);
+  const verifyRoot =
+    pin === undefined
+      ? Effect.void
+      : Effect.tryPromise({
+          try: async () => {
+            const anchored = await verifyNativeProjectRootPin(pin);
+            if (anchored.root !== canonicalRoot) throw new Error("Project identity changed");
+          },
+          catch: () => projectRootChanged(canonicalRoot, items()),
+        });
+  const verify = Effect.forEach(
+    [verifyRoot, verifyRequest, ...wanted.map(({ verifyUnchanged = Effect.void }) => verifyUnchanged)],
+    (check) => check,
+    { discard: true },
+  );
   yield* verify;
-  const previewing = (yield* ReserveProjectApprovalPrompt) === refusePreviewApproval;
+  if (missing.length === 0) return;
   const scratchFork = yield* ScratchForkApproval;
   const fork = scratchFork !== undefined && forkCovers(scratchFork, canonicalRoot) ? scratchFork : undefined;
-  const subject = { appRoot: canonicalRoot, items };
-  if (
-    previewing ||
-    (fork?.trusted !== true &&
-      (decide === undefined || !(yield* decide(fork === undefined ? subject : forkSubject(fork, subject)))))
-  ) {
-    if (fork !== undefined) return yield* forkRefusal(fork, { appRoot: canonicalRoot, items: written() });
+  const unapproved = new Set(missing);
+  const subject = {
+    appRoot: canonicalRoot,
+    items: itemsOf(grants.filter((grant) => reachedBy(grant).some((reached) => unapproved.has(reached)))),
+  };
+  const approved =
+    decide !== "check" &&
+    (fork?.trusted === true ||
+      (yield* decide?.(fork === undefined ? subject : forkSubject(fork, subject)) ?? Effect.succeed(false)));
+  if (!approved) {
+    if (fork !== undefined) return yield* forkRefusal(fork, { appRoot: canonicalRoot, items: items() });
     return yield* new HostApprovalRequiredError({
       appRoot: canonicalRoot,
-      items: written(),
-      message: "This project needs your approval to use your computer.",
-      remediation: `Review the listed items, then ${yield* approvalCommands}.`,
+      items: items(),
+      ...(decide === "check"
+        ? {
+            message: "The listed items are not approved, or they changed after Lando asked about them.",
+            remediation: "Review them, run `lando app:trust`, then run the command again.",
+          }
+        : {
+            message: "This project needs your approval to use your computer.",
+            remediation:
+              "Review the listed items, then run `lando app:trust` or explicitly pass `--trust-project`.",
+          }),
     });
   }
   yield* verify;
-  if (yield* store.approve(record, verify)) (yield* ProjectApprovalWrites)?.(record);
+  yield* store.approve(canonicalRoot, missing, verify).pipe(stored);
   yield* verify;
-  const pending = yield* PendingProjectApprovals;
-  pending?.checks.push(
-    verify.pipe(
-      mapFailures((error) =>
-        error instanceof HostApprovalRequiredError ? error : missingProjectApproval(canonicalRoot, written()),
-      ),
+});
+
+type RequireApprovals = (
+  request: ApprovalRequest,
+  mode: "ask" | "check",
+) => Effect.Effect<void, HostApprovalRequiredError>;
+
+/** How this runtime approves what a project does. Without it, nothing can be approved. */
+export const ProjectApprovals = Context.Reference<RequireApprovals | undefined>(
+  "@lando/engine/ProjectApprovals",
+  { defaultValue: () => undefined },
+);
+
+export const projectApprovalLayer = (
+  explicitRoot?: string,
+  decide: DecideProjectApproval = confirmProjectHostApproval,
+) =>
+  Layer.effect(
+    ProjectApprovals,
+    Effect.map(
+      StateStore,
+      (store): RequireApprovals =>
+        (request, mode) =>
+          requireProjectApprovals(
+            store,
+            request,
+            mode === "check"
+              ? mode
+              : explicitRoot === request.canonicalRoot
+                ? () => Effect.succeed(true)
+                : decide,
+          ),
     ),
   );
-});
+
+/**
+ * Operations ask once at their start, for everything they can reach. Everywhere else is a `"check"`,
+ * which refuses what is not approved, even with `--trust-project`.
+ */
+export const requireApprovals: RequireApprovals = (request, mode) =>
+  Effect.gen(function* () {
+    if (request.grants.length === 0) return;
+    const require = yield* ProjectApprovals;
+    if (require !== undefined) return yield* require(request, mode);
+    const report = yield* reportApprovals;
+    return yield* missingProjectApproval(
+      request.canonicalRoot,
+      report(itemsOf(request.grants.flatMap(reachedBy))),
+    );
+  });

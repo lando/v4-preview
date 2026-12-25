@@ -10,7 +10,8 @@ import { numberText } from "@lando/sdk/yaml";
 import { Effect, Option } from "effect";
 import { toolingSourceResolverForPlan } from "../planner/effective-tooling.ts";
 import { shownSitesForPlan } from "../planner/invocation-authority.ts";
-import { denyProjectTooling, requireProjectTooling } from "../project-approval/tooling.ts";
+import { requireApprovals } from "../project-approval/authorize.ts";
+import { projectRequest, toolingGrant } from "../project-approval/host-code.ts";
 import { registerPlanRedaction } from "../services/plan-redaction.ts";
 import { preserveInvocationRefusal } from "../tooling/event-errors.ts";
 import { resolveToolingTaskShape } from "../tooling/step-runner.ts";
@@ -42,9 +43,7 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
       : input.options.source),
     task: input.options.lookupKey,
   };
-  const authorize = (yield* requireProjectTooling) ?? denyProjectTooling;
   const approval = {
-    appRoot: String(input.plan.root),
     name: input.options.lookupKey,
     task: input.options.task,
     sites: input.sites,
@@ -62,6 +61,11 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
       };
     },
   };
+  const authorizeHost = Effect.gen(function* () {
+    const grant = toolingGrant(approval, true);
+    const request = yield* projectRequest(String(input.plan.root), grant === undefined ? [] : [grant]);
+    yield* requireApprovals(request, "ask");
+  });
   const redactionTokens: string[] = [];
   const redaction = yield* Effect.serviceOption(RedactionService);
   const register = Effect.fnUntraced(function* (name: string, value: unknown) {
@@ -130,7 +134,7 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
           plan: input.plan,
           options,
           admitted: preparedInput,
-          authorizeHost: () => authorize({ ...approval, force: true }),
+          authorizeHost: () => authorizeHost,
         }),
         register,
         validate: (task) => validateToolingTargets(task, admitted.values, input.options.lookupKey),
@@ -145,9 +149,8 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
       },
       input.plan,
     );
-    if (compiled.invocations.some((invocation) => invocation.service === ":host"))
-      yield* authorize({ ...approval, force: true });
-    return { ...compiled, admitted: preparedInput, authorizeHost: authorize({ ...approval, force: true }) };
+    if (compiled.invocations.some((invocation) => invocation.service === ":host")) yield* authorizeHost;
+    return { ...compiled, admitted: preparedInput, authorizeHost };
   }).pipe(
     Effect.catchCause((cause) =>
       Effect.gen(function* () {

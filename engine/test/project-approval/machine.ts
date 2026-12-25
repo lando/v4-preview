@@ -34,11 +34,9 @@ import { runTooling } from "../../src/operations/tooling.ts";
 import { effectiveToolingForPlan } from "../../src/planner/effective-tooling.ts";
 import { RESERVED_EVENT_NAMES } from "../../src/planner/event-names.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
-import type { DecideProjectApproval } from "../../src/project-approval/authorize.ts";
-import { projectEventApprovalLayer } from "../../src/project-approval/events.ts";
+import { type DecideProjectApproval, projectApprovalLayer } from "../../src/project-approval/authorize.ts";
 import { admitProjectHostCode } from "../../src/project-approval/host-code.ts";
-import { HostApprovals } from "../../src/project-approval/store.ts";
-import { projectToolingApprovalLayer } from "../../src/project-approval/tooling.ts";
+import { HOST_APPROVAL_VERSION, HostApprovals } from "../../src/project-approval/store.ts";
 import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import { EventCommandExecutor } from "../../src/services/event-command-executor.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
@@ -207,8 +205,7 @@ export const makeMachine = (
           return Effect.succeed({ tool, service, exitCode: 0, stdout: "", stderr: "" });
         },
       }),
-      projectEventApprovalLayer(undefined, decide).pipe(Layer.provide(base)),
-      projectToolingApprovalLayer(undefined, decide).pipe(Layer.provide(base)),
+      projectApprovalLayer(undefined, decide).pipe(Layer.provide(base)),
     );
     const executor = EventCommandExecutor.of({
       run: ({ command, flags, args, argv }) => {
@@ -331,10 +328,17 @@ export const makeMachine = (
     },
     approved: () =>
       inProject(
-        store.open({ root: "userConf", key: "host-approvals.json", version: 1, schema: HostApprovals }).pipe(
-          Effect.flatMap((bucket) => bucket.get),
-          Effect.map((stored) => (stored ?? []).map(({ scope }) => scope).sort()),
-        ),
+        store
+          .open({
+            root: "userConf",
+            key: "host-approvals.json",
+            version: HOST_APPROVAL_VERSION,
+            schema: HostApprovals,
+          })
+          .pipe(
+            Effect.flatMap((bucket) => bucket.get),
+            Effect.map((stored) => (stored ?? []).map(({ scope }) => scope).sort()),
+          ),
       ),
     start: (tasks: readonly string[] = []) =>
       inProject(Effect.flatMap(load, (loaded) => start(loaded, tasks))),

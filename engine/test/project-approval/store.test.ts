@@ -1,7 +1,15 @@
 import { expect, test } from "bun:test";
+import { StateStore } from "@lando/sdk/services";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect } from "effect";
+import {
+  type ApprovalGrant,
+  requireProjectApprovals,
+  withProjectApprovalTransaction,
+} from "../../src/project-approval/authorize.ts";
 import { coveredContentDigest, makeHostApprovalStore } from "../../src/project-approval/store.ts";
+
+type Grant = { readonly scope: string; readonly digest: string };
 
 test("covered content identity includes its domain and selected dependency content", () => {
   const input = { layer: "root", dependencies: [["config.ts", "first"]] };
@@ -15,33 +23,67 @@ test("covered content identity includes its domain and selected dependency conte
   );
 });
 
-test("approval matches the canonical root and current digest, and revoke leaves other projects alone", async () => {
+const digest = (text: string) => coveredContentDigest("runtime", text);
+const verified = Effect.void;
+
+test("approvals belong to one project, scope and digest, and revoke leaves other projects alone", async () => {
   await Effect.runPromise(
     Effect.gen(function* () {
       const store = yield* makeHostApprovalStore(makeTestStateStore().service);
-      const first = {
-        canonicalRoot: "/first",
-        scope: "runtime",
-        digest: coveredContentDigest("runtime", "first"),
-      };
-      const other = { ...first, canonicalRoot: "/other" };
-      const source = { ...first, scope: "typescript" };
-      const updated = { ...first, digest: coveredContentDigest("runtime", "updated") };
-      expect(yield* store.has(first)).toBe(false);
-      yield* store.approve(first);
-      expect(yield* store.has(first)).toBe(true);
-      expect(yield* store.has(other)).toBe(false);
-      expect(yield* store.has(updated)).toBe(false);
-      yield* store.approve(other);
-      yield* store.approve(source);
-      yield* store.approve(updated);
-      expect(yield* store.has(first)).toBe(false);
-      expect(yield* store.has(updated)).toBe(true);
-      expect(yield* store.has(source)).toBe(true);
-      yield* store.revoke(first.canonicalRoot);
-      expect(yield* store.has(updated)).toBe(false);
-      expect(yield* store.has(source)).toBe(false);
-      expect(yield* store.has(other)).toBe(true);
+      const wanted = [
+        { scope: "runtime", digest: digest("first") },
+        { scope: "runtime", digest: digest("updated") },
+        { scope: "typescript", digest: digest("first") },
+      ];
+      const [first, updated, source] = wanted as [Grant, Grant, Grant];
+      expect(yield* store.missing("/first", wanted)).toEqual(wanted);
+      yield* store.approve("/first", [first], verified);
+      expect(yield* store.missing("/first", wanted)).toEqual([updated, source]);
+      expect(yield* store.missing("/other", [first])).toEqual([first]);
+      yield* store.approve("/other", [first], verified);
+      // Going back to content that was approved before needs no new approval.
+      yield* store.approve("/first", [updated, source], verified);
+      expect(yield* store.missing("/first", wanted)).toEqual([]);
+      yield* store.revoke("/first");
+      expect(yield* store.missing("/first", wanted)).toEqual(wanted);
+      expect(yield* store.missing("/other", [first])).toEqual([]);
     }),
+  );
+});
+
+test("a project keeps its newest approvals, and other projects keep theirs", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const store = yield* makeHostApprovalStore(makeTestStateStore().service);
+      const grants = Array.from({ length: 1010 }, (_, at) => ({ scope: `at:${at}`, digest: digest("same") }));
+      yield* store.approve("/other", grants.slice(0, 1), verified);
+      yield* store.approve("/app", grants, verified);
+      expect(yield* store.missing("/app", grants)).toEqual(grants.slice(0, 10));
+      expect(yield* store.missing("/other", grants.slice(0, 1))).toEqual([]);
+    }),
+  );
+});
+
+test("replacing a project's approvals keeps those that are asked for again and its Git ones", async () => {
+  const state = makeTestStateStore().service;
+  const [old, kept, git, added] = ["event:pre-start", "bind:0", "git:0", "bind:1"].map((scope) => ({
+    scope,
+    digest: digest(scope),
+    items: [{ kind: "bind-mount" as const, file: "/app/.lando.yml", path: [], describe: () => [] }] as const,
+  })) as unknown as [ApprovalGrant, ApprovalGrant, ApprovalGrant, ApprovalGrant];
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const store = yield* makeHostApprovalStore(state);
+      yield* store.approve("/app", [old, kept, git], verified);
+      yield* store.approve("/other", [old], verified);
+      yield* withProjectApprovalTransaction(
+        requireProjectApprovals(state, { canonicalRoot: "/app", grants: [kept, added] }, () =>
+          Effect.succeed(true),
+        ),
+        "/app",
+      );
+      expect(yield* store.missing("/app", [old, kept, git, added])).toEqual([old]);
+      expect(yield* store.missing("/other", [old])).toEqual([]);
+    }).pipe(Effect.provideService(StateStore, state)),
   );
 });

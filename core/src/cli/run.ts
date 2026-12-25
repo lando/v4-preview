@@ -183,15 +183,8 @@ const runCompiledCli = async (
   invocation: CompiledInvocation,
 ): Promise<void> => {
   const { signal, hostProxy, state } = invocation;
-  const reserve = invocation.context.reserveProjectApprovalPrompt;
-  let promptEligible = true;
-  let asked = false;
-  const reserveProjectApprovalPrompt = () => {
-    if (!promptEligible || asked || reserve?.() === false) return false;
-    asked = true;
-    return true;
-  };
-  let context = { ...invocation.context, reserveProjectApprovalPrompt };
+  const prompt = invocation.context.projectApprovalPrompt ?? { allowed: true };
+  let context: CliInvocationContext = { ...invocation.context, projectApprovalPrompt: prompt };
   if (signal?.aborted) return;
   installCurrentCompiledDecoders({
     generated: generatedCompiledDecoders,
@@ -413,7 +406,7 @@ const runCompiledCli = async (
   const selections: CliOutputSelection = suppressProtocolLogs
     ? { ...resolvedSelections, logLevel: "none" }
     : resolvedSelections;
-  promptEligible = projectApprovalPromptEligible(selections, tokens.argv);
+  if (!projectApprovalPromptEligible(selections, tokens.argv)) prompt.allowed = false;
   state.selections = selections;
 
   await withCliOutputSelections(
@@ -899,8 +892,6 @@ const runCliInvocation = async (options: RunCliOptions): Promise<void> => {
     ...(options.discovery === undefined ? {} : { cwd: options.discovery.cwd }),
   };
   let context = supplied;
-  let exitCode = 0;
-  const writtenScopes = new Set<string>();
   const state: InvocationState = {};
   try {
     const entryConfig = options.hostProxy === undefined ? options.entryConfig : undefined;
@@ -910,13 +901,6 @@ const runCliInvocation = async (options: RunCliOptions): Promise<void> => {
       ...supplied,
       env,
       coldConfig,
-      setExitCode: (code) => {
-        exitCode = code;
-        supplied.setExitCode(code);
-      },
-      observeProjectApprovalWrite: ({ canonicalRoot, scope }) => {
-        writtenScopes.add(`${escapeDiagnosticText(canonicalRoot)} — ${escapeDiagnosticText(scope)}`);
-      },
     };
     if (options.hostProxy !== undefined) {
       context = { ...context, cwd: await hostProxyCallCwd(options.hostProxy) };
@@ -936,7 +920,6 @@ const runCliInvocation = async (options: RunCliOptions): Promise<void> => {
         }),
     );
   } catch (error) {
-    exitCode = 1;
     await renderInvocationFailure({
       error,
       context,
@@ -945,10 +928,5 @@ const runCliInvocation = async (options: RunCliOptions): Promise<void> => {
       failureOutput: state.failureOutput,
       selections: state.selections,
     });
-  } finally {
-    if (exitCode !== 0 && writtenScopes.size > 0) {
-      const scopes = [...writtenScopes].map((scope) => `  ${scope}`).join("\n");
-      context.io.writeStderr(`Lando saved these approval scopes before the command failed\n${scopes}\n`);
-    }
   }
 };

@@ -35,8 +35,8 @@ import {
 } from "../lifecycle/volume-coordination.ts";
 import { planUsesEphemeralSteps } from "../planner/resource-capabilities.ts";
 import {
+  ProjectApprovalPrompt,
   ProjectApprovalRootPin,
-  ReserveProjectApprovalPrompt,
   missingProjectApproval,
   pinProjectApprovalRoot,
   verifyNativeProjectRootPin,
@@ -578,7 +578,7 @@ const stopAtRoot = Effect.fnUntraced(function* <E, R>(
       });
       return yield* stop.pipe(
         Effect.provideService(ProjectApprovalRootPin, pin),
-        Effect.provideService(ReserveProjectApprovalPrompt, () => false),
+        Effect.provideService(ProjectApprovalPrompt, { allowed: false }),
       );
     }),
   );

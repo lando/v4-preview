@@ -42,7 +42,7 @@ import { infoApp } from "../../src/operations/info.ts";
 import { runTooling } from "../../src/operations/tooling.ts";
 import { effectiveToolingForPlan } from "../../src/planner/effective-tooling.ts";
 import * as Plugins from "../../src/plugins/registry.ts";
-import { projectExposureApprovalLayer } from "../../src/project-approval/exposure.ts";
+import { projectApprovalLayer } from "../../src/project-approval/authorize.ts";
 import { admitScratchConfigSource, pinScratchConfigWorkspace } from "../../src/scratch-app/config-source.ts";
 import { ScratchRegistry } from "../../src/scratch-app/registry.ts";
 import { scratchRuntime } from "../../src/scratch-app/service.ts";
@@ -755,7 +755,7 @@ test.each([
           Effect.provide(invocation),
           Effect.provide(
             at === "independent mount and project grants"
-              ? projectExposureApprovalLayer(undefined, ({ items }) =>
+              ? projectApprovalLayer(undefined, ({ items }) =>
                   Effect.succeed(items.every(({ kind }) => kind === "bind-mount")),
                 )
               : Layer.empty,
@@ -980,8 +980,8 @@ test.each([
           Effect.scoped,
           Effect.provide(invocation),
           Effect.provide(
-            admitted || mode === "prepare replaces destination"
-              ? projectExposureApprovalLayer(undefined, ({ items }) =>
+            admitted || swap || mode === "prepare replaces destination"
+              ? projectApprovalLayer(undefined, ({ items }) =>
                   Effect.succeed(items.every(({ kind }) => kind === "bind-mount")),
                 )
               : Layer.empty,

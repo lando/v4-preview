@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compileInspectedAppCommands } from "@lando/engine/cache/command-compiler";
-import { admitProjectScripts, projectScriptApprovalLayer } from "@lando/engine/project-approval/scripts";
+import { projectApprovalLayer } from "@lando/engine/project-approval/authorize";
+import { admitProjectScripts } from "@lando/engine/project-approval/scripts";
 import * as BunProcessRunner from "@lando/engine/services/process-runner";
 import { inspectBunShellScripts } from "@lando/landofile/bun-sh-discovery";
 import { buildCatalog, computeEffectiveAllowlist } from "@lando/mcp/catalog";
@@ -63,9 +64,7 @@ const project = async (root: string) =>
   );
 
 const approveScript = async (root: string, state = makeTestStateStore().service) => {
-  await Effect.runPromise(
-    admitProjectScripts(root, () => Effect.succeed(true)).pipe(Effect.provideService(StateStore, state)),
-  );
+  await Effect.runPromise(admitProjectScripts(root).pipe(Effect.provideService(StateStore, state)));
   return state;
 };
 
@@ -79,7 +78,7 @@ const retainedDispatch = (
     Effect.gen(function* () {
       const context = yield* Layer.build(
         Layer.mergeAll(
-          projectScriptApprovalLayer().pipe(Layer.provide(Layer.succeed(StateStore, state))),
+          projectApprovalLayer().pipe(Layer.provide(Layer.succeed(StateStore, state))),
           BunProcessRunner.layer,
           BunShellRunner.layer(() => {
             throw new TypeError("Interactive host tooling is unavailable in tests.");

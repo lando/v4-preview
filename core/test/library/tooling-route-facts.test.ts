@@ -75,7 +75,7 @@ test("an embedded app.tooling call resolves a script's route facts from the app 
             },
           });
           return yield* Effect.gen(function* () {
-            yield* admitProjectScripts(root, () => Effect.succeed(true));
+            yield* admitProjectScripts(root);
             const app = yield* resolveApp({ root: AbsolutePath.make(root) });
             applied = appliedPlanRecord(yield* app.plan);
             return yield* app.tooling("smoke");

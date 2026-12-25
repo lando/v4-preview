@@ -69,14 +69,10 @@ test.each(["explicit", "interactive"])(
       const grants = JSON.parse(await Bun.file(join(env.LANDO_USER_CONF_ROOT, "host-approvals.json")).text());
       expect(JSON.stringify(grants)).toContain("typescript:.lando.ts");
       expect(JSON.stringify(grants).includes("script:probe.bun.sh")).toBe(mode === "explicit");
-      expect(failed.io.stderr()).toContain("typescript:.lando.ts");
-      expect(failed.io.stderr().includes("script:probe.bun.sh")).toBe(mode === "explicit");
-      expect(failed.io.stderr()).toContain("Lando saved these approval scopes");
-      expect(failed.io.stderr()).not.toContain("--trust-project saved");
 
       const alreadySaved = await withInteractionServiceOverride(interaction, () => invoke(args));
       expect(alreadySaved.status).toBe(1);
-      expect(alreadySaved.io.stderr()).not.toContain("Lando saved these approval scopes");
+      expect(prompts).toBe(mode === "interactive" ? 1 : 0);
       await rm(later);
       const reused = await invoke(["app:config", "--format=json"]);
       expect(reused.status).toBe(0);

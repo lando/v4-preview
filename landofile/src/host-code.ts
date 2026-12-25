@@ -78,7 +78,7 @@ interface EventCommandInput {
 }
 
 /** A `task:` or `command:` step whose templates a run has filled in. */
-type ResolvedEventStep =
+export type ResolvedEventStep =
   | { readonly task: string; readonly command?: never }
   | (EventCommandInput & { readonly command: string; readonly task?: never });
 

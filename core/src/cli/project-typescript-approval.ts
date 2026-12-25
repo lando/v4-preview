@@ -1,10 +1,8 @@
 import { existsSync } from "node:fs";
 import { configRootFailure } from "@lando/engine/config/roots";
 import {
-  type PendingApprovals,
+  ProjectApprovalPrompt,
   ProjectApprovalRootPin,
-  ProjectApprovalWrites,
-  ReserveProjectApprovalPrompt,
   confirmProjectHostApproval,
   missingProjectApproval,
   pinProjectApprovalRoot,
@@ -94,20 +92,19 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
   const typeScript = admitProjectTypeScript(root, files, (request) =>
     explicit
       ? Effect.succeed(true)
-      : confirmProjectHostApproval(request).pipe(Effect.provideService(InteractionService, interaction)),
+      : confirmProjectHostApproval(request).pipe(
+          Effect.provideService(InteractionService, interaction),
+          Effect.provideService(ProjectApprovalPrompt, context.projectApprovalPrompt),
+        ),
   );
   const roots = (globalPaths ?? makeLandoPaths(context)).roots;
   yield* withProjectApprovalTransaction(
     Effect.gen(function* () {
       yield* typeScript;
-      if (explicit && !input.targetGlobalLandofile)
-        yield* admitProjectScripts(root, () => Effect.succeed(true));
+      if (explicit && !input.targetGlobalLandofile) yield* admitProjectScripts(root);
     }),
   ).pipe(
     Effect.provideService(ProjectApprovalRootPin, pin),
-    Effect.provideService(PendingProjectApprovals, context.heldProjectApprovals),
-    Effect.provideService(ReserveProjectApprovalPrompt, context.reserveProjectApprovalPrompt),
-    Effect.provideService(ProjectApprovalWrites, context.observeProjectApprovalWrite),
     Effect.provide(Layer.merge(processRunnerLayer, layerAt(roots, { writer: CORE_VERSION }))),
   );
   return { pin, root, explicit };

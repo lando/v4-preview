@@ -9,14 +9,18 @@ import { TestRuntimeProvider } from "@lando/sdk/test";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect, Layer } from "effect";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
+import { projectApprovalLayer } from "../../src/project-approval/authorize.ts";
 import {
   admitProjectExposures,
   lintProjectHostAccess,
-  projectExposureApprovalLayer,
   recheckProjectExposure,
   rememberProjectExposure,
 } from "../../src/project-approval/exposure.ts";
-import { HostApprovals, coveredContentDigest } from "../../src/project-approval/store.ts";
+import {
+  HOST_APPROVAL_VERSION,
+  HostApprovals,
+  coveredContentDigest,
+} from "../../src/project-approval/store.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { loadLandofileLayers } from "../../src/services/landofile-live.ts";
 import { planApp } from "../plan-app.ts";
@@ -50,8 +54,8 @@ const open = async () => {
   rememberProjectExposure(plan, { landofile: loaded });
   return {
     refused: () =>
-      run(recheckProjectExposure(plan).pipe(Effect.provide(projectExposureApprovalLayer()), Effect.flip)),
-    accepted: () => run(recheckProjectExposure(plan).pipe(Effect.provide(projectExposureApprovalLayer()))),
+      run(recheckProjectExposure(plan).pipe(Effect.provide(projectApprovalLayer()), Effect.flip)),
+    accepted: () => run(recheckProjectExposure(plan).pipe(Effect.provide(projectApprovalLayer()))),
     trust: async () => (await run(admitProjectExposures(loaded))).map((item) => writeApproval(item)),
     lint: () => run(lintProjectHostAccess(loaded, file(".lando.yml"))),
     saved: () =>
@@ -60,7 +64,7 @@ const open = async () => {
           const bucket = yield* (yield* StateStore).open({
             root: "userConf",
             key: "host-approvals.json",
-            version: 1,
+            version: HOST_APPROVAL_VERSION,
             schema: HostApprovals,
           });
           return (yield* bucket.get) ?? [];

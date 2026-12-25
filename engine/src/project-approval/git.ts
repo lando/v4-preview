@@ -7,12 +7,12 @@ import { InteractionService, Renderer, StateStore } from "@lando/sdk/services";
 import { Effect, Layer, Option } from "effect";
 import {
   type DecideProjectApproval,
-  ReserveProjectApprovalPrompt,
+  ProjectApprovalPrompt,
   confirmProjectHostApproval,
-  requireProjectApproval,
+  requireProjectApprovals,
 } from "./authorize.ts";
 import { reportApprovals } from "./masking.ts";
-import { coveredContentDigest, makeHostApprovalStore } from "./store.ts";
+import { coveredContentDigest } from "./store.ts";
 
 /** Preserve anonymous access while requiring a grant for the repository's host credentials. */
 export const projectGitApprovalLayer = (
@@ -26,7 +26,7 @@ export const projectGitApprovalLayer = (
       const stateStore = yield* StateStore;
       const interaction = yield* Effect.serviceOption(InteractionService);
       const renderer = yield* Effect.serviceOption(Renderer);
-      const reserve = yield* ReserveProjectApprovalPrompt;
+      const prompt = yield* ProjectApprovalPrompt;
       return ({ appRoot, origin, url, authentication }) => {
         const item = gitCredentialsApproval(origin, { url, authentication });
         const items = [item] as const;
@@ -35,7 +35,6 @@ export const projectGitApprovalLayer = (
         return Effect.gen(function* () {
           const report = yield* reportApprovals;
           const canonicalRoot = yield* root;
-          const store = yield* makeHostApprovalStore(stateStore);
           const scope = coveredContentDigest("git-repository", url);
           const failure = () =>
             new HostApprovalRequiredError({
@@ -44,14 +43,18 @@ export const projectGitApprovalLayer = (
               message: "The project root changed before Git credential use.",
               remediation: "Review the Git include and rerun the command.",
             });
-          yield* requireProjectApproval(
-            store,
+          yield* requireProjectApprovals(
+            stateStore,
             {
               canonicalRoot,
-              scope: `git:${scope}`,
-              digest: coveredContentDigest("git-credentials", [url, authentication]),
-              items,
-              verifyUnchanged: Effect.flatMap(currentRoot, (observed) =>
+              grants: [
+                {
+                  scope: `git:${scope}`,
+                  digest: coveredContentDigest("git-credentials", [url, authentication]),
+                  items,
+                },
+              ],
+              verify: Effect.flatMap(currentRoot, (observed) =>
                 observed === canonicalRoot ? Effect.void : Effect.fail(failure()),
               ),
             },
@@ -62,7 +65,7 @@ export const projectGitApprovalLayer = (
                 return Effect.succeed(false);
               return confirmProjectHostApproval(request).pipe(
                 Effect.provideService(InteractionService, interaction.value),
-                Effect.provideService(ReserveProjectApprovalPrompt, reserve),
+                Effect.provideService(ProjectApprovalPrompt, prompt),
               );
             },
           );

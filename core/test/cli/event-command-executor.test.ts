@@ -8,7 +8,7 @@ import { withProjectEvents } from "@lando/engine/planner/effective-events";
 import { attachEffectiveTooling } from "@lando/engine/planner/effective-tooling";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
 import { PluginManifestResolution, resolvePluginManifests } from "@lando/engine/plugins/manifest-resolution";
-import { requireProjectEvent } from "@lando/engine/project-approval/events";
+import { ProjectApprovals } from "@lando/engine/project-approval/authorize";
 import { EventCommandExecutor } from "@lando/engine/services/event-command-executor";
 import * as BunProcessRunner from "@lando/engine/services/process-runner";
 import { makeShellRunnerService } from "@lando/engine/services/shell-runner";
@@ -296,13 +296,14 @@ describe("EventCommandExecutorLayer.layer", () => {
   test("retains the executor when a canonical command enters another command-backed lifecycle event", async () => {
     // Given
     const harness = makeHarness();
-    const plan = withProjectEvents(eventPlan(), {
-      "pre-stop": [{ command: "meta:test:second" }],
-    });
+    const plan = withProjectEvents(
+      { ...eventPlan(), root: AbsolutePath.make(tmpdir()) },
+      { "pre-stop": [{ command: "meta:test:second" }] },
+    );
     let secondRan = false;
     const first = {
       ...testSpec(() =>
-        runAppEvent(plan, "pre-stop").pipe(Effect.provideService(requireProjectEvent, () => Effect.void)),
+        runAppEvent(plan, "pre-stop").pipe(Effect.provideService(ProjectApprovals, () => Effect.void)),
       ),
       id: "meta:test:first",
     } satisfies LandoCommandSpec;
@@ -2224,7 +2225,7 @@ const importThroughEvent = async (swap: boolean) => {
     const context = makeHarness().context;
     const exit = await Effect.runPromiseExit(
       runAppEvent(plan, "post-start").pipe(
-        Effect.provideService(requireProjectEvent, () =>
+        Effect.provideService(ProjectApprovals, () =>
           Effect.promise(async () => {
             if (!swap) return;
             await unlink(link);

@@ -14,7 +14,7 @@ import { type ResolvedAppTarget, userAppRef } from "../../src/landofile/app-reso
 import { resolveStartAgentIntent } from "../../src/operations/start-agent-intent.ts";
 import { resolveStartGpgAgentIntent } from "../../src/operations/start-gpg-agent-intent.ts";
 import { resolveStartSshAgentIntent } from "../../src/operations/start-ssh-agent-intent.ts";
-import { projectExposureApprovalLayer } from "../../src/project-approval/exposure.ts";
+import { projectApprovalLayer } from "../../src/project-approval/authorize.ts";
 import { gpgAgentPlanExtension, resolveGpgAgentIntent } from "../../src/subsystems/gpg-agent/intent.ts";
 import { gpgAgentEligibleServices } from "../../src/subsystems/gpg-agent/overlay.ts";
 import { resolveSshAgentIntent, sshAgentPlanExtension } from "../../src/subsystems/ssh/intent.ts";
@@ -106,7 +106,7 @@ const loadFailure = new LandofileParseError({
 
 const withApprovedSyntheticAgent = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
-    Effect.provide(projectExposureApprovalLayer(undefined, () => Effect.succeed(true))),
+    Effect.provide(projectApprovalLayer(undefined, () => Effect.succeed(true))),
     Effect.provideService(StateStore, makeTestStateStore().service),
   );
 
@@ -118,7 +118,7 @@ for (const agent of cases) {
       agent
         .existing({ ...target, landofile: context })
         .pipe(
-          Effect.provide(projectExposureApprovalLayer(undefined, decide)),
+          Effect.provide(projectApprovalLayer(undefined, decide)),
           Effect.provideService(StateStore, store),
         );
     const denied = await Effect.runPromise(Effect.flip(resolve(landofile)));

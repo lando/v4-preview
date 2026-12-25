@@ -5,7 +5,7 @@ import type { AppPlanBase, GlobalConfig, LandofileShape, ServicePlan } from "@la
 import { ConfigService, LandofileService } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
 import { type ResolvedAppTarget, loadUserLandofileAt } from "../landofile/app-resolution.ts";
-import { requireProjectExposure } from "../project-approval/exposure.ts";
+import { requireProjectExposures } from "../project-approval/exposure.ts";
 import { agentDetail } from "../project-approval/exposure-text.ts";
 
 type AgentLandofile = Pick<LandofileShape, "sshAgent" | "gpgAgent">;
@@ -60,7 +60,6 @@ export const resolveStartAgentIntent = <Extension, Intent extends { readonly soc
         agentLandofile?.document ?? (extension === undefined ? {} : config.fallbackLandofile(extension)),
       globalConfig,
     });
-    const authorize = yield* requireProjectExposure;
     if (!eligible || !config.usesHost(intent)) return intent;
     const refused = () =>
       new HostApprovalRequiredError({
@@ -82,14 +81,17 @@ export const resolveStartAgentIntent = <Extension, Intent extends { readonly soc
         message: `Lando could not verify project approval for the ${config.label} host agent.`,
         remediation: "Review the project agent configuration and run `lando app:trust`.",
       });
-    if (authorize !== undefined && agentLandofile !== undefined) {
-      yield* authorize({
-        agent: config.agent,
-        landofile: agentLandofile,
-        plan,
-        ...(globalConfig === undefined ? {} : { globalConfig }),
-      }).pipe(Effect.catchTag("LandofileValidationError", () => Effect.fail(refused())));
-    } else if (agentLandofile !== undefined || extension !== undefined) {
+    if (agentLandofile !== undefined) {
+      yield* requireProjectExposures(
+        {
+          agent: config.agent,
+          landofile: agentLandofile,
+          plan,
+          ...(globalConfig === undefined ? {} : { globalConfig }),
+        },
+        "ask",
+      ).pipe(Effect.catchTag("LandofileValidationError", () => Effect.fail(refused())));
+    } else if (extension !== undefined) {
       return yield* refused();
     }
     return intent;

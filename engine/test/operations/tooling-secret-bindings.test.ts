@@ -283,7 +283,7 @@ test("an event cmd leaf receives its binding and its resolution registers redact
         invocations: prepared.success.invocations,
         requiresProvider: false,
         authorizeHost: prepared.success.authorizeHost,
-      }).pipe(Effect.provide(layers(hostEngine, redaction))),
+      }).pipe(Effect.provide(layers(hostEngine, redaction)), Effect.provide(approvedToolingFixture(ROOT))),
       (_, env) => {
         expect(env[binding?.[0] ?? ""]).toBe(SECRET_A);
         return { stdout: SECRET_A };

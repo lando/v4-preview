@@ -73,7 +73,7 @@ const run = Effect.fn("AppTrustCommand.run")(function* (input: unknown) {
       const layers = yield* presentLandofileLayers(root);
       const files = layers.filter(({ filePath }) => filePath.endsWith(".ts")).map(({ filePath }) => filePath);
       yield* admitProjectTypeScript(root, files, () => Effect.succeed(true));
-      const scriptItems = yield* admitProjectScripts(root, () => Effect.succeed(true));
+      const scriptItems = yield* admitProjectScripts(root);
       const gitItems: PendingApproval[] = [];
       const authored = yield* (
         managed

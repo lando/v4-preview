@@ -54,11 +54,9 @@ import { attachInvocationAuthority } from "../../src/planner/invocation-authorit
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import {
   type DecideProjectApproval,
-  ReserveProjectApprovalPrompt,
+  ProjectApprovalPrompt,
+  projectApprovalLayer,
 } from "../../src/project-approval/authorize.ts";
-import { projectEventApprovalLayer } from "../../src/project-approval/events.ts";
-import { projectScriptApprovalLayer } from "../../src/project-approval/scripts.ts";
-import { projectToolingApprovalLayer } from "../../src/project-approval/tooling.ts";
 import { EventCommandExecutor } from "../../src/services/event-command-executor.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
@@ -82,20 +80,11 @@ const executedLabel = (command: ReadonlyArray<string>, fallback: string): string
 
 /** Real approval over an empty store: a host callback, or a terminal that asks once per invocation. */
 const realApproval = (decide?: DecideProjectApproval) =>
-  Layer.mergeAll(
-    projectToolingApprovalLayer(undefined, decide),
-    projectEventApprovalLayer(undefined, decide),
-    projectScriptApprovalLayer(decide),
-  ).pipe(Layer.provide(makeTestStateStore().layer));
+  projectApprovalLayer(undefined, decide).pipe(Layer.provide(makeTestStateStore().layer));
 const promptedApproval = (prompts: string[]) => {
-  let asked = false;
   return Layer.mergeAll(
     realApproval(),
-    Layer.succeed(ReserveProjectApprovalPrompt, () => {
-      if (asked) return false;
-      asked = true;
-      return true;
-    }),
+    Layer.succeed(ProjectApprovalPrompt, { allowed: true }),
     Layer.succeed(InteractionService, {
       id: "test",
       isInteractive: Effect.succeed(true),
@@ -375,8 +364,8 @@ const reachedItems = [
   "tooling.leaf.cmd",
   "events.pre-leaf.0",
   "events.post-child.1",
-  "events.post-child.2",
   ".lando/scripts/greet.bun.sh",
+  "events.post-child.2",
 ];
 const reachedOrder = [
   "body",
@@ -441,11 +430,9 @@ test("one prompt lists and covers everything a new event step reaches", async ()
   expect(Exit.isSuccess(exit), JSON.stringify(exit)).toBe(true);
   expect(h.executed).toEqual(reachedOrder);
   expect(prompts).toHaveLength(1);
+  // The step's own text has everything it reaches, so nothing is listed a second time by itself.
   const places = prompts[0]?.split("\n").filter((line) => line.startsWith("    from ")) ?? [];
-  expect(places).toEqual(
-    reachedItems.map((item) => expect.stringContaining(item.replace(/\.(\d+)(?=\.|$)/gu, "[$1]"))),
-  );
-  // The new step's own item is enough to judge it, even when what it reaches was approved before.
+  expect(places).toEqual([expect.stringContaining("events.post-build[0]")]);
   const [, step] = prompts[0]?.split("\n\n") ?? [];
   for (const command of ["pre-host", "leaf-body", "nested-host", "lando greet", "post-host"])
     expect(step).toContain(command);

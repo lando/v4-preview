@@ -36,7 +36,7 @@ import { resolveGpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
 import { gpgAgentEligibleServices } from "../subsystems/gpg-agent/overlay.ts";
 import { resolveSshAgentIntent } from "../subsystems/ssh/intent.ts";
 import { sshAgentEligibleServices } from "../subsystems/ssh-agent/overlay.ts";
-import type { RootPin } from "./authorize.ts";
+import type { ApprovalGrant, RootPin } from "./authorize.ts";
 import {
   type MountFacts,
   agentDetail,
@@ -71,7 +71,6 @@ export interface ExposureInput {
   readonly plan?: AppPlanBase;
   readonly scratchOwner?: { readonly id: string; readonly owner: RootPin; readonly project: RootPin };
   readonly globalConfig?: GlobalConfig;
-  readonly explicit?: true;
   readonly agent?: "ssh" | "gpg";
   /** Set when the plan is a scratch fork, which uses the approvals of its source app. */
   readonly fork?: ForkApproval;
@@ -752,17 +751,17 @@ export const collectBindExposures = Effect.fnUntraced(function* (
   return bindings;
 });
 
-export const exposureGrant = (
-  root: string,
-  input: ExposureInput,
-  { scope, content, coveredFile }: Exposure,
-) => ({
-  canonicalRoot: root,
-  scope,
-  digest: coveredContentDigest("exposure", [
-    content,
-    provenanceOf(input.landofile)
-      ?.documents.filter((document) => document.file === coveredFile)
-      .map(({ digest }) => digest),
-  ]),
-});
+export const exposureGrant = (input: ExposureInput, exposure: Exposure): ApprovalGrant => {
+  const { scope, content, coveredFile, verifyUnchanged } = exposure;
+  return {
+    scope,
+    digest: coveredContentDigest("exposure", [
+      content,
+      provenanceOf(input.landofile)
+        ?.documents.filter((document) => document.file === coveredFile)
+        .map(({ digest }) => digest),
+    ]),
+    items: [exposureItem(exposure)],
+    ...(verifyUnchanged === undefined ? {} : { verifyUnchanged }),
+  };
+};
