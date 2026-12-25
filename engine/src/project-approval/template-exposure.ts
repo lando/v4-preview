@@ -132,7 +132,11 @@ const projectTemplateFacts = Effect.fnUntraced(function* (
   )
     return yield* refusal;
   return {
-    grants: exposure.map((item) => exposureGrant(root, input, item)),
+    grants: (yield* Effect.forEach(exposure, exposureGrant)).map(({ scope, digest }) => ({
+      canonicalRoot: root,
+      scope,
+      digest,
+    })),
     items: exposure.map(exposureItem),
     checks: exposure.flatMap(({ verifyUnchanged }) =>
       verifyUnchanged === undefined ? [] : [verifyUnchanged],

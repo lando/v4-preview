@@ -15,7 +15,7 @@ import {
   resolveLandofileForLint,
 } from "./event-set.ts";
 import { effectiveInvocationSites } from "./invocation-authority.ts";
-import { loadedScopeContext } from "./landofile-scopes.ts";
+import { type ServiceCredsScope, loadedScopeContext } from "./landofile-scopes.ts";
 import type { PlannerIssue } from "./resolved-validation.ts";
 import { toolingIssueSource } from "./tooling-provenance.ts";
 
@@ -70,6 +70,8 @@ interface ResolvedHostCode {
   readonly document: HostCodeDocument;
   /** Event steps that Lando refuses to run, so nobody can approve them. */
   readonly refused: readonly PlannerIssue[];
+  /** The whole project as planning reads it, unless its content stops that. */
+  readonly planned?: { readonly landofile: LoadScopedLandofile; readonly services: ServiceCredsScope };
   readonly unresolved?: { readonly paths: readonly ValidationIssuePath[]; readonly reason: string };
 }
 
@@ -117,16 +119,22 @@ export const resolveHostCode = Effect.fnUntraced(function* (landofile: LoadScope
   if (Result.isFailure(sites)) return loaded([sites.failure.message]);
   const document = plannedHostCode(resolution, sites.success);
   const refused = eventHostChoiceIssues(resolution, sites.success);
-  if (outcome._tag === "Resolved") return { document, refused } satisfies ResolvedHostCode;
+  const planned = {
+    landofile: { ...landofile, document: resolution.landofile, provenance: resolution.provenance },
+    services: resolution.serviceCredsScope,
+  };
+  if (outcome._tag === "Resolved") return { document, refused, planned } satisfies ResolvedHostCode;
   const known = new Set(resolution.services.map(({ name }) => name));
   const complete = Object.entries(resolution.landofile.services ?? {}).every(([name, service]) =>
     known.has(service.from ?? name),
   );
-  if (complete && resolution.blocked === undefined) return { document, refused } satisfies ResolvedHostCode;
+  if (complete && resolution.blocked === undefined)
+    return { document, refused, planned } satisfies ResolvedHostCode;
   const causes = [...resolution.unavailable.values()].flat();
   return {
     document,
     refused,
+    planned,
     unresolved: {
       paths: resolution.blocked ?? [],
       reason: sentences((causes.length > 0 ? causes : outcome.issues).map(({ message }) => message)),

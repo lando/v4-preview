@@ -417,16 +417,13 @@ function* assemblePlan(
         activations: preparedApp.activations,
         routerEnabled,
       });
-      yield* authorizeExposure(cached);
-      const proven = withCommittedLiteralDigests(cached, authoredLandofile);
-      return attachProjectFileSnapshot(
-        attachCompiledInvocationPlan(
-          attachResolutionTooling(proven, toolingResolution),
-          invocationAuthority,
-          cachedEvents,
-        ),
-        resolvedServices,
+      const plan = attachCompiledInvocationPlan(
+        attachResolutionTooling(withCommittedLiteralDigests(cached, authoredLandofile), toolingResolution),
+        invocationAuthority,
+        cachedEvents,
       );
+      yield* authorizeExposure(plan);
+      return attachProjectFileSnapshot(plan, resolvedServices);
     }
   }
 

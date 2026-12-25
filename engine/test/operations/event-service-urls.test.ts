@@ -26,7 +26,7 @@ import { runAppEvent } from "../../src/operations/events.ts";
 import { compileEffectiveEvents, withEventsPlan } from "../../src/planner/effective-events.ts";
 import { attachEffectiveTooling } from "../../src/planner/effective-tooling.ts";
 import { attachInvocationAuthority } from "../../src/planner/invocation-authority.ts";
-import { requireProjectEvent } from "../../src/project-approval/events.ts";
+import { ProjectApprovals } from "../../src/project-approval/authorize.ts";
 import { EventCommandExecutor } from "../../src/services/event-command-executor.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
@@ -134,7 +134,7 @@ const runEvent = async (
   });
   const run = runAppEvent(target, event).pipe(
     Effect.provideService(EventCommandExecutor, executor),
-    Effect.provideService(requireProjectEvent, () => Effect.void),
+    Effect.provideService(ProjectApprovals, () => Effect.void),
     Effect.provide(layer),
     Effect.result,
   );
