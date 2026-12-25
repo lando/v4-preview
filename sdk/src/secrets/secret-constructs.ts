@@ -15,7 +15,14 @@
  */
 
 import { REDACTED } from "./redactor.ts";
-import { isCodeValue, isEmptyLiteral, isOperator, isQuotedSymbol, isTokenCount } from "./secret-code.ts";
+import {
+  isCodeValue,
+  isEmptyLiteral,
+  isOperator,
+  isQuotedSymbol,
+  isTokenCount,
+  quotedCallEnd,
+} from "./secret-code.ts";
 import {
   type ClosedValue,
   type EnclosingQuote,
@@ -411,7 +418,10 @@ export const matchAssignment = (
       return keptSpan(runStart, value.end);
     const isSpaced = separator > runEnd && valueStart > separator + 1;
     if (isSpaced && isCodeValue(text, valueStart, value.end)) return undefined;
-    return maskedSpan(runStart, valueStart, value.end, REDACTED);
+    // A quote opened before the name could close inside the call.
+    const call =
+      isSpaced && !enclosingQuoteAt(context, runStart) ? quotedCallEnd(text, valueStart) : undefined;
+    return maskedSpan(runStart, valueStart, call ?? value.end, REDACTED);
   }
   if (separatorCode !== COLON || !isStructuralRun(name)) return undefined;
   let valueStart = separator + 1;
