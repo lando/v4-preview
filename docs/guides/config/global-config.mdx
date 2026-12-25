@@ -448,6 +448,19 @@ expect(JSON.parse(ambiguous.stdout).error.issues).toMatchObject([{ path: ["jobs"
 
 When no reading of the value fits, the error reports the one that got past the type check, so `lando config set router.httpPort 99999999` fails with `Expected a value between 1 and 65535`, and its remediation names what the key takes: an integer from 1 to 65535. Each issue in `--format=json` carries `kind`: `type` when the value is the wrong kind of value, `value` when the kind fits but a limit or allowed value rejects it, and `unexpected` or `missing` for a key that shouldn't or must be there.
 
+  <Scenario id="secret-named-settings" render={false} reason="config.yml settings with secret-looking names stay readable, and a key Lando does not know is still masked">
+    <Step name="read-settings-as-written">
+      <Run runtime="library" displayCode="lando config get defaultSecretStore --source raw --format=json" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, "host", "config", "config.yml"), "defaultSecretStore: env\napi_token: canary-value-9\n"));
+const view = yield* context.runCli("lando config --source raw --format=json");
+expect(view.exitCode, view.stdout + view.stderr).toBe(0);
+expect(JSON.parse(view.stdout).result.raw).toEqual({ defaultSecretStore: "env", api_token: "[redacted]" });
+for (const [key, shown] of [["defaultSecretStore", "env"], ["api_token", "[redacted]"]]) {
+  const run = yield* context.runCli("lando config get " + key + " --source raw --format=json");
+  expect(run.exitCode, run.stdout + run.stderr).toBe(0);
+  expect(JSON.parse(run.stdout).result.value).toBe(shown);
+}`} />
+    </Step>
+  </Scenario>
   <Scenario id="reject-out-of-range-port" render={false} reason="Inferred set failures report only the interpretation that passed the type check">
     <Step name="set-port">
       <Run command="lando config set router.httpPort 99999999 --format=json" expectExit={1} />

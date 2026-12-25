@@ -192,6 +192,73 @@ for (const source of ["resolved", "merged", "raw"]) {
 }`} />
     </Step>
   </Scenario>
+  <Scenario id="secret-named-definitions" render={false} reason="A service, task, or Compose secret with a secret-looking name stays readable beside masked literals">
+    <Step name="read-every-stage">
+      <Run runtime="library" displayCode="lando app:config --source raw --format=json" code={`yield* Effect.promise(() => Bun.write(context.testDir + "/.lando.yml", [
+  "name: secret-named-definitions",
+  "services:",
+  "  web:",
+  "    type: node:22",
+  "    secrets: [db_password]",
+  "    environment:",
+  '      STORE_TOKEN: "$' + '{secret:EXISTING}"',
+  "      DB_PASSWORD: canary-web-1",
+  "  auth-token:",
+  "    type: node:22",
+  "    command: sleep infinity",
+  "    environment:",
+  "      API_TOKEN: canary-service-2",
+  "secrets:",
+  "  db_password:",
+  "    file: ./db.txt",
+  "tooling:",
+  "  login-token: sleep",
+  "  reset-password:",
+  "    service: web",
+  "    description: Reset it",
+  "    cmd: npm run reset",
+  "    env:",
+  "      ADMIN_PASSWORD: canary-task-3",
+  "",
+].join(String.fromCharCode(10))));
+const reference = "$" + "{secret:EXISTING}";
+for (const source of ["raw", "merged", "resolved"]) {
+  const run = yield* context.runCli(["app:config", "--source", source, "--format=json"]);
+  expect(run.exitCode, run.stdout + run.stderr).toBe(0);
+  expect(run.stdout).not.toContain("canary-");
+  const { result } = JSON.parse(run.stdout);
+  const view = source === "raw" ? result.layers[0].document : result.landofile;
+  const resolved = source === "resolved";
+  expect(view.services.web.secrets).toMatchObject([resolved ? { source: "db_password" } : "db_password"]);
+  expect(view.services.web.environment).toEqual({
+    STORE_TOKEN: resolved ? { _tag: "SecretRef", reference: "EXISTING" } : reference,
+    DB_PASSWORD: "[redacted]",
+  });
+  expect(view.services["auth-token"]).toMatchObject({
+    type: "node:22",
+    command: "sleep infinity",
+    environment: { API_TOKEN: "[redacted]" },
+  });
+  expect(view.secrets).toEqual({ db_password: { file: "./db.txt" } });
+  expect(view.tooling).toMatchObject({
+    "login-token": resolved ? { cmd: "sleep" } : "sleep",
+    "reset-password": {
+      service: "web",
+      description: "Reset it",
+      cmd: "npm run reset",
+      env: { ADMIN_PASSWORD: "[redacted]" },
+    },
+  });
+  for (const key of ["services.auth-token", "tooling", "secrets"]) {
+    const get = yield* context.runCli(["app:config", "get", key, "--source", source, "--format=json"]);
+    expect(get.exitCode, get.stdout + get.stderr).toBe(0);
+    const { value } = JSON.parse(get.stdout).result;
+    const shown = key === "services.auth-token" ? view.services["auth-token"] : view[key];
+    expect(source === "raw" ? value[0].document : value).toEqual(shown);
+  }
+}`} />
+    </Step>
+  </Scenario>
 </Guide>
 
 ## Select inside a document
