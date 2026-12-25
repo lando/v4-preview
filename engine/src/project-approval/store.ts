@@ -105,9 +105,11 @@ export const makeHostApprovalStore = Effect.fnUntraced(function* (store: StateSt
           ]),
         );
         const gone = new Set(replaced.map(answerKey));
-        const room = new Map<string, number>();
+        // Only a project that this yes is for has a limit now.
+        const room = new Map(added.map(({ canonicalRoot }) => [canonicalRoot, PROJECT_LIMIT]));
         const take = ({ canonicalRoot }: Approval) => {
-          const left = room.get(canonicalRoot) ?? PROJECT_LIMIT;
+          const left = room.get(canonicalRoot);
+          if (left === undefined) return true;
           room.set(canonicalRoot, left - 1);
           return left > 0;
         };

@@ -101,6 +101,18 @@ test("one request may need more approvals than a project keeps", async () => {
   );
 });
 
+test("a yes for one project leaves another with more approvals than a project keeps", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const store = yield* makeHostApprovalStore(makeTestStateStore().service);
+      const grants = Array.from({ length: 1010 }, (_, at) => grantOf(`at:${at}`));
+      yield* store.approve("/other", grants, verified);
+      yield* store.approve("/app", grants.slice(0, 1), verified);
+      expect(yield* store.missing("/other", grants)).toEqual([]);
+    }),
+  );
+});
+
 test.each([
   ["app:trust --revoke", "revoke"],
   ["an app:trust that drops them", "replace"],
