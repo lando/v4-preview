@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type AppPlan, type SecretFilePlan, ServiceName } from "@lando/sdk/schema";
 import { emitYamlDocument } from "@lando/sdk/yaml";
@@ -61,6 +62,120 @@ describe("secret files in a plan", () => {
     }),
   );
 
+  test("take a reference where the secret is used, and plan what a top-level secret would", async () => {
+    const planned = async (yaml: string) => {
+      let files: readonly SecretFilePlan[] | undefined;
+      await withApp(yaml, async ({ plan, lint }) => {
+        files = filesOf(await plan(), "web");
+        expect((await lint()).violations).toEqual([]);
+      });
+      return files;
+    };
+    const inline = await planned(
+      web(`secrets:
+  - '\${secret:STRIPE_KEY}'
+  - source: '\${secret:API_KEY}'
+    target: /etc/app/key
+    mode: 0400`),
+    );
+    expect(inline).toHaveLength(2);
+    expect(inline).toEqual(
+      await planned(`secrets:
+  STRIPE_KEY:
+    content: '\${secret:STRIPE_KEY}'
+  API_KEY:
+    content: '\${secret:API_KEY}'
+${web(`secrets:
+  - STRIPE_KEY
+  - source: API_KEY
+    target: /etc/app/key
+    mode: 0400`)}`),
+    );
+  });
+
+  test.each([
+    ["npm-token", "/run/secrets/npm-token", "npm-token"],
+    ["/etc/app/token", "/etc/app/token", "token"],
+    ["/etc/deploy keys/my key", "/etc/deploy keys/my key", "my-key"],
+    ["/etc/app/ключ", "/etc/app/ключ", "secret"],
+  ])("name a reference that is no file name after its target %s", (target, path, name) =>
+    withApp(
+      web(`secrets:\n  - source: '\${secret:op://team/npm/token}'\n    target: ${target}`),
+      async ({ plan }) => {
+        expect(filesOf(await plan(), "web")).toMatchObject([
+          {
+            name,
+            target: path,
+            source: { kind: "value", value: { _tag: "SecretRef", reference: "op://team/npm/token" } },
+          },
+        ]);
+      },
+    ),
+  );
+
+  test.each([
+    [
+      { source: "op://vault/item/field", target: "/etc/app/key", mode: 0o400 },
+      { target: "/etc/app/key", mode: 0o400 },
+    ],
+    [
+      { source: "op://vault/item/field", uid: 33 },
+      { target: "/run/secrets/item-field", uid: 33 },
+    ],
+    [
+      { source: "${secret:op://vault/item/field}", uid: 33 },
+      { target: "/run/secrets/item-field", uid: 33 },
+    ],
+    [
+      { source: "NPM_TOKEN", target: "npm", gid: 33 },
+      { target: "/run/secrets/npm", gid: 33 },
+    ],
+    [
+      { source: "${secret:op://vault/item/field}", target: "/data/config/key", uid: 33 },
+      { target: "/run/secrets/key", uid: 33 },
+    ],
+  ])("the advice for the entry %j keeps what the entry says", (entry, expected) => {
+    const yaml = (grant: object) =>
+      web(
+        `storage: [/data]\nsecrets:\n  - ${Object.entries(grant)
+          .map(([key, value]) => `${key}: ${JSON.stringify(value)}`)
+          .join("\n    ")}`,
+      );
+    return withApp(yaml(entry), async ({ lint }) => {
+      const suggestion = (await lint()).violations[0]?.suggestion ?? "";
+      const source = /source to '([^']+)'/u.exec(suggestion)?.[1] ?? entry.source;
+      const target = /target(?: to|:) ([\w/-]+)/u.exec(suggestion)?.[1];
+      const fixed = { ...entry, source, ...(target === undefined ? {} : { target }) };
+      expect(Object.keys(fixed), suggestion).toEqual(expect.arrayContaining(Object.keys(entry)));
+      await withApp(yaml(fixed), async ({ plan }) => {
+        expect(filesOf(await plan(), "web"), suggestion).toMatchObject([expected]);
+      });
+      expect(suggestion).not.toContain("an entry with");
+    });
+  });
+
+  test("read an expression that names a store reference as that reference", async () => {
+    const planned = async (one: string, other: string) => {
+      let files: readonly SecretFilePlan[] | undefined;
+      await withApp(
+        web(`secrets:\n  - '${one}'\n  - source: '${other}'\n    target: npm`),
+        async ({ plan }) => {
+          files = filesOf(await plan(), "web");
+        },
+      );
+      return files;
+    };
+    const inline = await planned("${secret:API_KEY}", "${secret:op://team/npm/token}");
+    expect(inline).toHaveLength(2);
+    expect(await planned("{{ secrets.API_KEY }}", '{{ secrets["op://team/npm/token"] }}')).toEqual(inline);
+  });
+
+  test("replace a lower layer's whole list, inline references included", () =>
+    withApp(`${DEFINITIONS}${web("secrets:\n  - '${secret:STRIPE_KEY}'")}`, async ({ root, plan }) => {
+      await writeFile(join(root, ".lando.local.yml"), "services:\n  web:\n    secrets:\n      - token\n");
+      expect(filesOf(await plan(), "web")?.map(({ name }) => name)).toEqual(["token"]);
+    }));
+
   test("reach the jobs and services Lando derives from the service that asked", () =>
     withApp(
       `${DEFINITIONS}services:
@@ -88,7 +203,7 @@ describe("secret files in a plan", () => {
   web:
     type: lando
     image: alpine:3.22
-    secrets: [api_key]
+    secrets: ['\${secret:API_KEY}']
   worker:
     from: web
     command: sleep 1000
@@ -212,7 +327,37 @@ const refusals: ReadonlyArray<{
     label: "an undeclared secret",
     yaml: `${DEFINITIONS}${web("secrets: [api_kye]")}`,
     path: ["services", "web", "secrets", 0],
-    advice: /top-level secrets/u,
+    advice: /top-level secrets.*'\$\{secret:api_kye\}'/u,
+  },
+  {
+    label: "a store path written as a name",
+    yaml: web("secrets: ['op://team/npm/token']"),
+    path: ["services", "web", "secrets", 0],
+    advice: /source: '\$\{secret:op:\/\/team\/npm\/token\}' and target: npm-token/u,
+  },
+  {
+    label: "a reference inside other text",
+    yaml: web("secrets: ['user:${secret:API_KEY}']"),
+    path: ["services", "web", "secrets", 0],
+    advice: /top-level secret.*content/u,
+  },
+  {
+    label: "a long entry with a reference inside other text",
+    yaml: web("secrets: [{source: '${secret:USER}:${secret:API_KEY}', target: login}]"),
+    path: ["services", "web", "secrets", 0],
+    advice: /top-level secret.*content/u,
+  },
+  {
+    label: "a reference that is no file name, without a target",
+    yaml: web("secrets: ['${secret:op://team/npm/token}']"),
+    path: ["services", "web", "secrets", 0],
+    advice: /source: '\$\{secret:op:\/\/team\/npm\/token\}' and target: npm-token/u,
+  },
+  {
+    label: "an inline and a named secret at one path",
+    yaml: `${DEFINITIONS}${web("secrets: [api_key, '${secret:api_key}']")}`,
+    path: ["services", "web", "secrets", 1],
+    advice: /own target/u,
   },
   {
     label: "a secret and a config's text at one path",
