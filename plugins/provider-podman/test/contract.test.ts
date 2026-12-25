@@ -323,6 +323,7 @@ const makeFakeApi = () => {
           return { status: existed ? 204 : 404, body: "" };
         }
         if (request.method === "GET" && request.path.includes("/images/") && request.path.endsWith("/json")) {
+          if (request.path.includes("contract-missing")) return { status: 404, body: "" };
           return {
             status: 200,
             body: JSON.stringify({

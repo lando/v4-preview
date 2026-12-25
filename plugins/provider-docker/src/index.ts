@@ -133,6 +133,7 @@ export interface ProviderLayerOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly eventService?: BringUpOptions["eventService"];
   readonly logFileAccess?: LogFileAccess;
+  readonly locateContainerHelper?: ResolveContainerHelper;
   readonly resolveContainerHelper?: ResolveContainerHelper;
   readonly appliedPlanState?: PluginStateStore;
   readonly appliedPlanStateDir?: string;
@@ -451,6 +452,9 @@ const makeRuntimeProviderWithContext = (
       env: effectiveEnv,
       ...(options.eventService === undefined ? {} : { eventService: options.eventService }),
       ...(options.logFileAccess === undefined ? {} : { logFileAccess: options.logFileAccess }),
+      ...(options.locateContainerHelper === undefined
+        ? {}
+        : { locateContainerHelper: options.locateContainerHelper }),
       ...(options.resolveContainerHelper === undefined
         ? {}
         : { resolveContainerHelper: options.resolveContainerHelper }),
@@ -584,12 +588,20 @@ export const plugin = definePlugin({
         readAppliedPlanStrict: (ctx, appId) => loadAppliedPlanStrict(ctx.stateStore, appId),
         pruneAppliedPlan: (ctx, target) => pruneAppliedPlan(ctx.stateStore, target),
         make: Effect.fn("RuntimeProvider.make")(function* (ctx) {
-          const { paths, platform, env, resolveContainerHelper, sanitizeAppliedPlan, eventService } =
-            yield* providerHostInputs;
+          const {
+            paths,
+            platform,
+            env,
+            locateContainerHelper,
+            resolveContainerHelper,
+            sanitizeAppliedPlan,
+            eventService,
+          } = yield* providerHostInputs;
           return yield* makeRuntimeProvider({
             platform,
             env,
             ...(eventService === undefined ? {} : { eventService }),
+            locateContainerHelper,
             resolveContainerHelper,
             appliedPlanState: ctx.stateStore,
             appliedPlanStateDir: paths.pluginStateDir(PLUGIN_NAME),

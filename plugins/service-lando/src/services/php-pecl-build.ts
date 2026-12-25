@@ -3,6 +3,8 @@ export interface PeclBuild {
   readonly version: string;
   /** `./configure` arguments, as shell text. */
   readonly configure?: ReadonlyArray<string>;
+  /** Where the tarball keeps the extension's source, when not at its top level. */
+  readonly sourceDir?: string;
   /** File name in PHP's scan directory; the official helper's own name when omitted. */
   readonly iniName?: string;
 }
@@ -21,7 +23,7 @@ export const peclBuildCommands = (build: PeclBuild): ReadonlyArray<string> => {
   const configure = ["./configure", ...(build.configure ?? [])].join(" ");
   return [
     `tar -xzf ${peclTarballPath(build)} -C /tmp`,
-    `( cd ${source} && phpize && ${configure} && make -j"$(nproc)" && strip --strip-unneeded modules/*.so && make install )`,
+    `( cd ${build.sourceDir === undefined ? source : `${source}/${build.sourceDir}`} && phpize && ${configure} && make -j"$(nproc)" && strip --strip-unneeded modules/*.so && make install )`,
     `docker-php-ext-enable ${build.iniName === undefined ? "" : `--ini-name ${build.iniName} `}${build.name}`,
     `rm -rf ${peclTarballPath(build)} ${source}`,
   ];

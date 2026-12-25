@@ -197,6 +197,19 @@ describe("RuntimeProvider contract", () => {
     },
   );
 
+  test.each([
+    ["finds nothing", undefined, "findArtifact finds the image of a container"],
+    [
+      "finds every image",
+      { providerId: TEST_PROVIDER_ID, ref: "node:22-alpine" },
+      "findArtifact reports nothing for an image the runtime does not have",
+    ],
+  ])("rejects a provider whose image lookup %s", async (_label, found, assertion) => {
+    const provider = { ...TestRuntimeProvider, findArtifact: () => Effect.succeed(found) };
+    const failure = await Effect.runPromise(runProviderContract(provider).pipe(Effect.flip));
+    expect(failure.assertion).toBe(assertion);
+  });
+
   test("skips the digest fixture when artifact pull is unsupported", async () => {
     // Given
     const provider = {
@@ -292,6 +305,15 @@ describe("RuntimeProvider contract", () => {
       provider,
       "readContainerSecrets reads a container whose labels name a secret, once, when no service is requested",
     );
+  });
+
+  test("rejects an apply preview that differs from what apply does", async () => {
+    const provider = {
+      ...TestRuntimeProvider,
+      previewApply: () => Effect.succeed({ [TEST_SERVICE_NAME]: { change: { action: "keep" } } }),
+    } satisfies typeof TestRuntimeProvider;
+
+    await expectContractFailure(provider, "previewApply answers create before the first apply");
   });
 
   test("rejects an image build that ignores secrets the provider does not support", async () => {

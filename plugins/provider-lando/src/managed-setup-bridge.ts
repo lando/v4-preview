@@ -1,5 +1,6 @@
 import type { PodmanApiClient } from "@lando/container-runtime/engine-api";
 import type { BringUpOptions } from "@lando/container-runtime/podman/bring-up";
+import { findSshClient } from "@lando/container-runtime/podman/machine-ssh-bridge";
 import { ProviderUnavailableError, type StateStoreError } from "@lando/sdk/errors";
 import type { RetryPolicy } from "@lando/sdk/probe";
 import { type HostPlatform, type ProviderCapabilities, hostPlatformFamily } from "@lando/sdk/schema";
@@ -156,7 +157,7 @@ export const makeManagedSetupOperations = (
         shouldManageRuntime &&
         family === "win32" &&
         process.platform === "win32" &&
-        Bun.which("ssh.exe") === null
+        findSshClient("ssh.exe") === undefined
       ) {
         return yield* Effect.fail(
           new ProviderUnavailableError({

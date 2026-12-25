@@ -31,7 +31,8 @@ export interface ExecutableCommandFlagSpec {
    * Invoked once per supplied scalar occurrence after primitive conversion
    * (string / number / boolean) and before options validation. May return a
    * value synchronously or via `Promise`. A throw or rejection surfaces as
-   * `CommandInputValidationError`.
+   * `CommandInputValidationError`. The message of a thrown `Error` is shown to
+   * the user, except for a `sensitive` flag.
    */
   readonly parse?: (input: string) => unknown | Promise<unknown>;
 }

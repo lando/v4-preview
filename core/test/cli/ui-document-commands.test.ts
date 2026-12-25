@@ -223,7 +223,7 @@ const surfaces: ReadonlyArray<{
           ],
           keptGlobalApp: true,
           keptScratchApps: 0,
-          runtimeServiceStopped: false,
+          backgroundServices: { stopped: [], notStopped: [] },
         },
         ctx,
       ),

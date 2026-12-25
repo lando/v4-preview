@@ -3,7 +3,7 @@ import { transportFailure } from "@lando/http-client/transport-failure";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ScannerError } from "@lando/sdk/errors";
 import { type ProbeOutcome, runProbe } from "@lando/sdk/probe";
-import type { ScanPlan, ServiceName } from "@lando/sdk/schema";
+import { type ScanPlan, type ServiceName, URL_CHECK_USER_AGENT } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
 import type { ScanAttempt, ScanEndpoint, ScanVerdict } from "@lando/sdk/services";
 import { Clock, Duration, Effect, Ref } from "effect";
@@ -96,7 +96,7 @@ const makeAttempt = Effect.fnUntraced(function* (
     Effect.map(
       Effect.result(
         Effect.scoped(
-          deps.http.get(target.url).pipe(
+          deps.http.get(target.url, { headers: { "user-agent": URL_CHECK_USER_AGENT } }).pipe(
             Effect.provideService(RequestPolicy, {
               redirect: config.maxRedirects > 0 ? "follow" : "manual",
               callerId: "url-scanner",

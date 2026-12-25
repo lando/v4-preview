@@ -84,7 +84,7 @@ Bundled plugins remain separate packages governed by the public plugin contract.
 | Canonical `lando4` translation | `@lando/lando4` | Bundled, two-way; explicit conversion and encoding for declared refresh (§7.4.2) only. MUST depend only on `@lando/sdk` and MUST NOT participate in discovery/ordinary loading. |
 | Lando 3 conversion | `@lando/lando3` | Bundled, decode-only, explicit-only; also contributes the read-only `lando3-leftovers` / `lando3-shadow` doctor checks (§10.9); MUST depend only on `@lando/sdk` and `@lando/paths` and MUST NOT participate in normal bootstrap |
 | Proxy / CA | `@lando/proxy-traefik`, `@lando/ca-mkcert` | Optional |
-| Service base | `@lando/service-lando` | Required for `type: lando` |
+| Service base | `@lando/service-lando` | Required for `type: lando`. Contributes the `profile:list` and `profile:show` commands (§8.2.9). |
 | Logger | Built-in Effect logger | Always available |
 | Renderer | `@lando/renderer-lando` | Bundled default |
 | Notifications | `@lando/notify-lando` | Bundled optional policy plugin |

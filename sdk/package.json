@@ -44,6 +44,7 @@
     "./schema/services/phpmyadmin": "./src/schema/services/phpmyadmin.ts",
     "./schema/services/tomcat": "./src/schema/services/tomcat.ts",
     "./schema/services/varnish": "./src/schema/services/varnish.ts",
+    "./schema/services/xhgui": "./src/schema/services/xhgui.ts",
     "./docs/components": "./src/docs/components/index.ts",
     "./engine-placement": "./src/engine-placement/index.ts",
     "./errors": "./src/errors/index.ts",

@@ -839,6 +839,16 @@ export const COMMAND_WARNING_CODES = {
     context: { service: "Service whose return to readiness Lando could not confirm." },
     owner: "@lando/sql",
   },
+  LANDO_SECRET_FILE_STALE: {
+    summary:
+      "A running service keeps the secret file it started with, and the file on this machine now differs.",
+    remediation: "Run `lando restart -s <service>` to give the service the current file.",
+    context: {
+      service: "Service that was left running.",
+      files: "Comma-separated names of the secrets whose files differ.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_SERVICE_OOM_KILLED: {
     summary: "The runtime explicitly reported that the service container was OOMKilled.",
     remediation: "Check the service's memory usage and container memory limit.",

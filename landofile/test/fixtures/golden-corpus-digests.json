@@ -1106,6 +1106,10 @@
       "digest": "f6d5f16cf3e6b65f43e5cc0452cb61550a9e14aebd0d1ff644d23fe9cbe6cbf4"
     },
     {
+      "fixture": "docs/guides/flags-and-args/fixtures/block-input",
+      "digest": "954181eda249d120105e068fc0b2ee80c89126ecf1f78b239754e0ecf995d7dd"
+    },
+    {
       "fixture": "docs/guides/flags-and-args/fixtures/destructive-task",
       "digest": "1d63c16281c6e9fa13e17333ec30849dded04f098964d3728d06c57ae3a652db"
     },
@@ -2554,7 +2558,7 @@
     },
     {
       "fixture": "docs/guides/xhprof-xhgui/fixtures/xhprof-demo",
-      "digest": "91bd3273a289aa51f8f493533cd73b4ba334cebade955db094a86f7edd8d0c3c"
+      "digest": "9e20e00b3b27796b448dd4593d936f9add282f7caedfff5da68997dfb7a11c17"
     },
     {
       "fixture": "docs/guides/your-landofile/fixtures/anchor-edit",

@@ -7,6 +7,7 @@ import { Context, Effect, Option } from "effect";
 import { ScratchForkApproval, forkCovers, forkRefusal, forkSubject } from "./scratch-fork.ts";
 import { PendingProjectApprovals, makeHostApprovalStore } from "./store.ts";
 
+export type PendingApprovals = NonNullable<typeof PendingProjectApprovals.Service>;
 type ApprovalStore = Effect.Success<ReturnType<typeof makeHostApprovalStore>>;
 
 export type ObserveProjectApprovalWrite = (approval: {
@@ -75,22 +76,44 @@ export const verifyProjectApprovalRoot = (canonicalRoot: string, items: HostAppr
         }),
   );
 
+const saveApprovals = Effect.fnUntraced(function* (
+  entries: PendingApprovals["entries"],
+  verify: Effect.Effect<void, HostApprovalRequiredError>,
+) {
+  if (entries.length === 0) return;
+  const store = yield* makeHostApprovalStore(yield* StateStore);
+  const written = yield* store.commit(entries, verify);
+  const report = yield* ProjectApprovalWrites;
+  for (const approval of written) report?.(approval);
+});
+
 /** Hold invocation-local receipts through discovery, then commit all verified grants in one mutation. */
 export const withProjectApprovalTransaction = Effect.fnUntraced(function* <A, E, R>(
   work: Effect.Effect<A, E, R>,
 ) {
   if ((yield* PendingProjectApprovals) !== undefined) return yield* work;
-  const pending: NonNullable<typeof PendingProjectApprovals.Service> = { entries: [], checks: [] };
+  const pending: PendingApprovals = { entries: [], checks: [] };
   const result = yield* work.pipe(Effect.provideService(PendingProjectApprovals, pending));
-  if (pending.entries.length > 0) {
-    const store = yield* makeHostApprovalStore(yield* StateStore);
-    const verify = Effect.forEach(pending.checks, (check) => check, { discard: true });
-    const written = yield* store.commit(pending.entries, verify);
-    const report = yield* ProjectApprovalWrites;
-    for (const approval of written) report?.(approval);
-  }
+  yield* saveApprovals(
+    pending.entries,
+    Effect.forEach(pending.checks, (check) => check, { discard: true }),
+  );
   return result;
 });
+
+/**
+ * Save the approvals routing held, exactly as they were reviewed. Each covers a digest that is checked
+ * again at use, so a file that changed since needs a new approval instead of getting one here.
+ */
+export const saveHeldProjectApprovals = (held: PendingApprovals) =>
+  saveApprovals(
+    held.entries,
+    Effect.forEach(
+      new Set(held.entries.map(({ canonicalRoot }) => canonicalRoot)),
+      (root) => verifyProjectApprovalRoot(root, [{ kind: "project-root", file: root, path: [] }]),
+      { discard: true },
+    ),
+  );
 
 export const missingProjectApproval = (appRoot: string, items: HostApprovalRequiredError["items"]) =>
   new HostApprovalRequiredError({
@@ -131,6 +154,19 @@ export const ReserveProjectApprovalPrompt = Context.Reference<(() => boolean) | 
   { defaultValue: () => undefined },
 );
 
+/** Marks a preview: whoever decides, it asks nothing and approves nothing. */
+export const refusePreviewApproval = (): boolean => false;
+
+/** Marks routing with `--dry-run`: it never asks, and the command may turn out to take no `--trust-project`. */
+export const refuseRoutedPrompt = (): boolean => false;
+
+/** The commands that approve a project from this invocation, for an error's remediation. */
+export const approvalCommands = Effect.map(ReserveProjectApprovalPrompt, (reserve) =>
+  reserve === refusePreviewApproval || reserve === refuseRoutedPrompt
+    ? "run `lando app:trust`"
+    : "run `lando app:trust` or explicitly pass `--trust-project`",
+);
+
 /** No terminal or a cancelled prompt leaves the current content unapproved. */
 export const confirmProjectHostApproval: DecideProjectApproval = ({ appRoot, items }) =>
   Effect.gen(function* () {
@@ -166,20 +202,21 @@ export const requireProjectApproval = Effect.fnUntraced(function* <E>(
     return;
   }
   yield* verify;
+  const previewing = (yield* ReserveProjectApprovalPrompt) === refusePreviewApproval;
   const scratchFork = yield* ScratchForkApproval;
   const fork = scratchFork !== undefined && forkCovers(scratchFork, canonicalRoot) ? scratchFork : undefined;
   const subject = { appRoot: canonicalRoot, items };
   if (
-    fork?.trusted !== true &&
-    (decide === undefined || !(yield* decide(fork === undefined ? subject : forkSubject(fork, subject))))
+    previewing ||
+    (fork?.trusted !== true &&
+      (decide === undefined || !(yield* decide(fork === undefined ? subject : forkSubject(fork, subject)))))
   ) {
     if (fork !== undefined) return yield* forkRefusal(fork, subject);
     return yield* new HostApprovalRequiredError({
       appRoot: canonicalRoot,
       items,
       message: "This project needs approval before its configuration can use the host.",
-      remediation:
-        "Review the listed items, then run `lando app:trust` or explicitly pass `--trust-project`.",
+      remediation: `Review the listed items, then ${yield* approvalCommands}.`,
     });
   }
   yield* verify;

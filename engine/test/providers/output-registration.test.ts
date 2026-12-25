@@ -119,7 +119,10 @@ const registryLayer = (
           loadAppFeature: unsupported,
         }),
         Layer.succeed(Downloader, Effect.runSync(makeTestDownloader()).service),
-        Layer.succeed(ContainerHelperAssets, { resolve: () => Effect.die("unused helper") }),
+        Layer.succeed(ContainerHelperAssets, {
+          locate: () => Effect.die("unused helper"),
+          resolve: () => Effect.die("unused helper"),
+        }),
         Layer.succeed(ManagedFileService, Effect.runSync(makeTestManagedFileStore()).service),
         Layer.succeed(
           PathsService,

@@ -286,6 +286,6 @@ describe("provider-lando runtime status", () => {
 
     const result = await Effect.runPromise(provider.teardownRuntimeService);
 
-    expect(result).toEqual({ terminated: false });
+    expect(result).toEqual({ state: "idle" });
   });
 });

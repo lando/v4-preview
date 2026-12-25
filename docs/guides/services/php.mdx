@@ -397,7 +397,7 @@ The webroot doesn't move the working directory, which defaults to the app mount 
 
 PHP accepts only `framework: wordpress`, `framework: symfony`, or `framework: none` (or omit `framework:`); other names such as `drupal` or `laravel` fail planning because PHP recipes configure webroot, `allowOverride`, extensions, and tooling directly. Omit `webroot:` or use `.` to serve the app root at `/app`. To serve a framework public directory, set `webroot: public`, or put nginx in front with `via: fpm`. Relative paths resolve against `/app`; `LANDO_WEBROOT` inside the container is always the resolved absolute path. An absolute value such as `webroot: /srv/site` is allowed when you need a very specific container path outside the usual app layout. To change PHP settings, set them under `ini:`. See [Change PHP settings](./php-settings.mdx). For a whole `php.ini` file of your own, use a read-only mount or a Compose `configs:` grant. See [Customize PHP](./php-customization.mdx#mount-a-custom-phpini) for both forms.
 
-## Add extensions or a debugger
+## Add extensions, a debugger, or a profiler
 
 Each of these is one key on the PHP service, and Lando builds what it needs into the image on the next `lando start`:
 
@@ -411,8 +411,9 @@ services:
 
 - `extensions:` adds PHP extensions by name. See [Add a PHP extension](./php-customization.mdx#add-a-php-extension).
 - `xdebug:` installs Xdebug and gives you `lando xdebug on` and `off`. See [Debug PHP with Xdebug in PhpStorm](../tooling/xdebug-phpstorm.mdx).
+- `xhprof: true`, with a service of `type: xhgui`, profiles every web request, and `xhprof: trigger` only the requests you choose. Both profile scripts on request. See [Profile PHP requests with XHProf and XHGui](../tooling/xhprof-xhgui.mdx).
 
-Both need Lando's stock PHP image. A service with its own `image:` or Dockerfile installs them itself.
+All three need Lando's stock PHP image. A service with its own `image:` or Dockerfile installs them itself.
 
 ## Run Composer
 

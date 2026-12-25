@@ -813,23 +813,35 @@ describe("reading secret files back", () => {
     }
   });
 
-  test("a container removed during the read contributes nothing", async () => {
+  const inspectedOnce = (after: number) => {
     let inspected = false;
     const api: EngineHttpApi = {
       request: ({ method, path }) =>
         Effect.sync(() => {
           if (path.startsWith("/containers/json?")) return json(200, []);
-          if (method === "HEAD" || inspected) return json(404, {});
+          if (method === "HEAD") return json(404, {});
+          if (inspected) return json(after, {});
           inspected = true;
           return json(200, { Config: { Labels: labels, Env: [] }, State: { StartedAt: "one" } });
         }),
       stream: () => Stream.fail(unavailable(404)) as Stream.Stream<never, never> as Stream.Stream<Uint8Array>,
     };
-    const read = readContainerSecrets(
+    return readContainerSecrets(
       { app },
       { services: [], containerIds: [`gone-${crypto.randomUUID()}`] },
       { api, ctx },
     );
-    expect((await Effect.runPromise(read)).flatMap(({ files }) => files)).toEqual([]);
+  };
+
+  test("a container removed during the read contributes nothing", async () => {
+    expect((await Effect.runPromise(inspectedOnce(404))).flatMap(({ files }) => files)).toEqual([]);
+  });
+
+  test("an engine that fails during the read is not a container it can't open", async () => {
+    const error = await Effect.runPromise(Effect.flip(inspectedOnce(500)));
+
+    expect(error).toMatchObject({ _tag: "ProviderUnavailableError", operation: "readContainerSecrets" });
+    expect(error.message).toContain("from the container engine");
+    expect(error.remediation).toBe(ctx.remediation);
   });
 });
