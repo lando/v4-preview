@@ -12,7 +12,7 @@ import { DataTransferError, ScratchAppError } from "@lando/sdk/errors";
 import { AbsolutePath, type DataTransferSpec } from "@lando/sdk/schema";
 import type { DataMover, EventService, ProcessRunner } from "@lando/sdk/services";
 import { Effect } from "effect";
-import type { ForkApproval } from "../project-approval/scratch-fork.ts";
+import type { PinnedRoot } from "../project-approval/scratch-approval.ts";
 import { withScratchTypeScriptApproval } from "../project-approval/scratch-typescript.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import type { AdmittedScratchConfigSource } from "./config-source.ts";
@@ -237,7 +237,7 @@ export const materializeScratchFork = Effect.fnUntraced(function* (
     readonly source: Effect.Success<ReturnType<typeof selectLandofileRoot>>;
     readonly copy: Parameters<typeof copyScratchFork>[1];
     readonly inputs: LandofileRuntimeInputs;
-    readonly pins: Record<"source" | "managed", ForkApproval["source"]>;
+    readonly pins: Record<"source" | "managed", PinnedRoot>;
   },
   services: Parameters<typeof copyScratchFork>[2] & {
     readonly events: Pick<typeof EventService.Service, "publish">;
