@@ -305,7 +305,7 @@ describe("live channel piece-cap boundary splits (#2995)", () => {
     {
       label: "vendor token straddling the 64 KiB cap",
       prefixLen: 65_510,
-      suffix: ` pushed ghp_${"a".repeat(30)}hunter2sekret done\n`,
+      suffix: ` pushed ghp_${"aB1".repeat(10)}hunter2sekret done\n`,
     },
     { label: "Bearer cut inside introducer", prefixLen: 65_532, suffix: " Bearer hunter2sekret done\n" },
     {

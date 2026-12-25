@@ -7,7 +7,7 @@
  * secret values out of user-visible output.
  */
 
-export { holdsCredentialToken } from "./credential-tokens.ts";
+export { credentialTokenKind } from "./credential-tokens.ts";
 export { inlineMountContentMask } from "./inline-content.ts";
 export { type SensitiveInputFieldSpec, collectSensitiveInputTokens } from "./input-redaction.ts";
 export {

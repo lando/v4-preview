@@ -206,6 +206,8 @@ mysql --password *** db1
 # documentation placeholders and look-alikes of vendor tokens
 export GH=ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 STRIPE: sk_live_...
+export GITLAB=glpat-your-personal-access-token
+url: https://x.test/?k=AIzaxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 Set NOTIFY to xoxb-your-token-here
 npm_config_cache=/home/lando/.npm npm_lifecycle_event=install
 task_test_implementationofthewholeshippingflow

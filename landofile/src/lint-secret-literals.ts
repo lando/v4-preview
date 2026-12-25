@@ -1,7 +1,7 @@
 import { eligibleBindingPath, isPlainRecord, landofilePolicyPath } from "@lando/sdk/landofile";
 import { type ConfigLintViolation, LANDO_DOCS_URL, type ValidationIssuePath } from "@lando/sdk/schema";
 import {
-  holdsCredentialToken,
+  credentialTokenKind,
   isPublicDefaultCredential,
   isSecretStructuralName,
   nameSegments,
@@ -100,7 +100,7 @@ const literalKind = (
   value: string,
   { publicValues, hosts, hostsComplete }: Context,
 ): Literal["kind"] | undefined => {
-  if (holdsCredentialToken(value)) return "credential-token";
+  if (credentialTokenKind(value) !== undefined) return "credential-token";
   if (path[0] === "services" && path[2] === "creds") return undefined;
   if (value.trim().length === 0 || value.includes("{{") || value.includes("${")) return undefined;
   const url = urlCredential(value);
