@@ -31,7 +31,7 @@ import {
 } from "@lando/sdk/task-progress";
 import { storeErrorRemediation } from "@lando/state-store";
 import { writeFileAtomic } from "@lando/state-store/atomic";
-import { Cause, Effect, Exit, Result, Schema } from "effect";
+import { Cause, Effect, Exit, Predicate, Result, Schema } from "effect";
 import { rejectIntelMacHost } from "./host-support.ts";
 import {
   buildManagedMachineInitArgs,
@@ -44,6 +44,7 @@ import {
   RecordedMachineOwnership,
   providerStatePath,
   readExistingMachineOwnership,
+  readSetupState,
   reportUnverifiedOwnership,
 } from "./setup-machine-ownership.ts";
 
@@ -1147,16 +1148,18 @@ const verifyRuntimeBundle = (bundle: RuntimeBundle) =>
         : new ProviderBundleChecksumError("Failed to verify the Lando runtime bundle checksum.", cause),
   });
 
+interface SetupState {
+  readonly podmanVersion: string;
+  readonly runtimeBundleVersion?: string;
+  readonly runtimeBundleSha256?: string;
+  readonly runtimeBinDir?: string;
+  readonly socketPath?: string;
+  readonly machine?: RecordedMachineOwnership;
+}
+
 export const persistSetupState = (
   stateDir: string,
-  state: {
-    readonly podmanVersion: string;
-    readonly runtimeBundleVersion?: string;
-    readonly runtimeBundleSha256?: string;
-    readonly runtimeBinDir?: string;
-    readonly socketPath?: string;
-    readonly machine?: RecordedMachineOwnership;
-  },
+  state: SetupState | { readonly machine: RecordedMachineOwnership },
   renameState: (from: string, to: string) => Promise<void> = rename,
 ) =>
   Effect.tryPromise({
@@ -1198,6 +1201,19 @@ export const persistSetupState = (
         cause,
       }),
   });
+
+/**
+ * Records a machine that an ordinary command made again, and keeps the rest of what setup saved.
+ * Without usable saved state the machine is all there is to record.
+ */
+export const recordRecreatedMachine = Effect.fnUntraced(function* (
+  stateDir: string,
+  runner: PodmanMachineRunner,
+): Effect.fn.Return<void, ProviderUnavailableError> {
+  const saved = yield* readSetupState(stateDir);
+  const machine = yield* createdMachineOwnership(runner);
+  yield* persistSetupState(stateDir, { ...(Predicate.isObject(saved) ? saved : {}), machine });
+});
 
 const SETUP_PARENT_ID = "provider-setup";
 

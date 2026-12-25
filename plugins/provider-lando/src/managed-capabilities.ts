@@ -59,6 +59,7 @@ export interface ManagedRuntimeLifecycleDeps {
   readonly runtimeGenerationStore?: RuntimeGenerationStore;
   readonly runtimeNetwork?: RuntimeNetwork;
   readonly machineNetwork?: MachineNetworkSync;
+  readonly stateDir?: string;
   readonly readinessPolicy?: RetryPolicy;
   readonly artifactDownload?: ArtifactDownload;
   readonly nftCacheDir?: string;
@@ -108,6 +109,7 @@ export const makeManagedRuntimeEnsure = (deps: ManagedRuntimeLifecycleDeps): Man
     runtimeGenerationStore,
     runtimeNetwork,
     machineNetwork,
+    stateDir,
     readinessPolicy,
     artifactDownload,
     nftCacheDir,
@@ -158,6 +160,7 @@ export const makeManagedRuntimeEnsure = (deps: ManagedRuntimeLifecycleDeps): Man
           ...(runtimeGenerationStore === undefined ? {} : { generationStore: runtimeGenerationStore }),
           ...(runtimeNetwork === undefined ? {} : { runtimeNetwork }),
           ...(machineNetwork === undefined ? {} : { machineNetwork }),
+          ...(stateDir === undefined ? {} : { stateDir }),
           ...(readinessPolicy === undefined ? {} : { readinessPolicy }),
           ...(progress === undefined
             ? {}

@@ -56,7 +56,12 @@ import {
   registryMirrorsToml,
   writeCaBundle,
 } from "./runtime-network.ts";
-import { type PodmanMachineRunner, ensureMacOSPodmanMachine, ensureWindowsPodmanMachine } from "./setup.ts";
+import {
+  type PodmanMachineRunner,
+  ensureMacOSPodmanMachine,
+  ensureWindowsPodmanMachine,
+  recordRecreatedMachine,
+} from "./setup.ts";
 
 const hostSecretsRedactor = () => standaloneSecretsRedactor({ ...process.env });
 
@@ -79,6 +84,8 @@ export interface EnsureRuntimeDeps extends Omit<LinuxRuntimeHealthDeps, "private
   readonly catatonitProvision?: EnsureManagedCatatonitOptions;
   readonly machineRunner?: PodmanMachineRunner;
   readonly machineNetwork?: MachineNetworkSync;
+  /** Holds setup's record of the machine; absent when nothing records one. */
+  readonly stateDir?: string;
   readonly rootlessProbes?: RootlessProbes;
   readonly readinessPolicy?: RetryPolicy;
   readonly withLaunchLock?: <A, E>(body: Effect.Effect<A, E>) => Effect.Effect<A, E | StateStoreError>;
@@ -562,32 +569,23 @@ export const ensureRuntime = Effect.fn("ProviderLando.ensureRuntime")(function* 
 ): Effect.fn.Return<void, ProviderUnavailableError> {
   yield* rejectIntelMacHost(deps.platform, deps.arch);
   const family = hostPlatformFamily(deps.platform);
-  if (family === "darwin") {
-    return yield* deps.machineRunner === undefined
-      ? Effect.fail(missingMachineRunnerError("darwin"))
-      : ensureMachineRuntime(
-          deps,
-          deps.machineRunner,
-          ensureMacOSPodmanMachine(
-            deps.prepareNativeInit === true
-              ? deps.machineRunner
-              : { ...deps.machineRunner, verifyNativeInit: Effect.void },
-          ).pipe(Effect.asVoid),
-        );
-  }
-
-  if (family === "win32") {
-    return yield* deps.machineRunner === undefined
-      ? Effect.fail(missingMachineRunnerError("win32"))
-      : ensureMachineRuntime(
-          deps,
-          deps.machineRunner,
-          ensureWindowsPodmanMachine(
-            deps.prepareNativeInit === true
-              ? deps.machineRunner
-              : { ...deps.machineRunner, verifyNativeInit: Effect.void },
-          ).pipe(Effect.asVoid),
-        );
+  if (family === "darwin" || family === "win32") {
+    const runner = deps.machineRunner;
+    if (runner === undefined) return yield* Effect.fail(missingMachineRunnerError(family));
+    const ensureMachine = family === "darwin" ? ensureMacOSPodmanMachine : ensureWindowsPodmanMachine;
+    return yield* ensureMachineRuntime(
+      deps,
+      runner,
+      ensureMachine(
+        deps.prepareNativeInit === true ? runner : { ...runner, verifyNativeInit: Effect.void },
+        undefined,
+        deps.stateDir === undefined ? Effect.void : recordRecreatedMachine(deps.stateDir, runner),
+      ).pipe(
+        Effect.flatMap(({ createdByLando }) =>
+          createdByLando ? (runner.activateApiSocket ?? Effect.void) : Effect.void,
+        ),
+      ),
+    );
   }
 
   return yield* ensureLinuxRuntime(deps);

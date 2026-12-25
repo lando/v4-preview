@@ -573,6 +573,7 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
       : { runtimeGenerationStore: options.runtimeGenerationStore }),
     ...(options.runtimeNetwork === undefined ? {} : { runtimeNetwork: options.runtimeNetwork }),
     ...(options.machineNetwork === undefined ? {} : { machineNetwork: options.machineNetwork }),
+    ...(stateDir === undefined ? {} : { stateDir }),
     ...(options.readinessPolicy === undefined ? {} : { readinessPolicy: options.readinessPolicy }),
     ...(options.artifactDownload === undefined ? {} : { artifactDownload: options.artifactDownload }),
     ...(options.nftCacheDir === undefined ? {} : { nftCacheDir: options.nftCacheDir }),

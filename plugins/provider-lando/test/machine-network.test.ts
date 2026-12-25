@@ -17,6 +17,7 @@ const PASSWORD = 's3cret%"word';
 const PROXY = { https: `http://me:${PASSWORD}@localhost:8080`, noProxy: ["corp.example"] };
 const CORP_PEM = "-----BEGIN CERTIFICATE-----\ncorp\n-----END CERTIFICATE-----\n";
 const CREATED = "2026-12-24T10:00:00Z";
+const REMADE = "2026-12-24T12:00:00Z";
 
 /** A running machine that Lando made, and everything Lando runs while it brings it in line. */
 const makeMachine = async (options: {
@@ -38,6 +39,8 @@ const makeMachine = async (options: {
     );
   };
   await own(CREATED);
+  const calls: string[] = [];
+  let status: "running" | "missing" = "running";
   const memory = makeTestStateStore();
   const stateStore = makePluginStateStore(
     memory.service,
@@ -48,10 +51,23 @@ const makeMachine = async (options: {
   let live = CREATED;
   let failGuest = false;
   const machineRunner: PodmanMachineRunner = {
-    inspect: Effect.succeed("running"),
+    inspect: Effect.sync(() => status),
     createdAt: Effect.sync(() => live),
-    create: Effect.die("must not create"),
-    start: Effect.die("must not start"),
+    create: Effect.suspend(() => {
+      if (status !== "missing") return Effect.die("must not create");
+      calls.push("create");
+      live = REMADE;
+      return Effect.void;
+    }),
+    start: Effect.suspend(() => {
+      if (status !== "missing") return Effect.die("must not start");
+      calls.push("start");
+      status = "running";
+      return Effect.void;
+    }),
+    activateApiSocket: Effect.sync(() => {
+      calls.push("activate");
+    }),
     stop: Effect.die("must not stop"),
     upgrade: Effect.die("must not upgrade"),
     teardown: Effect.die("must not tear down"),
@@ -67,7 +83,11 @@ const makeMachine = async (options: {
         configDir: root,
         socketPath: "/run/podman.sock",
         pidPath: join(root, "podman.pid"),
-        podmanApi: { info: Effect.succeed({}), ping: Effect.void },
+        podmanApi: {
+          info: Effect.succeed({}),
+          ping: Effect.sync(() => calls.push("ping")).pipe(Effect.asVoid),
+        },
+        stateDir: root,
         serviceRunner: {
           launch: () => Effect.die("must not launch"),
           isAlive: () => Effect.die("must not look for a host service"),
@@ -97,6 +117,11 @@ const makeMachine = async (options: {
   return {
     ensure,
     spawned,
+    calls,
+    setupStatePath: providerStatePath(root),
+    remove: () => {
+      status = "missing";
+    },
     state: () => [...memory.snapshot().values()].map((bytes) => new TextDecoder().decode(bytes)).join("\n"),
     failGuest: (fail: boolean) => {
       failGuest = fail;
@@ -190,6 +215,53 @@ describe("bringing the machine in line with Lando config", () => {
     await using foreign = await makeMachine({ createdByLando: false });
     await foreign.ensure({ proxy: PROXY });
     expect(foreign.spawned).toEqual([]);
+  });
+});
+
+describe("a machine that was deleted and that an ordinary command makes again", () => {
+  const REMADE_MACHINE = { name: "lando", createdByLando: true, createdAt: REMADE };
+
+  test("is recorded as Lando's, keeps what setup saved, and gets the settings once", async () => {
+    await using machine = await makeMachine({});
+    await writeFile(
+      machine.setupStatePath,
+      JSON.stringify({
+        podmanVersion: "6.0.2",
+        socketPath: "/run/podman.sock",
+        machine: { name: "lando", createdByLando: true, createdAt: CREATED },
+      }),
+    );
+    await machine.ensure({ proxy: PROXY });
+    machine.remove();
+    await machine.ensure({ proxy: PROXY });
+    expect(JSON.parse(await readFile(machine.setupStatePath, "utf8"))).toEqual({
+      podmanVersion: "6.0.2",
+      socketPath: "/run/podman.sock",
+      machine: REMADE_MACHINE,
+    });
+    expect(machine.spawned).toHaveLength(2);
+    await machine.ensure({ proxy: PROXY });
+    expect(machine.spawned).toHaveLength(2);
+  });
+
+  test.each([
+    ["missing", undefined],
+    ["not JSON", "{"],
+  ])("is recorded when the saved setup state is %s", async (_name, saved) => {
+    await using machine = await makeMachine({});
+    await rm(machine.setupStatePath);
+    if (saved !== undefined) await writeFile(machine.setupStatePath, saved);
+    machine.remove();
+    await machine.ensure();
+    expect(JSON.parse(await readFile(machine.setupStatePath, "utf8"))).toEqual({ machine: REMADE_MACHINE });
+  });
+
+  test("has its Windows API socket turned on before Lando waits for the API", async () => {
+    await using machine = await makeMachine({ platform: "win32" });
+    machine.remove();
+    await machine.ensure();
+    const made = machine.calls.slice(machine.calls.indexOf("create"));
+    expect(made).toEqual(["create", "start", "activate", "ping"]);
   });
 });
 
