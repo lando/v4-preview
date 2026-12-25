@@ -200,12 +200,11 @@ const LIFECYCLE_COMMANDS: ReadonlySet<string> = new Set([
   "app:storage:reset",
 ]);
 
-/** Whether a step of `events`, or of a task's hooks that it fires, may run one of those commands. */
-const runsLifecycle = (
-  plan: AppPlan,
-  events: readonly LandofileEventName[],
-  seen = new Set<string>(),
-): boolean =>
+/**
+ * Whether a step of `events`, or of a task's hooks that it fires, may run one of those commands. When none
+ * does, `seen` ends up with every event that the steps reach.
+ */
+const runsLifecycle = (plan: AppPlan, events: readonly LandofileEventName[], seen: Set<string>): boolean =>
   events.some((event) => {
     if (seen.has(event)) return false;
     seen.add(event);
@@ -233,12 +232,15 @@ export const firedEventNeeds = Effect.fnUntraced(function* (
   plan: AppPlan,
   events: readonly LandofileEventName[],
 ) {
-  const lifecycle = runsLifecycle(plan, events);
+  const seen = new Set<string>();
+  const lifecycle = runsLifecycle(plan, events, seen);
   const fired = lifecycle ? [...new Set([...events, ...AppLifecycleEventName.literals])] : events;
   // A step in a container of its own gives that container all that the service may use.
   const uses =
     lifecycle ||
-    planUsesEphemeralSteps(Object.fromEntries(events.map((event) => [event, plan.events?.[event] ?? []])));
+    planUsesEphemeralSteps(
+      Object.fromEntries(Object.entries(plan.events ?? {}).filter(([event]) => seen.has(event))),
+    );
   return {
     steps: yield* eventStepGrants(plan, fired),
     exposes: uses ? reviewedInput(plan) : undefined,

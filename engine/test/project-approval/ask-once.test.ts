@@ -361,6 +361,14 @@ test.each([
     { "pre-check": [{ command: "app:{{ event.x }}" }] },
     ["events.pre-check.0", "events.pre-start.0"],
   ],
+  [
+    "runs a task whose hook runs in a container of its own",
+    {
+      "pre-check": [{ command: "app:build" }],
+      "pre-build": [{ cmd: "echo", service: "web", ephemeral: true }],
+    },
+    [],
+  ],
   ["runs in a container of its own", { "pre-check": [{ cmd: "echo", service: "web", ephemeral: true }] }, []],
 ])("a task whose hook %s asks first about all that this needs", async (_name, events, steps) => {
   const tooling = {
