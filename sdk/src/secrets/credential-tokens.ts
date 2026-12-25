@@ -34,8 +34,8 @@ const FORMATS = [
 const MARKER =
   /ghp_|gho_|ghr_|ghu_|ghs_|github_pat_|glpat-|xox[a-z]-|k_live_|k_test_|npm_|k-ant-|k-proj-|k-svcacct-|T3BlbkFJ|AIza|SG\.[\w-]|hpat_|pypi-AgE/u;
 
-/** The token starts a word; an escape letter (`\n`), a percent escape, and a color code end the text before it. */
-const WORD_START = "(?:(?<!\\w)|(?<=\\\\[nrt]|%[0-9A-Fa-f]{2}|\\[[0-9;]{0,16}m))";
+/** The token starts a word; an escape letter (`\n`) and a percent escape end the text before it. */
+const WORD_START = "(?:(?<!\\w)|(?<=\\\\[nrt]|%[0-9A-Fa-f]{2}))";
 /** One repeated character after the prefix is a documentation placeholder. */
 const NOT_PLACEHOLDER = "(?![a-z]+(?:[_-][a-z0-9]{1,6}){0,2}[_-]([A-Za-z0-9])\\1+(?![\\w-]))";
 

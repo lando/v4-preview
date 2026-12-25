@@ -210,3 +210,10 @@ Set NOTIFY to xoxb-your-token-here
 npm_config_cache=/home/lando/.npm npm_lifecycle_event=install
 task_test_implementationofthewholeshippingflow
 sk_test_example
+
+# colored output without a secret
+[34m"total_tokens"[0m: [36m1234[0m,
+[32mconst token = readToken(input);[0m
+[33mBearer[0m token expected in the request
+[1mtoken[0m: [32m"${API_TOKEN}"[0m
+[31mx[0m password must not be empty

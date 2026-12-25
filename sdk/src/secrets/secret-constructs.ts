@@ -261,13 +261,16 @@ export interface OpenSecretConstruct {
   readonly maskReplacement?: string;
 }
 
-/** The construct as it stands once the text before it changed length by `offset`. */
-export const moveOpenConstruct = (open: OpenSecretConstruct, offset: number): OpenSecretConstruct => ({
+/** The construct in another form of its text, where the character at `index` stands at `moved(index)`. */
+export const moveOpenConstruct = (
+  open: OpenSecretConstruct,
+  moved: (index: number) => number,
+): OpenSecretConstruct => ({
   ...open,
-  start: open.start + offset,
-  valueStart: open.valueStart + offset,
-  ...(open.maskStart === undefined ? {} : { maskStart: open.maskStart + offset }),
-  ...(open.maskEnd === undefined ? {} : { maskEnd: open.maskEnd + offset }),
+  start: moved(open.start),
+  valueStart: moved(open.valueStart),
+  ...(open.maskStart === undefined ? {} : { maskStart: moved(open.maskStart) }),
+  ...(open.maskEnd === undefined ? {} : { maskEnd: moved(open.maskEnd) }),
 });
 
 /**

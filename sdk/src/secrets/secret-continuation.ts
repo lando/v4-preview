@@ -83,7 +83,7 @@ export const startSecretContinuation = (
   if (construct.yamlBlockIndent !== undefined)
     return { kind: "yaml-block", keyIndent: construct.yamlBlockIndent, lineIndent: 0 };
   if (construct.quote === undefined)
-    return isBearerWord(text, construct.start) ? { kind: "bearer" } : undefined;
+    return isBearerWord(text.slice(construct.start), 0) ? { kind: "bearer" } : undefined;
   const escapeRun = countBackslashes(text, construct.valueStart);
   const mark = text.charCodeAt(construct.start);
   const suffix: ContinuationSuffix = construct.keepsValueQuoting

@@ -48,6 +48,17 @@ describe("line continuation: a released Bearer introducer", () => {
     expect(stream.push("public")).toEqual(["public"]);
   });
 
+  test("masks a token after a colored introducer was released", () => {
+    // Given a color code right before the introducer.
+    const time = clock();
+    const stream = createLineStreamRedactor(createRedactor("secrets"), { timeBound: time.timeBound });
+    expect(stream.push("\u001b[32mBearer\u001b[0m")).toEqual([]);
+    time.advance(500);
+    expect(stream.expire()).toEqual(["\u001b[32mBearer\u001b[0m"]);
+    // When / Then
+    expect(stream.push("eyJhbGciOi.abc-123 rest")).toEqual(["[redacted] rest"]);
+  });
+
   test("a prose word after a released Bearer introducer ends suppression untouched", () => {
     // Given an introducer released fail-closed.
     const time = clock();

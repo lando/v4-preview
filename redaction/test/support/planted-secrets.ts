@@ -188,6 +188,21 @@ const SPELLINGS: readonly Spelling[] = [
     write: (s, r) =>
       `tool ${r.pick(FLAG_NAMES)}  ${r.pick([`"two words ${s}"`, `'${s}'`, `'it'\\''s ${s}'`, `"abc"'${s}'`])} db`,
   },
+  {
+    name: "colored",
+    lineStart: true,
+    write: (s, r) =>
+      r.pick([
+        `\u001b[34m"password"\u001b[0m: \u001b[32m"${s}"\u001b[0m`,
+        `\u001b[34m"password"\u001b[0m: \u001b[32m"first\n${s}"\u001b[0m`,
+        `\u001b[32mtoken: ${s} more`,
+        `\u001b[1mauth\u001b[0m=\u001b[32m${s}\u001b[0m`,
+        `Bearer \u001b[32m${s}\u001b[0m`,
+        `\u001b[32mhttps://u:${s}@h.test`,
+        `\u001b[2K\u001b[1G${vendorToken(s, r)}`,
+        `tool --password\u001b[0m ${s} db`,
+      ]),
+  },
   // Each value is one edit away from the program text, counts, and literals that stay readable.
   {
     name: "code-lookalike",
