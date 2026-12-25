@@ -34,7 +34,7 @@ import { DateTime, Effect, Option } from "effect";
 import { resolvePlanAgentEnvAllowlist } from "../config/agent-env-policy.ts";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
 import { effectiveToolingForPlan } from "../planner/effective-tooling.ts";
-import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
+import { eventStepSites, invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
 import { missingEventApproval, requireProjectEvent } from "../project-approval/events.ts";
 import { admitRecordedApp, planAppKind } from "../providers/app-placement.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
@@ -45,6 +45,7 @@ import {
   isEventBoundaryError,
   isEventRuntimeError,
 } from "../tooling/event-errors.ts";
+import { eventExpressionContext } from "../tooling/event-expression-context.ts";
 import { EventStepCompileError, compileEventStepProgram } from "../tooling/step-compiler.ts";
 import type { ToolingCommandStepLeaf } from "../tooling/step-program.ts";
 import { runToolingStepProgram } from "../tooling/step-runner.ts";
@@ -535,7 +536,7 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
           ]),
         })),
       ).pipe(mapFailureErrors((error) => eventError(error, event, first.step, redactor, first.source)));
-      const context: ExpressionContext = payload === undefined ? {} : { event: payload };
+      const context = eventExpressionContext(payload);
       const environmentResolver = yield* Effect.serviceOption(EnvironmentValueResolver);
       const processRunner = yield* Effect.serviceOption(ProcessRunner);
       const builds = yield* Effect.serviceOption(BuildOrchestrator);
@@ -549,11 +550,12 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
           file: eventStepFile("project", plan.metadata.source),
           event,
           index,
+          ...eventStepSites(plan, event, index),
+          ...(reached === undefined ? {} : { reached }),
         };
-        const sites = sitesUnder(planSites, ["events", event, index]);
         return authorize === undefined || entry === undefined
-          ? Effect.fail(missingEventApproval(at, reached))
-          : authorize({ ...at, step: entry.step, sites, ...(reached === undefined ? {} : { reached }) });
+          ? missingEventApproval({ ...at, step: entry?.step })
+          : authorize({ ...at, step: entry.step });
       };
 
       yield* runToolingStepProgram(

@@ -8,14 +8,24 @@ import {
   eventStepHostSites,
   projectScriptId,
 } from "@lando/landofile/host-code";
+import { reachedHostCode } from "@lando/landofile/host-code-text";
 import type { HostApprovalRequiredError } from "@lando/sdk/errors";
 import type { AppPlan, LandofileEventName } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { effectiveToolingForPlan, toolingSourceResolverForPlan } from "../planner/effective-tooling.ts";
-import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
+import {
+  eventStepSites,
+  invocationAuthorityForPlan,
+  shownSitesForPlan,
+} from "../planner/invocation-authority.ts";
 import { installedPluginCommands } from "../plugins/contribution-graph.ts";
 import type { ReachedHostCode } from "../project-approval/events.ts";
-import { type HostCodeGrant, eventGrant, toolingGrant } from "../project-approval/host-code.ts";
+import {
+  type HostCodeGrant,
+  eventGrant,
+  stepOutsidePaths,
+  toolingGrant,
+} from "../project-approval/host-code.ts";
 import { coveredEventFiles, findOutsideFiles, literalTargets } from "../project-approval/outside-files.ts";
 import type { ResolvedToolingCommandStepLeaf, ResolvedToolingTaskStepLeaf } from "../tooling/step-runner.ts";
 import { eventStepFile } from "./event-step-identity.ts";
@@ -27,22 +37,27 @@ export type ApproveHostEvent = (
 
 const siteGrant = (
   plan: AppPlan,
-  {
-    tasks,
-    outsideFiles,
-    program,
-  }: Pick<EventHostTargets, "tasks" | "outsideFiles"> & { readonly program: InvocationProgram },
+  targets: EventHostTargets,
+  program: InvocationProgram,
   site: EventHostSite,
 ): HostCodeGrant | undefined => {
-  if (site.kind === "event")
+  const { tasks, outsideFiles } = targets;
+  const shown = shownSitesForPlan(plan);
+  if (site.kind === "event") {
+    const own = eventStepSites(plan, site.event, site.index);
     return eventGrant(
-      { ...site, sites: sitesUnder(program, ["events", site.event, site.index]) },
+      { ...site, ...own },
       {
         file: eventStepFile("project", plan.metadata.source),
         path: ["events", site.event, site.index],
       },
       literalTargets(site.step, outsideFiles),
+      {
+        runs: reachedHostCode(site.step, targets, shown, own.sites),
+        outside: stepOutsidePaths(site.step, outsideFiles),
+      },
     );
+  }
   const task = site.kind === "task" ? tasks[site.name] : undefined;
   if (site.kind !== "task" || task === undefined) return undefined;
   const source = toolingSourceResolverForPlan(plan)(site.name);
@@ -51,6 +66,7 @@ const siteGrant = (
       name: site.name,
       task,
       sites: sitesUnder(program, ["tooling", site.name]),
+      shownSites: sitesUnder(shown, ["tooling", site.name]),
       locate: (path) => {
         const origin = source.locate?.(path);
         return {
@@ -110,7 +126,7 @@ export const withHostStepApproval = Effect.fnUntraced(function* <
     ...Object.values(events).flatMap((steps) => steps.map((declared) => declared.step)),
   ]);
   const program = invocationAuthorityForPlan(plan)?.sites ?? [];
-  const sites = eventStepHostSites(step, {
+  const targets: EventHostTargets = {
     tasks,
     events,
     sites: program,
@@ -118,13 +134,22 @@ export const withHostStepApproval = Effect.fnUntraced(function* <
     isScript: (id) => scripts.has(id),
     // Without the plugin list, a command nobody else claims may be one of theirs.
     isPluginCommand: (id) => pluginCommands?.has(id) ?? true,
-  });
+  };
+  const sites = eventStepHostSites(step, targets);
+  const own = eventStepSites(plan, event, leaf.authoredIndex).sites;
+  const authored = events[event]?.find(({ index }) => index === leaf.authoredIndex)?.step;
+  // The approval covers every round of a loop, so show them all when the text says what they are.
+  const whole =
+    authored !== undefined &&
+    eventStepHostSites(authored, targets, own).every(({ reach, kind }) => kind !== "step" || reach === "host")
+      ? authored
+      : step;
   const files = yield* coveredEventFiles({
     appRoot: String(plan.root),
     writable: Object.values(plan.services).flatMap(({ mounts }) =>
       mounts.flatMap((mount) => (mount.type === "bind" && !mount.readOnly ? [mount.source] : [])),
     ),
-    authored: events[event]?.find(({ index }) => index === leaf.authoredIndex)?.step,
+    authored,
     step,
     outsideFiles,
   });
@@ -148,13 +173,14 @@ export const withHostStepApproval = Effect.fnUntraced(function* <
   if (sites.length === 0) return yield* scopedRun;
   const grants = new Map(
     sites.flatMap((site) => {
-      const grant = siteGrant(plan, { tasks, outsideFiles, program }, site);
+      const grant = siteGrant(plan, targets, program, site);
       return grant === undefined ? [] : [[grant.scope, grant] as const];
     }),
   );
   const scriptIds = new Set(sites.flatMap((site) => (site.kind === "script" ? [site.id] : [])));
   yield* approve(leaf.authoredIndex, {
     files,
+    runs: reachedHostCode(whole, targets, shownSitesForPlan(plan), whole === authored ? own : []),
     grants: [...grants.values()],
     scripts: [...scriptIds].flatMap((id) => scripts.get(id) ?? []),
   });
