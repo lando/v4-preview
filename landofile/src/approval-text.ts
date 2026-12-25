@@ -86,12 +86,18 @@ const writeOutside =
     leadsTo: "target" in leadsTo ? { ...leadsTo, target: text(leadsTo.target) } : leadsTo,
   });
 
+/** One setting can need an approval as written and as planned. When both say the same, list it once. */
+export const saysTheSame = (left: HostApprovalItem, right: HostApprovalItem) => Bun.deepEquals(left, right);
+
 /** Write out the items of an error. A failed check has no text of its own. */
 export const writeApprovals = (
   items: Arr.NonEmptyReadonlyArray<PendingApproval | ReportedFailure>,
   mask?: ApprovalMask,
 ): Arr.NonEmptyReadonlyArray<HostApprovalItem> =>
-  Arr.map(items, (item) => ("describe" in item ? writeApproval(item, mask) : item));
+  Arr.dedupeWith(
+    Arr.map(items, (item) => ("describe" in item ? writeApproval(item, mask) : item)),
+    saysTheSame,
+  );
 
 export const typeScriptApproval = (file: string): PendingApproval => ({
   kind: "typescript",

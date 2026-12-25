@@ -2,6 +2,7 @@ import {
   type ApprovalMask,
   type PendingApproval,
   reportApprovalMask,
+  saysTheSame,
   writeApproval,
   writeApprovals,
 } from "@lando/landofile/approval-text";
@@ -13,7 +14,7 @@ import {
 } from "@lando/redaction/service";
 import type { HostApprovalRequiredError } from "@lando/sdk/errors";
 import { HostEnvironment } from "@lando/sdk/services";
-import { Effect, Option } from "effect";
+import { Array as Arr, Effect, Option } from "effect";
 
 type PendingItems = Parameters<typeof writeApprovals>[0];
 
@@ -36,7 +37,12 @@ export const reportApprovals: Effect.Effect<ReportApprovals> = Effect.map(
 );
 
 export const itemsForReport = (items: readonly PendingApproval[]) =>
-  Effect.map(reportMask, (mask) => items.map((item) => writeApproval(item, mask)));
+  Effect.map(reportMask, (mask) =>
+    Arr.dedupeWith(
+      items.map((item) => writeApproval(item, mask)),
+      saysTheSame,
+    ),
+  );
 
 /**
  * Items for whoever decides on them. A project's own text is never hidden, not even what looks like a

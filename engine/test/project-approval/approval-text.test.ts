@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { writeApproval } from "@lando/landofile/approval-text";
+import { writeApproval, writeApprovals } from "@lando/landofile/approval-text";
 import { loadLandofileFile } from "@lando/landofile/service";
 import { makeRedactionService } from "@lando/redaction/service";
 import { AbsolutePath } from "@lando/sdk/schema";
@@ -14,7 +14,7 @@ import { appConfigLint } from "../../src/operations/app-config-lint.ts";
 import { executeToolingInvocations } from "../../src/operations/tooling-compile.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import { admitProjectExposures } from "../../src/project-approval/exposure.ts";
-import { collectConfigurationExposures } from "../../src/project-approval/exposure-facts.ts";
+import { collectConfigurationExposures, exposureItem } from "../../src/project-approval/exposure-facts.ts";
 import { admitProjectHostCode } from "../../src/project-approval/host-code.ts";
 import { testEnvironmentResolverLayerFor } from "../environment-values.ts";
 import { planApp } from "../plan-app.ts";
@@ -403,17 +403,18 @@ services:
         },
         PluginRegistryLayer.layer,
       );
-      return [{ landofile }, { landofile, plan }].map((input) =>
-        collectConfigurationExposures(input, file).map((item) => writeApproval(item).detail[1]),
-      );
+      return [{ landofile }, { landofile, plan }].map((input) => {
+        const [first, ...rest] = collectConfigurationExposures(input, file).map(exposureItem);
+        return first && writeApprovals([first, ...rest]).map(({ detail }) => detail?.[1]);
+      });
     }).pipe(Effect.provide(PluginRegistryLayer.layer)),
   );
   const powers = '    cap_add: ["{{ env.MY_API_TOKEN }}-fast-shop"]';
   const readiness = (user: string) => `    check '{{ env.MY_API_TOKEN }} fast shop' ${user}`;
   expect(shown).toEqual([
     [powers, readiness("'{{ services.db.creds.user }}'")],
-    // The plan's own copies need approval too, and hold the value of the environment.
-    [powers, readiness("lando"), powers, readiness("lando")],
+    // The plan's own copies need approval too. They hold the value of the environment, but show the same.
+    [powers, readiness("lando")],
   ]);
 });
 
