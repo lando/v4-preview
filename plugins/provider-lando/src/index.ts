@@ -55,7 +55,7 @@ import {
   type StateStoreError,
 } from "@lando/sdk/errors";
 import type { LogFileAccess } from "@lando/sdk/log-follow";
-import { type PluginStateStore, definePlugin } from "@lando/sdk/plugins";
+import { type HostTeardownResult, type PluginStateStore, definePlugin } from "@lando/sdk/plugins";
 import type { RetryPolicy } from "@lando/sdk/probe";
 import {
   type AppPlanBase,
@@ -458,7 +458,7 @@ export interface ProviderLayerOptions {
 
 interface RuntimeProviderServiceControls {
   readonly getRuntimeServiceStatus: Effect.Effect<RuntimeServiceStatus>;
-  readonly teardownRuntimeService: Effect.Effect<{ readonly terminated: boolean; readonly pid?: number }>;
+  readonly teardownRuntimeService: Effect.Effect<HostTeardownResult>;
 }
 
 type RuntimeProviderWithServiceControls = RuntimeProviderShape & RuntimeProviderServiceControls;

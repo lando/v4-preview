@@ -722,7 +722,11 @@ export const makeMutagenProcessClient = (options: MutagenProcessClientOptions): 
     (args: ReadonlyArray<string>, timeoutMs = DEFAULT_TIMEOUT_MS) =>
       verifiedTransport.pipe(
         Effect.andThen(installed),
-        Effect.flatMap(() => options.runner.run({ cmd: binary, args, env, timeoutMs, windowsHide: true })),
+        // The first command starts the daemon, which keeps its working directory. Windows cannot delete a
+        // folder in use, so the daemon must not start in the app.
+        Effect.flatMap(() =>
+          options.runner.run({ cmd: binary, args, cwd: options.binDir, env, timeoutMs, windowsHide: true }),
+        ),
         mapFailures((error) =>
           error instanceof FileSyncStartError
             ? error

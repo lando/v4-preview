@@ -398,6 +398,7 @@ The bundled engine is invisible to Landofiles. It drives a Lando-owned Mutagen d
 - Agent deployment uses provider execution ports. Runtime dependency on system code generators or native gRPC addons is forbidden.
 - Upgrades replace incompatible pinned tools and recreate sessions. Proxy/CA policy and redaction remain mandatory.
 - Capabilities include all four sync modes, automatic agent deployment, exclusions, conflicts, and progress; default mode is `two-way-safe`.
+- The daemon keeps its working directory open. Lando MUST NOT start it in an app directory. The plugin's host maintainer (§4) stops it at `lando poweroff` and uninstall, and the next sync command starts it again with its saved sessions. Uninstall MUST stop it before removing the Mutagen binary. `mutagen daemon stop` returns before the daemon has exited and fails alike for no daemon and a stuck one, so its exit code is no evidence; the daemon is gone when no process runs the installed binary.
 - Port forwarding is outside the `FileSyncEngine` contract; the engine moves files only.
 
 #### 10.6.3 Accelerated-start journal and resume
