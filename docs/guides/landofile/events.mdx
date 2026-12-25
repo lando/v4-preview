@@ -65,7 +65,7 @@ Run before the app starts
 
 Your approval covers the command, not the files it runs. Lando asks again if the command changes, but not if `setup.sh` changes, so review that file too.
 
-A `cmd` or `task` step starts in the folder you run Lando from, and `dir` is relative to that folder. In a subfolder of your app, the step above looks for `scripts` there. A `command` step runs everything in the app's folder instead. The question always says which one applies.
+A `cmd` or `task` step starts in the folder you run Lando from, and `dir` is relative to that folder. In a subfolder of your app, the step above looks for `scripts` there. A `lando` step runs everything in the app's folder instead. The question always says which one applies.
 
 A value from your own environment, such as `{{ env.HOME }}`, stays as you wrote it. The exception is a value that a `.lando.ts` file or a [whole-file template](./template-engines.mdx) puts into your Landofile: Lando shows what came out. Lando shows any other project value that is known before the step runs.
 

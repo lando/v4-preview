@@ -87,7 +87,7 @@ const listed = (entries: Lines, condition = ""): Lines =>
     ? entries.map((entry) => `  with ${entry}${condition}`)
     : [`  with these values${condition}:`, ...entries.map((entry) => `    ${entry}`)];
 
-/** Where a command starts. A `command:` step runs all it reaches in the app's folder. */
+/** Where a command starts. A `lando:` step runs all it reaches in the app's folder. */
 type StartFolder = "caller" | "app";
 
 export const folderLine = (text: ApprovalText, dir: string | undefined, start: StartFolder): string => {
@@ -184,7 +184,7 @@ const toolingSiteLines = (
   const whole = fieldsOf(task, sites);
   const isVar = site.kind === "tooling-var";
   // A variable's command never gets the task's environment. It gets the task's folder only when it names no
-  // target of its own, and never from a `command:` step.
+  // target of its own, and never from a `lando:` step.
   const inherits = !isVar || (step.text("service") === undefined && start === "caller");
   const dir = step.text("dir") ?? (inherits ? whole.text("dir") : undefined);
   const env = { ...(isVar ? {} : whole.values("env")), ...step.values("env") };
@@ -245,7 +245,7 @@ const phase = (text: ApprovalText, event: string): string => {
 };
 
 const stepField = (step: Exclude<EventStep, string>) =>
-  (["task", "command", "cmd"] as const).find((name) => Reflect.get(step, name) !== undefined) ?? "defer";
+  (["task", "lando", "cmd"] as const).find((name) => Reflect.get(step, name) !== undefined) ?? "defer";
 
 const loopLine = (text: ApprovalText, loop: unknown): string => {
   const choices = (values: unknown) =>
@@ -289,7 +289,7 @@ const stepLines = (
   if (typeof step === "string") return text.lines(commandText(step, [], sites));
   const field = stepField(step);
   const { read, text: at, values } = fieldsOf(step, sites);
-  if (field === "task" || field === "command") {
+  if (field === "task" || field === "lando") {
     const raw = read("raw");
     // A command that can't be a task has no values of the project's to replace.
     const replaces = field === "task" || !/^(?!app:)[\w:-]+$/u.test(at(field) ?? "");
@@ -297,7 +297,7 @@ const stepLines = (
       Object.entries(values(scope)).map(([name, value]) => text.assigned(`${scope}.${name}`, value)),
     );
     return [
-      ...(field === "command" ? text.lines(at(field) ?? "") : []),
+      ...(field === "lando" ? text.lines(at(field) ?? "") : []),
       ...listed(given, replaces ? `, in place of any other value${given.length < 2 ? "" : "s"}` : ""),
       ...(Array.isArray(raw) && raw.length > 0
         ? [`  with these extra arguments: ${raw.map((word) => text.quoted(written(word))).join(" ")}`]
@@ -336,12 +336,12 @@ const stepHeadline = (text: ApprovalText, step: EventStep, sites: InvocationProg
   const field = typeof step === "string" ? undefined : stepField(step);
   return field === "task"
     ? `the task ${text.quoted(fieldsOf(step, sites).text("task") ?? "")} ${when}`
-    : field === "command"
+    : field === "lando"
       ? `this Lando command ${when}`
       : when;
 };
 
-/** Writes everything a `task:` or `command:` step makes run on this computer, approved before or not. */
+/** Writes everything a `task:` or `lando:` step makes run on this computer, approved before or not. */
 export type ReachedText = (text: ApprovalText) => Lines;
 
 /**
@@ -354,8 +354,7 @@ export const reachedHostCode = (
   sites: InvocationProgram,
   own: InvocationProgram = [],
 ): ReachedText => {
-  const start =
-    typeof step !== "string" && "command" in step && step.command !== undefined ? "app" : "caller";
+  const start = typeof step !== "string" && "lando" in step && step.lando !== undefined ? "app" : "caller";
   return (text) =>
     eventStepHostSites(step, targets, own).flatMap((site): Lines => {
       switch (site.kind) {

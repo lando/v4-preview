@@ -1122,7 +1122,7 @@ describe("runAppEvent tooling-step kernel", () => {
           { cmd: "later", if: "{{ event.timestamp > '2026-08-16' && event.timestamp < '2026-08-17' }}" },
           { cmd: "earlier", if: "{{ event.timestamp < '2026-08-16' }}" },
           {
-            command: "app:info",
+            lando: "app:info",
             args: {
               file: "backups/{{ replace(event.timestamp, ':', '-') }}.sql",
               at: "{{ event.timestamp }}",
