@@ -158,22 +158,26 @@ describe("post-destroy", () => {
 });
 
 describe("an interrupted post-stop step", () => {
+  type Operation = "destroy" | "stop" | "halt";
+  const run = (app: ReturnType<typeof makeApp>, operation: Operation): Effect.Effect<unknown, unknown> =>
+    app[operation];
+
   /** Interrupts the operation from outside while its post-stop command runs. */
-  const interruptOutside = (operation: "destroy" | "stop" | "halt") =>
+  const interruptOutside = (operation: Operation) =>
     Effect.gen(function* () {
       const reached = yield* Deferred.make<void>();
       const app = makeApp({
         [postStop]: Deferred.succeed(reached, undefined).pipe(Effect.andThen(Effect.never)),
       });
-      const fiber = yield* Effect.forkChild<unknown, unknown, never>(app[operation]);
+      const fiber = yield* Effect.forkChild(run(app, operation));
       yield* Deferred.await(reached);
       yield* Fiber.interrupt(fiber);
       return { app, exit: yield* Fiber.await(fiber) };
     });
-  const endedBy = (cause: Cause.Cause<never>) => (operation: "destroy" | "stop" | "halt") =>
+  const endedBy = (cause: Cause.Cause<never>) => (operation: Operation) =>
     Effect.gen(function* () {
       const app = makeApp({ [postStop]: Effect.failCause(cause) });
-      return { app, exit: yield* Effect.exit<unknown, unknown, never>(app[operation]) };
+      return { app, exit: yield* Effect.exit(run(app, operation)) };
     });
 
   describe.each([
