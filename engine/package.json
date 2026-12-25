@@ -233,7 +233,7 @@
     "./project-approval/masking": "./src/project-approval/masking.ts",
     "./project-approval/outside-files": "./src/project-approval/outside-files.ts",
     "./project-approval/plan-exposure": "./src/project-approval/plan-exposure.ts",
-    "./project-approval/scratch-fork": "./src/project-approval/scratch-fork.ts",
+    "./project-approval/scratch-approval": "./src/project-approval/scratch-approval.ts",
     "./project-approval/scripts": "./src/project-approval/scripts.ts",
     "./project-approval/store": "./src/project-approval/store.ts",
     "./project-approval/typescript": "./src/project-approval/typescript.ts",

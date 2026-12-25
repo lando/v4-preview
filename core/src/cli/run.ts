@@ -658,11 +658,10 @@ const runCompiledCli = async (
         )
           await reviewProject(split.globals, true);
         if (
-          entry.id === "apps:scratch:start" &&
-          parsed.success.input.flags.fork === true &&
+          (entry.id === "apps:scratch:start" || entry.id === "apps:scratch:run") &&
           split.globals.includes("--trust-project")
         )
-          context = { ...context, trustScratchFork: true };
+          context = { ...context, trustScratch: true };
         await registerBundledPlugins();
         await runBuiltInCommand(entry, tokens, {
           selections,
