@@ -156,7 +156,8 @@ export const coveredEventFiles = Effect.fnUntraced(function* (input: {
   readonly outsideFiles: OutsideFiles;
 }): Effect.fn.Return<readonly CoveredFile[], ToolingCompileError> {
   const { appRoot, writable, authored } = input;
-  const covered: CoveredFile[] = [];
+  // The approval holds every place that the authored text names, also one that this command doesn't take.
+  const covered = [...literalTargets(authored, input.outsideFiles)];
   for (const named of eventHostPaths(input.step)) {
     const { kind, field, path } = named;
     const outside = input.outsideFiles.get(eventPathKey(named));
@@ -172,8 +173,10 @@ export const coveredEventFiles = Effect.fnUntraced(function* (input: {
         `${describeOutsideFile(path, outside)}, so Lando can't tell which app \`${field[1]}\` names.`,
         `Fix the links in ${path}, or name the folder directly, then run \`lando app:trust\`.`,
       );
-    if (written?.path === path) {
-      covered.push({ by: "target", named, outside });
+    if (covered.some((place) => place.named.field[1] === field[1] && place.named.path === path)) continue;
+    // The command gets the folder Lando found and not this path, so a link can't lead it out of the project.
+    if (outside.kind === "inside") {
+      covered.push({ by: "text", named, outside });
       continue;
     }
     const env = (yield* HostEnvironment) ?? {};

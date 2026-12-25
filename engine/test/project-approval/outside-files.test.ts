@@ -48,10 +48,10 @@ tooling:
 const importStep = (file: string, command = "db:import") =>
   `    - command: ${command}\n      args:\n        file: ${JSON.stringify(file)}\n`;
 
-/** The flags of a looped step, as its first item fills them in. */
-const withFirstItem = <V>(step: object, flags: Readonly<Record<string, V>>) =>
+/** The input of a looped step, as its first item fills it in. */
+const withFirstItem = <V>(step: object, input: Readonly<Record<string, V>>) =>
   Object.fromEntries(
-    Object.entries(flags).map(([name, value]) => [
+    Object.entries(input).map(([name, value]) => [
       name,
       typeof value === "string" && "for" in step && Array.isArray(step.for)
         ? value.replace("{{ item }}", String(step.for[0]))
@@ -86,7 +86,7 @@ const approvals = () => {
             silent: false,
             ignoreError: false,
             kind: "command",
-            command: String(step.command),
+            command: String(withFirstItem(step, { command: step.command }).command),
             flags: "flags" in step ? withFirstItem(step, step.flags ?? {}) : {},
             args: "args" in step ? (step.args ?? {}) : {},
             raw: [],
@@ -188,6 +188,22 @@ describe("event steps that name a file", () => {
       expect(refusal(await start())).toEqual([expect.objectContaining({ detail: detail("two.sql") })]);
     },
   );
+
+  test("an outside path counts when an item names the command, and asks again when the link moves", async () => {
+    await link();
+    const looped = importStep("dumps/shop.sql", '"{{ item }}"\n      for: ["db:import"]');
+    await writeFile(landofile, `${base}events:\n  post-start:\n${looped}`);
+    const { trust, start } = approvals();
+    expect(refusal(await start())).toHaveLength(1);
+    expect(await listed()).toHaveLength(1);
+    const target = join(temp, "elsewhere/one.sql");
+    expect(await trust()).toMatchObject({ outsideFiles: [{ leadsTo: { kind: "file", target } }] });
+    expect(await start()).toEqual(Result.succeed({ root: project, approved: target }));
+
+    await unlink(join(project, "dumps/shop.sql"));
+    await symlink(join(temp, "elsewhere/two.sql"), join(project, "dumps/shop.sql"));
+    expect(refusal(await start())).toHaveLength(1);
+  });
 
   test("a hook reached through a tooling command is refused and approved with its link", async () => {
     await link();
@@ -344,6 +360,18 @@ describe("event steps that name an app folder", () => {
         message: expect.stringContaining("does not cover that folder"),
       },
     });
+  });
+
+  test.each([
+    ["an item that is text", "[dumps]", "db:seed", "from-path", "{{ item }}"],
+    ["text, for a command that an item names", '["db:seed"]', "{{ item }}", "from-path", "dumps"],
+    ["text, for a destroy that an item names", '["app:destroy"]', "{{ item }}", "root", "dumps"],
+  ])("a folder inside the project may come from %s", async (_name, items, command, flag, path) => {
+    await writeFile(landofile, folderStep(JSON.stringify(command), flag, path, `      for: ${items}\n`));
+    const { trust, flags } = approvals();
+    expect(refusal(await flags())).toHaveLength(1);
+    await trust();
+    expect(await flags()).toEqual(Result.succeed({ [flag]: join(project, "dumps") }));
   });
 
   test("a folder Lando can't follow is refused even when approved", async () => {

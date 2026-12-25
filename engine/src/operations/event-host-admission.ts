@@ -128,14 +128,16 @@ export const withHostStepApproval = Effect.fnUntraced(function* <
     step,
     outsideFiles,
   });
-  const folders = files.flatMap(({ named, outside }) =>
+  const taken = eventHostPaths(step);
+  const given = files.filter(({ named }) => taken.some(({ field }) => field[1] === named.field[1]));
+  const folders = given.flatMap(({ named, outside }) =>
     named.kind === "folder" && outside.kind !== "unreadable" ? [[named.field[1], outside.target]] : [],
   );
   const approvedRun = run(
     folders.length === 0 ? leaf : { ...leaf, flags: { ...leaf.flags, ...Object.fromEntries(folders) } },
   );
-  const file = files.find(({ named }) => named.kind === "file")?.outside;
-  const scopedRun = eventHostPaths(step).some(({ kind }) => kind === "file")
+  const file = given.find(({ named }) => named.kind === "file")?.outside;
+  const scopedRun = taken.some(({ kind }) => kind === "file")
     ? approvedRun.pipe(
         Effect.provideService(HostFileScope, {
           root: String(plan.root),
