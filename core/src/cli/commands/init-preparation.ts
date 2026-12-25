@@ -16,7 +16,7 @@ import { getRecipeCatalog } from "../../recipes/catalog";
 import { type PreparedRecipeInit, prepareRecipeInit } from "../../recipes/prepared-init";
 import type { PromptAnswers } from "../../recipes/prompts/index";
 import { readAnswersFile } from "../prompts/answer-flags";
-import { withAppNameDefault } from "./init-app-name";
+import { refuseReservedAppName, withAppNameDefault } from "./init-app-name";
 import { chromeForInitNamePrompt } from "./init-app-name-chrome";
 import { resolveInitDestination } from "./init-destination";
 import { initOptionPrompts, typedInitAnswers, validateInitSecretReferences } from "./init-option-answers";
@@ -182,6 +182,7 @@ export const prepareInitApp = Effect.fn("InitApp.prepare")(function* (
     options.destination ?? cwd,
   );
   const presetAnswers = yield* composeAnswers(options, prompts);
+  yield* refuseReservedAppName(presetAnswers[APP_NAME_PROMPT], directory, options.userDataRoot);
   yield* Effect.try({
     try: () =>
       typedInitAnswers(
@@ -207,6 +208,7 @@ export const prepareInitApp = Effect.fn("InitApp.prepare")(function* (
   } satisfies InternalPromptBatchOptions;
   const prompted = yield* Effect.scoped(interaction.promptAll(prompts, promptOptions));
   const collected = { ...presetAnswers, ...prompted };
+  yield* refuseReservedAppName(collected[APP_NAME_PROMPT], directory, options.userDataRoot);
   yield* Effect.try({
     try: () => validateInitSecretReferences(prompts, collected),
     catch: (cause) => cause,

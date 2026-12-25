@@ -2,7 +2,6 @@ import type { BigIntStats } from "node:fs";
 import { lstat, mkdir, readFile, readdir, realpath, rmdir } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { canonicalMissingAppRoot, withAppMutationLock } from "@lando/engine/operations/app-mutation-lock";
-import { assertNoTemplateRun } from "@lando/engine/template-run/journal";
 import { LANDOFILE_LAYER_POSITIONS } from "@lando/landofile/layers";
 import { type BatchCheckpoint, type BatchRequest, makeManagedFileBatches } from "@lando/managed-file/batch";
 import { isPathWithin } from "@lando/paths";
@@ -573,7 +572,6 @@ export const withTemplateMutation = <A, E, R>(
     Effect.gen(function* () {
       yield* verifyDestination;
       if ((yield* canonicalMissingAppRoot(root)) !== root) return yield* Effect.fail(policy(root));
-      yield* assertNoTemplateRun(root);
       return yield* body;
     }),
   );

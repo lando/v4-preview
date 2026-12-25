@@ -196,6 +196,8 @@ A converted task with one command and no declared flags or args gets `wrapper: t
 
 Two families of `needs-review` come from your commands rather than your keys. Any string that mentions `LANDO_INFO`, `LANDO_MOUNT`, `settings.lando.php`, or `wp-config` gets a review note: Lando 4 sets typed `LANDO_DB_*` and `LANDO_SERVICE_*` variables and never adds a `LANDO_INFO` alias, so a settings file that parses it needs your eyes. Any string that calls `lando <verb>` gets a reminder to verify that `lando --version` reports Lando 4 before running it; conversion does not change your PATH.
 
+An app name that Lando 4 reserves is `unsupported`. Change `name:` in the Lando 3 file to the name the diagnostic suggests, or to another one, then convert again. See [Avoid reserved names](./app-name-edge-cases.mdx#avoid-reserved-names).
+
 Commands that use `lando logs -t` or repeat `-s` can keep those flags. See [Read service logs](../cli/service-logs.mdx) for the output format and supported filters.
 
 A home note means Lando 4 either won't keep files in that service's home directory across rebuilds or can't tell at conversion time. Conversion checks the Lando 4 service catalog with the options recorded in the converted Landofile. It doesn't guess values that depend on your environment. Raw Lando 3 Compose services get no home note because Lando 3 didn't keep their homes.

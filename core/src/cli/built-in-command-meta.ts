@@ -1014,26 +1014,6 @@ const RAW_BUILT_IN_COMMAND_META = [
       destination: templateDestinationArg(),
     },
     flags: {
-      "export-checkpoint": Flags.string({
-        description: "Export the verified checkpoint under a new folder name in managed local storage.",
-      }),
-      "capture-export-checkpoint": Flags.boolean({
-        description: "Save approved documentation from an existing project without running a template.",
-      }),
-      "checkpoint-for-export": Flags.boolean({
-        description: "Save approved entries before applying a local template.",
-      }),
-      "approve-export-empty-directory": Flags.string({
-        description: "Approve one empty root directory and its mode.",
-        multiple: true,
-      }),
-      "approve-export-file": Flags.string({
-        description: "Approve one reviewed root documentation file for export.",
-        multiple: true,
-      }),
-      "inspect-checkpoint": Flags.boolean({
-        description: "Inspect the saved initial checkpoint for a destination without restoring files.",
-      }),
       describe: Flags.boolean({
         description: "Show the template's questions, steps, and required approval without planning files.",
       }),
@@ -1044,7 +1024,7 @@ const RAW_BUILT_IN_COMMAND_META = [
       ),
       approve: Flags.string({
         description:
-          "Apply the exact plan produced by --dry-run or templates:validate, identified by its approval.planDigest. Conflicts with --trust, --describe, --dry-run, and checkpoint flags.",
+          "Apply the exact plan produced by --dry-run or templates:validate, identified by its approval.planDigest. Conflicts with --trust, --describe, and --dry-run.",
       }),
       trust: Flags.boolean({
         description:
@@ -1453,7 +1433,7 @@ const RAW_BUILT_IN_COMMAND_META = [
           "accelerated-starts",
           "lando-roots",
           "state-compatibility",
-          "template-runs",
+          "template-consents",
           "missing-app-roots",
           "orphaned-volume-snapshots",
           "legacy-snapshot-catalogs",

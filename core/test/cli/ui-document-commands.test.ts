@@ -1904,11 +1904,19 @@ test("app:trust escapes the paths of outside files", () => {
           path: "a\u001b[2J.sql",
           leadsTo: { kind: "file", target: "/home/me/b\nc.sql" },
         },
+        {
+          setting: { file: "/tmp/demo/.lando.yml", path: ["services", "web", "mounts"] },
+          path: "data\u001b[2J",
+          leadsTo: { kind: "path", target: "/home/me/private" },
+        },
       ],
     }),
   );
   expect(text).toContain(
     "events.post-start[0]: a\\u001b[2J.sql leads to /home/me/b\\u000ac.sql, outside the project",
+  );
+  expect(text).toContain(
+    "services.web.mounts: data\\u001b[2J leads to /home/me/private, outside the project",
   );
   expect(text).not.toContain("\u001b[2J");
 });
