@@ -2,6 +2,7 @@ import { type ShellDialect, shellContext } from "@lando/sdk/landofile/execution-
 import { Result } from "effect";
 
 const TRAILING_LINES = /\n[ \t\n]*$/u;
+const TRAILING_BLANKS = /(?<!\\)[ \t]+$/u;
 const ESCAPED_END = /(?<!\\)(?:\\\\)*\\$/u;
 const COMPOUND_END = /^(?:fi|done|esac|\})$/u;
 
@@ -25,7 +26,7 @@ export const commandTakingArguments = (
   command: string,
   dialect: ShellDialect,
 ): Result.Result<string, string> => {
-  const text = withoutTrailingComments(command, dialect);
+  const text = withoutTrailingComments(command, dialect).replace(TRAILING_BLANKS, "");
   if (text.trim() === "") return Result.succeed(command);
   const end = shellContext(text, dialect);
   // Bun Shell has no here-documents; the host dialect check refuses them with its own fix.

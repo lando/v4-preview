@@ -157,6 +157,8 @@ describe.skipIf(process.platform === "win32")("a one-line container command no w
   test.each([
     { cmd: "(cd / && pwd)", stdout: "/\n", ending: "`)`" },
     { cmd: "if true; then echo yes; fi", stdout: "yes\n", ending: "`fi`" },
+    { cmd: "if true; then echo yes; fi  # done", stdout: "yes\n", ending: "`fi`" },
+    { cmd: "(cd / && pwd) ", stdout: "/\n", ending: "`)`" },
     { cmd: "for n in a b; do echo $n; done", stdout: "a\nb\n", ending: "`done`" },
     { cmd: "{ echo one; echo two; }", stdout: "one\ntwo\n", ending: "`}`" },
   ])("$cmd runs as a task and an event step, and refuses words", async ({ cmd, stdout, ending }) => {
