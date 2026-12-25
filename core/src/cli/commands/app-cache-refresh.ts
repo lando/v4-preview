@@ -23,7 +23,7 @@ import { registerPlanRedaction } from "@lando/engine/services/plan-redaction";
 import { type BunShellScriptDiscoveryError, inspectBunShellScripts } from "@lando/landofile/bun-sh-discovery";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import { provenanceOf } from "@lando/landofile/provenance";
-import { RedactionService, collectSecretEnvValues } from "@lando/redaction/service";
+import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
 import type { AppPlanResolutionError } from "@lando/sdk/app";
 import type {
   CacheError,
@@ -36,7 +36,6 @@ import type {
   ToolingCompileError,
 } from "@lando/sdk/errors";
 import { type LandoCommandWarning, ValidationIssue } from "@lando/sdk/schema";
-import { createRedactor } from "@lando/sdk/secrets";
 import {
   type AppPlanPurpose,
   AppPlanner,
@@ -219,9 +218,10 @@ export const refreshAppCache = Effect.fn("AppCacheRefresh.refresh")(function* (
   const redaction = yield* Effect.serviceOption(RedactionService);
   const planValues = yield* registerPlanRedaction(plan);
   const redactor = Option.isSome(redaction)
-    ? yield* redaction.value.forProfile("secrets", { sourceEnv: env })
-    : createRedactor("secrets", {
-        values: [...collectSecretEnvValues(env), ...planValues.substring],
+    ? yield* redaction.value.forProfile("secrets", { hostEnv: env })
+    : createStandaloneRedactor("secrets", {
+        hostEnv: env,
+        redactionTokens: planValues.substring,
         wholeTokenValues: planValues.wholeToken,
       });
   const provenance = provenanceOf(landofile);

@@ -101,6 +101,23 @@ test.each(["raw", "merged", "resolved"])(
   sourceCliTestTimeout(4),
 );
 
+test(
+  "keeps the lines after a masked token in a task script",
+  async () => {
+    const cmd = "export API_TOKEN=abc123\nnpm run seed\necho done\n";
+    await writeFile(
+      join(root, ".lando.yml"),
+      `services:\n  web:\n    type: node:22\ntooling:\n  seed:\n    service: web\n    cmd: |\n${cmd.replace(/^(?=.)/gmu, "      ")}`,
+    );
+    const { exitCode, stdout, stderr } = await runSource({ root }, ["app:config", "--format=json"]);
+    expect({ exitCode, stderr }).toEqual({ exitCode: 0, stderr: "" });
+    expect(JSON.parse(stdout).result.landofile.tooling.seed.cmd).toBe(
+      "export API_TOKEN=[redacted]\nnpm run seed\necho done\n",
+    );
+  },
+  sourceCliTestTimeout(1),
+);
+
 test.each(["app:config:view", "app:config:get"])(
   "executes %s with forwarded source/path while refusing write-subcommand injection",
   async (id) => {

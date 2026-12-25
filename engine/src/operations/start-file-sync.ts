@@ -65,8 +65,8 @@ const runFileSyncSetup = Effect.fnUntraced(function* (engine: FileSyncEngineShap
   const redaction = yield* Effect.serviceOption(RedactionService);
   const redactor =
     redaction._tag === "Some"
-      ? yield* redaction.value.forProfile("secrets", { sourceEnv: process.env })
-      : createStandaloneRedactor("secrets", { sourceEnv: process.env });
+      ? yield* redaction.value.forProfile("secrets", { hostEnv: process.env })
+      : createStandaloneRedactor("secrets", { hostEnv: process.env });
   const setup = yield* Effect.result(Effect.scoped(engine.setup({ force: false })));
   if (setup._tag === "Failure") {
     yield* tree.detail("setup", "stderr", setupFailureDetail(setup.failure, redactor.redactString));

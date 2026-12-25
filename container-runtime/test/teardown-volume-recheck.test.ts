@@ -124,7 +124,7 @@ test("a volume whose ownership no longer matches at the recheck is skipped and k
 test("a message-only in-use delete keeps its holders and in-use remediation", async () => {
   const redactor = {
     redactString: (value: string) => value,
-    redactPrefix: (value: string) => value,
+    redactPrefix: (value: string) => ({ text: value, open: undefined }),
     redactValue: (value: unknown) => value,
   } satisfies Redactor;
   const holder = {

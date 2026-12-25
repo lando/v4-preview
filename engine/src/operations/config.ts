@@ -4,7 +4,7 @@ import { configEditRecoveryDir, resolveLandoRoots } from "@lando/paths";
 import { type ConfigLayer, InvalidConfigFile, mergeGlobalConfigSources } from "@lando/paths/config-sources";
 import { shellArg } from "@lando/paths/shell-quote";
 import { DuplicateYamlKeyError, MinimalYamlError } from "@lando/paths/yaml-min";
-import { mapFailures } from "@lando/sdk/command-result";
+import { type StructuralRedactionNode, mapFailures, structuralRedaction } from "@lando/sdk/command-result";
 import {
   ConfigError,
   type ConfigWriteConflictError,
@@ -43,7 +43,7 @@ import {
   unknownConfigKey,
 } from "../config-write/key-schema.ts";
 import { type ConfigWriteAttempt, configStore, editConfig, mutateConfig } from "../config-write/mutation.ts";
-import { selectConfigValue } from "../config-write/selector.ts";
+import { readConfigValue } from "../config-write/selector.ts";
 import { runEditVerb, runSetVerb, runUnsetVerb } from "../config-write/verbs";
 import type { ValueType } from "../config-write/write-core";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
@@ -326,6 +326,7 @@ const metaConfigSet = Effect.fnUntraced(function* (
       raw,
       type: options.type,
       dryRun,
+      policy: structuralRedaction(GlobalConfigView),
     }),
   );
   return {
@@ -544,25 +545,16 @@ export const config = Effect.fn("AppOperation.config")(function* (
   }
 
   const key = options.key ?? options.path;
+  const format = options.format ?? "table";
+  const select = (document: unknown, key: string, policy?: StructuralRedactionNode) =>
+    readConfigValue(document, key, options.configPath, policy).pipe(
+      Effect.map((value) => ({ subcommand, key, ...(value === undefined ? {} : { value }), format })),
+    );
   if (options.source === "raw") {
     const raw = yield* inputs.sources.user
       ? readRawConfig(options.configPath, yield* configSourceStack(options.configPath, "invocation"))
       : Effect.succeed({});
-    const value =
-      key === undefined
-        ? undefined
-        : yield* Effect.fromResult(selectConfigValue(raw, key, options.configPath ?? ""));
-    if (key !== undefined)
-      return {
-        subcommand,
-        key,
-        ...(value === undefined ? {} : { value }),
-        format: options.format ?? "table",
-      };
-    return {
-      raw,
-      format: options.format ?? "table",
-    };
+    return key === undefined ? { raw, format } : yield* select(raw, key);
   }
   const path = parseValidationIssuePath(key ?? "") ?? [];
   const unknown = unknownConfigKey(path);
@@ -583,16 +575,9 @@ export const config = Effect.fn("AppOperation.config")(function* (
     ),
   );
 
-  const value =
-    key === undefined
-      ? undefined
-      : yield* Effect.fromResult(selectConfigValue(merged, key, options.configPath ?? ""));
-  if (key !== undefined)
-    return { subcommand, key, ...(value === undefined ? {} : { value }), format: options.format ?? "table" };
-  return {
-    config: merged,
-    format: options.format ?? "table",
-  };
+  return key === undefined
+    ? { config: merged, format }
+    : yield* select(merged, key, structuralRedaction(GlobalConfigView));
 });
 
 /** Every `meta:config` subcommand, including the schema-only `describe`. */
