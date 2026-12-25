@@ -38,7 +38,7 @@ const AppTrustResult = Schema.Struct({
   files: Schema.Array(Schema.String),
   outsideFiles: Schema.Array(Schema.Union([ApprovedOutsideFile, ApprovedOutsidePath])).annotate({
     description:
-      "Files and folders outside the project that the approval covers: those event steps read or write (`step`), and those mounts and secrets give a container (`setting`).",
+      "Files and folders outside the project that the approval covers: those event steps read, write or act on (`step`), and those mounts and secrets give a container (`setting`).",
   }),
 });
 

@@ -598,7 +598,9 @@ A var can't have a `default:` or `prompt:` key. Lando rejects them at load with 
 
 ## Fix an unavailable task
 
-A task whose declaration contradicts itself doesn't take the app down with it. Two flags sharing an alias, a default outside its choices, a wrapper with two commands, an `env` key starting with `LANDO_`, and a `service: ":<flag>"` selector with no such flag all count. Unrelated tasks and `lando start` keep working unless a lifecycle hook calls the malformed task. That call follows the usual event failure policy: a failing pre-event stops the operation, while a post-event failure produces a warning. Both retain the task's diagnostic and correction.
+A task whose declaration contradicts itself doesn't take the app down with it. Two flags sharing an alias, a default outside its choices, a wrapper with two commands, a reserved `env` key, and a `service: ":<flag>"` selector with no such flag all count. Unrelated tasks and `lando start` keep working unless a lifecycle hook calls the malformed task. That call follows the usual event failure policy: a failing pre-event stops the operation, while a post-event failure produces a warning. Both retain the task's diagnostic and correction.
+
+The reserved `env` keys are `LANDO` and every name that starts with `LANDO_`, except names that start with `LANDO_EVENT_`. Any task can set those, whether or not an event runs it. They're meant for [event data](../landofile/events.mdx), but they hold whatever you write. When you run the task by hand, there is no event, so a value that reads `event.*` fails the task unless it has a fallback, such as `"{{ default(event.app.root, '') }}"`.
 
 `lando --help` lists the broken task with an `[unavailable]` marker, and `lando help --format=json` carries the reason as `loadError` on its row. The task itself refuses every request with `ToolingCompileError` before any command runs:
 

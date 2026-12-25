@@ -1,5 +1,10 @@
 import { isAbsolute, win32 } from "node:path";
-import { expressionTouchesOnlyScopes, parseLandofileValueEither } from "@lando/sdk/expressions";
+import {
+  expressionScopeMemberPaths,
+  expressionScopeRoots,
+  expressionTouchesOnlyScopes,
+  parseLandofileValueEither,
+} from "@lando/sdk/expressions";
 import { isPlainRecord } from "@lando/sdk/landofile";
 import {
   EventStep,
@@ -11,6 +16,13 @@ import {
 import { Result, Schema } from "effect";
 import { canonicalIdFromRelativePath } from "./bun-sh-identity.ts";
 import { type CommandApproval, EVENT_COMMAND_APPROVAL } from "./event-commands.ts";
+import {
+  type InvocationProgram,
+  type InvocationSite,
+  evaluateInvocationSite,
+  sitesUnder,
+} from "./invocation-sites.ts";
+import { matrixItems } from "./matrix-items.ts";
 import { applyToolingDefaults } from "./tooling-defaults.ts";
 
 /** `unresolved` means a template picks the target, so only a run can tell. Undefined is no host code. */
@@ -25,23 +37,34 @@ export interface ToolingHostSite {
   readonly selector?: ValidationIssuePath;
 }
 
+/** A path a step gives a command that reads, writes or acts on what is there, as the step writes it. */
+export interface EventHostPath {
+  readonly kind: "file" | "folder";
+  readonly field: readonly ["args" | "flags", string];
+  readonly path: string;
+}
+
 /**
- * Where a file that an event step names really is, when that is not provably inside the project.
- * A `dangling` target does not exist yet, and nothing is known about an `unreadable` one.
+ * Where a path that an event step names really is, when that is not provably a file inside the project.
+ * A `dangling` target does not exist yet, and nothing is known about an `unreadable` one. Only a folder is
+ * ever `inside`, since a command acts on the app that is there and not on the project's own content.
  */
 export type OutsideFile =
   | { readonly kind: "file" | "dangling"; readonly target: string }
+  | { readonly kind: "inside"; readonly target: string }
   | { readonly kind: "unreadable" };
 
-/** Keyed by the path as the step writes it. A path without an entry stays inside the project. */
+/** One entry for a path, by `eventPathKey`. A file without an entry stays inside the project. */
 export type OutsideFiles = ReadonlyMap<string, OutsideFile>;
 
 /** What an event step's `task:` or `command:` can name, after tooling defaults apply. */
 export interface EventHostTargets {
   readonly tasks: Readonly<Record<string, ToolingTaskShape>>;
   readonly events: Readonly<Record<string, readonly { readonly index: number; readonly step: EventStep }[]>>;
-  /** Canonical ids (`app:<name>`) of the scripts under `.lando/scripts/`. */
-  readonly scriptIds: ReadonlySet<string>;
+  /** The document's compiled expressions. Without them, a name written as an expression is `unresolved`. */
+  readonly sites?: InvocationProgram | undefined;
+  /** Whether a script under `.lando/scripts/` has this id (`app:<name>`). Asked only when no task claims it. */
+  readonly isScript: (id: string) => boolean;
   /** From the disk, since the text of a path cannot show a link that leaves the project. */
   readonly outsideFiles: OutsideFiles;
   /** Whether an installed plugin has this command. Asked only for an `app:<name>` no task or script claims. */
@@ -62,6 +85,8 @@ type ResolvedEventStep =
 /** One place an event step reaches the host. Every kind but `step` has an approval of its own. */
 export type EventHostSite = { readonly reach: "host" | "unresolved" } & (
   | { readonly kind: "step" }
+  /** A command whose only need for approval is a file that is, or may be, outside the project. */
+  | { readonly kind: "file" }
   | { readonly kind: "task"; readonly name: string }
   | { readonly kind: "script"; readonly id: string }
   | { readonly kind: "event"; readonly event: string; readonly index: number; readonly step: EventStep }
@@ -77,9 +102,28 @@ export const isTemplated = (value: string) => value.includes("{{") || value.incl
 const targetReach = (service: string | undefined): HostReach => {
   if (service === undefined) return undefined;
   if (service === ":host") return "host";
-  // `web-{{ flags.id }}` is a template too, but nothing it can produce is `:host`.
-  const literal = service.split(/\{\{|\$\{/u, 1)[0] ?? "";
+  // `web-{{ flags.id }}` is a template too, but nothing it can produce is `:host`. A `{{-` tag drops the
+  // space before it.
+  const literal = service.split(/\{\{|\$\{/u, 1)[0]?.trimEnd() ?? "";
   return isTemplated(service) && ":host".startsWith(literal) ? "unresolved" : undefined;
+};
+
+/**
+ * Whether a project `cmd` or `defer` step runs on the host. Only text decides that, after planning put the
+ * project's values in: a run refuses a step whose expression picks `:host`, so such a step needs no approval.
+ */
+export const stepNamesHost = (step: EventStep): boolean =>
+  typeof step !== "string" && "service" in step && step.service === ":host";
+
+/** Planning may still turn a `service` into `:host`, unless the expression waits for a run. */
+const stepReach = (service: string | undefined): HostReach => {
+  const reach = targetReach(service);
+  if (reach !== "unresolved") return reach;
+  const template = parseLandofileValueEither(service ?? "", { filePath: "" });
+  const waits =
+    Result.isSuccess(template) &&
+    ["event", "item", "key"].some((scope) => expressionScopeRoots(template.success).has(scope));
+  return waits ? undefined : reach;
 };
 
 const strongest = (sites: readonly { readonly reach: "host" | "unresolved" }[]): HostReach =>
@@ -127,32 +171,42 @@ export const isInactiveEventStep = (step: EventStep): boolean => {
 const commandApproval = (id: string): CommandApproval | undefined =>
   Object.hasOwn(EVENT_COMMAND_APPROVAL, id) ? EVENT_COMMAND_APPROVAL[id] : undefined;
 
-/** The path a step gives a command that moves data to or from a file, as the step writes it. */
-export const eventFilePath = (step: unknown): string | undefined => {
-  if (!isPlainRecord(step) || typeof step.command !== "string" || !isPlainRecord(step.args)) return undefined;
+/** Every path that some listed command takes. */
+const ANY_PATH = [
+  ["file", "args", "file"],
+  ["folder", "flags", "from-path"],
+  ["folder", "flags", "root"],
+] as const;
+
+/** The paths a step gives its command that an approval has to cover. A templated command may be any. */
+export const eventHostPaths = (step: unknown): readonly EventHostPath[] => {
+  if (!isPlainRecord(step) || typeof step.command !== "string") return [];
   const approval = commandApproval(step.command);
-  const argument = typeof approval === "object" && "outside" in approval ? approval.outside : undefined;
-  const path = argument === undefined ? undefined : step.args[argument];
-  return typeof path === "string" ? path : undefined;
+  const names = isTemplated(step.command)
+    ? ANY_PATH
+    : typeof approval !== "object" || "except" in approval
+      ? []
+      : [["file", "args", approval.outside] as const, ["folder", "flags", approval.folder] as const];
+  return names.flatMap(([kind, group, name]) => {
+    const values = step[group];
+    const path = name === undefined || !isPlainRecord(values) ? undefined : values[name];
+    return name === undefined || typeof path !== "string" ? [] : [{ kind, field: [group, name], path }];
+  });
 };
+
+/** The same text can name a file for one command and a folder for another. */
+export const eventPathKey = ({ kind, path }: EventHostPath): string =>
+  kind === "file" ? path : JSON.stringify([kind, path]);
 
 /**
  * Whether nothing in the project can change which path an approved step's text produces. The `for` items
- * are part of that text, and `env` is the user's own environment. `event.*` holds the whole plan, so a
- * changed project file could name another path there without a new approval.
+ * are part of that text, and `env` is the user's own environment. Only the text is read here, so a value
+ * from the project never counts, even one the approval covers.
  */
-export const eventFileIsSettled = (step: unknown): boolean => {
-  const path = eventFilePath(step);
-  if (path === undefined || !isPlainRecord(step) || isTemplated(JSON.stringify(step.for ?? null)))
-    return false;
+export const eventPathIsSettled = (step: unknown, { path }: EventHostPath): boolean => {
+  if (!isPlainRecord(step) || isTemplated(JSON.stringify(step.for ?? null))) return false;
   const template = parseLandofileValueEither(path, { filePath: "" });
   return Result.isSuccess(template) && expressionTouchesOnlyScopes(template.success, ["item", "key", "env"]);
-};
-
-/** Where a step's file leaves the project. A template can name any file, so it has no one target. */
-export const eventOutsideFile = (step: unknown, outsideFiles: OutsideFiles): OutsideFile | undefined => {
-  const path = eventFilePath(step);
-  return path === undefined || isTemplated(path) ? undefined : outsideFiles.get(path);
 };
 
 /** A path outside the project, or one that may be. */
@@ -166,22 +220,66 @@ const mayLeaveProject = (path: unknown, outsideFiles: OutsideFiles): boolean =>
     win32.parse(path).root !== "" ||
     path.split(/[\\/]/u).includes(".."));
 
-/** Whether a listed command needs approval with this input. A value only a run can decide counts as set. */
-const commandNeedsApproval = (
-  approval: CommandApproval,
-  input: EventCommandInput,
-  outsideFiles: OutsideFiles,
-): boolean => {
+/** Whether a listed command needs approval for more than the file it reads or writes. */
+const choosesHostCode = (approval: CommandApproval, input: EventCommandInput): boolean => {
   if (typeof approval === "string") return approval === "always";
   if ("except" in approval) {
     const subcommand = input.args?.subcommand ?? "view";
     return (input.raw ?? []).length > 0 || !approval.except.some((name) => name === subcommand);
   }
+  return (approval.flags ?? []).some((flag) => (input.flags?.[flag] ?? false) !== false);
+};
+
+/** Why a listed command needs approval with this input. A value only a run can decide counts as set. */
+const commandSites = (
+  approval: CommandApproval,
+  input: EventCommandInput,
+  outsideFiles: OutsideFiles,
+): readonly EventHostSite[] => {
+  if (choosesHostCode(approval, input)) return [{ kind: "step", reach: "host" }];
+  if (typeof approval === "string" || "except" in approval || approval.outside === undefined) return [];
+  // `raw` can name a file too, and nothing follows that one to where it leads.
+  if ((input.raw ?? []).length > 0) return [{ kind: "step", reach: "host" }];
+  return mayLeaveProject(input.args?.[approval.outside], outsideFiles)
+    ? [{ kind: "file", reach: "host" }]
+    : [];
+};
+
+/** The items a written-out `for` repeats a step for. */
+const loopItems = (step: EventStep | ResolvedEventStep): readonly unknown[] | undefined => {
+  if (typeof step === "string" || !("for" in step) || step.for === undefined) return undefined;
+  if ("matrix" in step.for && step.for.matrix !== undefined)
+    return matrixItems(Object.entries(step.for.matrix));
+  return Array.isArray(step.for) ? step.for : undefined;
+};
+
+/** Whether an expression reads only the item and the values that planning stored with it. */
+const readsOnlyItem = ({ template }: InvocationSite): boolean => {
+  const { paths, analyzable } = expressionScopeMemberPaths(template, "services");
   return (
-    (approval.flags ?? []).some((flag) => (input.flags?.[flag] ?? false) !== false) ||
-    (approval.outside !== undefined &&
-      ((input.raw ?? []).length > 0 || mayLeaveProject(input.args?.[approval.outside], outsideFiles)))
+    expressionTouchesOnlyScopes(template, ["item", "key", "services"]) &&
+    analyzable &&
+    paths.every(([member]) => member === "__invocationCaptures")
   );
+};
+
+/**
+ * What a field written as an expression says, one text for each item of the step's own loop, computed as
+ * the run will. Undefined when only the run can tell, such as for an item that is an expression itself.
+ */
+export const valuesOfItems = (
+  step: EventStep | ResolvedEventStep,
+  site: InvocationSite | undefined,
+): readonly string[] | undefined => {
+  if (site === undefined || !readsOnlyItem(site)) return undefined;
+  if (typeof step !== "string" && "for" in step && isTemplated(JSON.stringify(step.for ?? null)))
+    return undefined;
+  const names = loopItems(step)?.map((item, key) =>
+    Result.try(() => evaluateInvocationSite(site, { item, key })).pipe(Result.getOrUndefined),
+  );
+  return names?.every((name) => typeof name === "string" && !isTemplated(name)) === true
+    ? [...new Set(names.map(String))]
+    : undefined;
 };
 
 /**
@@ -191,59 +289,88 @@ const commandNeedsApproval = (
  *
  * `task:` runs only the task's own steps. `command: app:<task>` also fires `pre-<task>` and
  * `post-<task>`, including for a task a service type adds, which `targets` may not hold.
+ *
+ * `sites` are the step's own compiled expressions, relative to it.
  */
 export const eventStepHostSites = (
   step: EventStep | ResolvedEventStep,
   targets: EventHostTargets,
+  sites: InvocationProgram = [],
   visited: ReadonlySet<string> = new Set(),
 ): readonly EventHostSite[] => {
+  const named = (field: "task" | "command", resolve: (name: string) => ResolvedEventStep) => {
+    const site = sites.find(({ path }) => path[0] === field);
+    return (
+      valuesOfItems(step, site)?.flatMap((name) =>
+        eventStepHostSites(resolve(name), targets, [], visited),
+      ) ?? [{ kind: "step", reach: "unresolved" } as const]
+    );
+  };
   if (typeof step === "string") return [];
   if ("task" in step && step.task !== undefined) {
     const name = step.task;
-    if (isTemplated(name)) return [{ kind: "step", reach: "unresolved" }];
+    if (isTemplated(name)) return named("task", (task) => ({ task }));
     return Object.hasOwn(targets.tasks, name)
       ? taskSites(name, targets)
       : scriptSites(name.startsWith("app:") ? name : `app:${name}`, targets);
   }
   if ("command" in step && step.command !== undefined) {
     const id = step.command;
-    if (isTemplated(id)) return [{ kind: "step", reach: "unresolved" }];
+    if (isTemplated(id)) {
+      const { flags, args, raw } = step;
+      return named("command", (command) => ({ command, flags, args, raw }));
+    }
     const listed = commandApproval(id);
-    if (listed !== undefined)
-      return commandNeedsApproval(listed, step, targets.outsideFiles)
-        ? [{ kind: "step", reach: "host" }]
-        : [];
+    if (listed !== undefined) return commandSites(listed, step, targets.outsideFiles);
     // Lando has no command without a colon in its id, so such a step fails instead of running.
     if (!id.startsWith("app:")) return id.includes(":") ? [{ kind: "step", reach: "host" }] : [];
     const name = id.slice("app:".length);
     if (visited.has(name) || targets.tasks[name]?.disabled === true) return [];
     if (!Object.hasOwn(targets.tasks, name)) {
-      if (targets.scriptIds.has(id)) return scriptSites(id, targets);
+      if (targets.isScript(id)) return scriptSites(id, targets);
       if (targets.isPluginCommand?.(id) === true) return [{ kind: "step", reach: "host" }];
     }
     const seen = new Set([...visited, name]);
     const hooks = (event: string) =>
       (Object.hasOwn(targets.events, event) ? (targets.events[event] ?? []) : []).flatMap(
         ({ index, step: hook }): readonly EventHostSite[] => {
-          const sites = isInactiveEventStep(hook) ? [] : eventStepHostSites(hook, targets, seen);
-          const reach = strongest(sites);
+          const own = sitesUnder(targets.sites ?? [], ["events", event, index]);
+          const reached = isInactiveEventStep(hook) ? [] : eventStepHostSites(hook, targets, own, seen);
+          const reach = strongest(reached);
           return reach === undefined
             ? []
             : [
                 { kind: "event", event, index, step: hook, reach },
-                ...sites.filter(({ kind }) => kind !== "step"),
+                ...reached.filter(({ kind }) => kind !== "step" && kind !== "file"),
               ];
         },
       );
     return [...taskSites(name, targets), ...hooks(`pre-${name}`), ...hooks(`post-${name}`)];
   }
-  const reach = targetReach("service" in step ? step.service : undefined);
+  const reach = stepReach("service" in step ? step.service : undefined);
   return reach === undefined ? [] : [{ kind: "step", reach }];
 };
 
 /** Whether an event step reaches the host at all. */
-export const eventStepHostReach = (step: EventStep, targets: EventHostTargets): HostReach =>
-  strongest(eventStepHostSites(step, targets));
+export const eventStepHostReach = (
+  step: EventStep,
+  targets: EventHostTargets,
+  sites?: InvocationProgram,
+): HostReach => strongest(eventStepHostSites(step, targets, sites));
+
+/**
+ * The host code an event step has: its own command, a task with any part on the host, or a script or
+ * command that is not a task. The rule on event data covers such a step, and the whole task. Lint, planning
+ * and the run ask only this. A file outside the project is no host code, and hooks are steps of their own.
+ */
+export const eventStepHostCode = (
+  step: EventStep | ResolvedEventStep,
+  { tasks, isScript }: Pick<EventHostTargets, "tasks" | "isScript">,
+  sites?: InvocationProgram,
+): readonly EventHostSite[] =>
+  eventStepHostSites(step, { tasks, isScript, events: {}, outsideFiles: new Map() }, sites).filter(
+    ({ kind }) => kind !== "file",
+  );
 
 /** Lando refuses to run a disabled task from anywhere, so it reaches nothing. */
 const taskSites = (name: string, { tasks }: EventHostTargets): readonly EventHostSite[] => {
@@ -252,8 +379,8 @@ const taskSites = (name: string, { tasks }: EventHostTargets): readonly EventHos
   return reach === undefined ? [] : [{ kind: "task", name, reach }];
 };
 
-const scriptSites = (id: string, { scriptIds }: EventHostTargets): readonly EventHostSite[] =>
-  scriptIds.has(id) ? [{ kind: "script", id, reach: "host" }] : [];
+const scriptSites = (id: string, { isScript }: EventHostTargets): readonly EventHostSite[] =>
+  isScript(id) ? [{ kind: "script", id, reach: "host" }] : [];
 
 /** Command id of a script given by its path under any `.lando/scripts/` directory. */
 export const projectScriptId = (path: string): string | undefined =>
@@ -271,6 +398,7 @@ export const projectHostCode = (
   outsideFiles: OutsideFiles,
   known: {
     readonly isPluginCommand?: EventHostTargets["isPluginCommand"] | undefined;
+    readonly sites?: InvocationProgram | undefined;
   } = {},
 ) => {
   const defaults = decodeDefaults(document.toolingDefaults ?? {}, strict);
@@ -287,6 +415,7 @@ export const projectHostCode = (
         })
       : [],
   );
+  const scriptIds = new Set(scripts.flatMap((path) => projectScriptId(path) ?? []));
   const targets: EventHostTargets = {
     tasks: Object.fromEntries(
       tooling.flatMap(({ name, task }) => (task === undefined ? [] : [[name, task] as const])),
@@ -297,8 +426,9 @@ export const projectHostCode = (
         declared.flatMap(({ index, step }) => (step === undefined ? [] : [{ index, step }])),
       ]),
     ),
-    scriptIds: new Set(scripts.flatMap((path) => projectScriptId(path) ?? [])),
+    isScript: (id) => scriptIds.has(id),
     outsideFiles,
+    sites: known.sites,
     ...(known.isPluginCommand === undefined ? {} : { isPluginCommand: known.isPluginCommand }),
   };
   return { defaultsValid: Result.isSuccess(defaults), tooling, events, targets };

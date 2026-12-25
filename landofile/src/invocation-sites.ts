@@ -21,6 +21,15 @@ export type InvocationSite = typeof InvocationSite.Type;
 export const InvocationProgram = Schema.Array(InvocationSite);
 export type InvocationProgram = typeof InvocationProgram.Type;
 
+/** The sites below `prefix`, with paths relative to it. */
+export const sitesUnder = (
+  sites: InvocationProgram,
+  prefix: readonly (string | number)[],
+): InvocationProgram =>
+  sites
+    .filter((site) => prefix.every((part, index) => site.path[index] === part))
+    .map((site) => ({ ...site, path: site.path.slice(prefix.length) }));
+
 export const siteExpression = (site: ParsedPendingSite, document?: unknown, prefixLength = 0): string => {
   if ("expression" in site && typeof site.expression === "string") return site.expression;
   let value = document;
