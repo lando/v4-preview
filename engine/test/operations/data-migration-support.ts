@@ -3,7 +3,7 @@ import { STORAGE_SCOPE_LABEL } from "@lando/container-runtime/volume-classes";
 import { volumeOwnershipLabels } from "@lando/container-runtime/volume-ownership";
 import { makeDataMoverService } from "@lando/data-mover/service";
 import { makeLandoPaths } from "@lando/paths";
-import { DataTransferError, ProviderUnavailableError } from "@lando/sdk/errors";
+import { DataTransferError, ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
 import {
   type AppPlan,
   type AppPlanBase,
@@ -83,6 +83,7 @@ export type Window =
   | "load-failed"
   | "dump-failed"
   | "commit"
+  | "commit-record"
   | "commit-unknown-old"
   | "commit-unknown-new"
   | "other-applied"
@@ -492,7 +493,23 @@ export const makeMachine = (
             { publish: () => Effect.void, redactText: (text) => text },
             {
               paths: makeLandoPaths({ env: {}, userDataRoot: harness.userDataRoot }),
-              stateStore: stateStore.service,
+              stateStore: {
+                ...stateStore.service,
+                open: (spec) =>
+                  (spec.namespace === "volume-publication" ? window("commit-record") : Effect.void).pipe(
+                    Effect.catch((cause) =>
+                      Effect.fail(
+                        new StateStoreError({
+                          reason: "io",
+                          operation: "open",
+                          cause,
+                          remediation: "Free some space.",
+                        }),
+                      ),
+                    ),
+                    Effect.andThen(stateStore.service.open(spec)),
+                  ),
+              },
               providerRegistry: harness.runtimeProviderRegistry,
               privateFileAccess: ownerOnlyFileAccess,
             },

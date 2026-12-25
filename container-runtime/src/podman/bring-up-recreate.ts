@@ -257,7 +257,8 @@ export const bringUpRecreateReasons = (
     if (plannedNetworkMissing(plan, service, inspected)) reasons.push("network");
     const created = inspected.labels?.[CREATE_CONFIG_LABEL];
     if (created !== undefined && fingerprintIsOpen(expectedLabels, inspected, open)) {
-      if (open.has("image-build") && builtFromOtherInputs(service, inspected)) reasons.push("config");
+      const imageChanged = open.has("image-build") ? builtFromOtherInputs : databaseImageMoved;
+      if (imageChanged(service, inspected)) reasons.push("config");
     } else if (created !== expectedLabels[CREATE_CONFIG_LABEL]) {
       reasons.push(createConfigDrift(plan, service, inspected));
     } else if (databaseImageMoved(service, inspected)) {

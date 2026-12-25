@@ -305,7 +305,9 @@ test.each([
 ] as const)("recreate reasons for a container running %s", (_name, service, imageId, expected) => {
   const plan = planFor(service);
   const labels = Result.getOrThrow(commonContainerLabels(plan, service));
-  expect(Result.getOrThrow(bringUpRecreateReasons(plan, service, { labels, imageId }))).toEqual([
-    ...expected,
-  ]);
+  // A preview that can't settle another setting yet still knows the image.
+  for (const open of [[], ["route-urls"], ["private-file-copies"]] as const)
+    expect(
+      Result.getOrThrow(bringUpRecreateReasons(plan, service, { labels, imageId }, new Set(open))),
+    ).toEqual([...expected]);
 });

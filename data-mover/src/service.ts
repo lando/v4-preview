@@ -1405,6 +1405,7 @@ export const makeDataMoverService = (
       opts: {
         readonly expectedGeneration: string;
         readonly beforeCommit?: Effect.Effect<void, CommitE, CommitR>;
+        readonly onCommitting?: Effect.Effect<void>;
         readonly onCommit?: () => void;
       },
     ) {
@@ -1443,6 +1444,7 @@ export const makeDataMoverService = (
                 stateStore: persistence.stateStore,
                 provider,
                 operation: "upgrade",
+                onCommitting: opts.onCommitting,
                 onCommit: opts.onCommit,
               },
               {

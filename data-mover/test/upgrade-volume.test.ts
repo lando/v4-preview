@@ -1,8 +1,13 @@
 import { expect, test } from "bun:test";
 import type { AbsolutePath } from "@lando/sdk/schema";
-import type { RuntimeProviderShape, VolumeFill, VolumeImportSpec } from "@lando/sdk/services";
+import {
+  type RuntimeProviderShape,
+  type VolumeFill,
+  type VolumeImportSpec,
+  physicalVolumeLockKey,
+} from "@lando/sdk/services";
 import { readVolumePublication } from "@lando/state-store/volume-publication";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { run, runScoped, store, withCatalog } from "./catalog-fixture.ts";
 
 /** Writes the new data into the directories the provider hands out, by subpath. */
@@ -50,6 +55,18 @@ const setup = async (catalog: Parameters<Parameters<typeof withCatalog>[0]>[0]) 
     state: volume.state,
     fill: written(staging),
     mover: catalog.mover(provider),
+    /** Something Lando can't read sits where the publication record goes. */
+    breakRecord: Effect.gen(function* () {
+      const bucket = yield* catalog.stateStore.open({
+        root: "userData",
+        namespace: "volume-publication",
+        key: `${physicalVolumeLockKey(key)}.json`,
+        schema: Schema.String,
+        version: 1,
+        onCorrupt: "fail",
+      });
+      yield* bucket.set("not a record");
+    }).pipe(Effect.orDie),
     recorded: async () => (await run(readVolumePublication(catalog.stateStore, key))) !== null,
   };
 };
@@ -94,6 +111,33 @@ test.each([
     expect(state.contents).toBe("old");
     expect(committed).toBe(false);
     expect(await recorded()).toBe(false);
+  });
+});
+
+test("says that the contents may change only once the replacement is recorded", async () => {
+  await fixture(async ({ state, fill, mover, breakRecord }) => {
+    const seen: string[] = [];
+    const upgrade = (broken: boolean) =>
+      mover.upgradeVolume(store, fill, {
+        expectedGeneration: "generation-1",
+        beforeCommit: Effect.suspend(() => {
+          seen.push("check");
+          return broken ? breakRecord : Effect.void;
+        }),
+        onCommitting: Effect.sync(() => {
+          seen.push(`committing ${state.contents}`);
+        }),
+        onCommit: () => {
+          seen.push(`committed ${state.contents}`);
+        },
+      });
+    await runScoped(upgrade(false));
+    expect(seen).toEqual(["check", "committing old", "committed new"]);
+
+    seen.length = 0;
+    const error = await runScoped(upgrade(true).pipe(Effect.flip));
+    expect(error).toMatchObject({ _tag: "DataTransferError", operation: "record-publication" });
+    expect(seen).toEqual(["check"]);
   });
 });
 

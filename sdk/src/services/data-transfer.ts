@@ -110,9 +110,10 @@ export class DataMover extends Context.Service<
      * Replace the contents of an existing volume with what a version migration writes into a staging
      * directory inside it, as one publication: the volume keeps its identity, and its contents stay
      * unless `fill` succeeds and `beforeCommit` passes. Refuses a volume other than
-     * `expectedGeneration`. `onCommit` observes that the volume holds the new data, even if the
-     * caller fails or is interrupted before return. A failure after `beforeCommit` without it proves
-     * nothing either way; the next activation finishes or discards the replacement.
+     * `expectedGeneration`. `onCommitting` runs right before the contents start to change, so any
+     * failure without it leaves them as they were. `onCommit` observes that the volume holds the new
+     * data, even if the caller fails or is interrupted before return. A failure after `onCommitting`
+     * without it proves nothing either way; the next activation finishes or discards the replacement.
      */
     readonly upgradeVolume: <E, R, CommitE = never, CommitR = never>(
       target: VolumeRef,
@@ -120,6 +121,7 @@ export class DataMover extends Context.Service<
       opts: {
         readonly expectedGeneration: string;
         readonly beforeCommit?: Effect.Effect<void, CommitE, CommitR>;
+        readonly onCommitting?: Effect.Effect<void>;
         readonly onCommit?: () => void;
       },
     ) => Effect.Effect<void, DataMoverError | E | CommitE, Scope.Scope | R | CommitR>;

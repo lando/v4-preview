@@ -227,6 +227,9 @@ export const readOfflineVersion = Effect.fn("DataVersion.readOfflineVersion")(fu
   );
 });
 
+/** Leftovers of a killed import count as free, because the next import removes them first. */
+const measureVolumeScript = `du -sk "$0" && df -Pk "$0" && { du -sk "$0/${VOLUME_IMPORT_PREFIX}"* 2>/dev/null || :; }`;
+
 /** The volume's contents and the free space of its file system, in bytes. Undefined when unknown. */
 export const measureVolume = Effect.fn("DataVersion.measureVolume")(function* (input: {
   readonly provider: Pick<RuntimeProviderShape, "run">;
@@ -239,15 +242,16 @@ export const measureVolume = Effect.fn("DataVersion.measureVolume")(function* (i
       owner: { app: plan.id, plan },
       image: dataHelperImage.ref,
       mounts: [{ ...mount, readOnly: true }],
-      command: ["sh", "-c", 'du -sk "$0" && df -Pk "$0"', mount.target],
+      command: ["sh", "-c", measureVolumeScript, mount.target],
       captureStdout: true,
       remove: true,
     }),
   ).pipe(Effect.timeoutOption(OFFLINE_HELPER_DEADLINE), Effect.option, Effect.map(Option.flatten));
   if (Option.isNone(measured) || measured.value.exitCode !== 0) return undefined;
-  const [du = "", , df = ""] = measured.value.stdout.trim().split("\n");
-  const used = Number.parseInt(du, 10);
-  const available = Number.parseInt(df.split(/\s+/u)[3] ?? "", 10);
+  const [du = "", , df = "", ...staged] = measured.value.stdout.trim().split("\n");
+  const leftover = staged.reduce((sum, line) => sum + (Number.parseInt(line, 10) || 0), 0);
+  const used = Number.parseInt(du, 10) - leftover;
+  const available = Number.parseInt(df.split(/\s+/u)[3] ?? "", 10) + leftover;
   return Number.isFinite(used) && Number.isFinite(available)
     ? { used: used * 1024, available: available * 1024 }
     : undefined;

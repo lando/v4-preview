@@ -6,6 +6,7 @@ import { dataHelperImage } from "@lando/container-runtime/data-plane";
 import {
   decodeOfflineVersionRecords,
   decodeVersionRecords,
+  measureVolume,
   offlineVersionRecordCommand,
   prepareSnapshotHelper,
   readOfflineVersion,
@@ -367,4 +368,41 @@ describe("prepareSnapshotHelper", () => {
       failure: { _tag: "ProviderCapabilityError", capability: "artifactPull" },
     });
   });
+});
+
+test("measures a volume as if the copy a killed move left in it were already gone", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "lando-measure-")));
+  tempDirs.push(root);
+  const write = async (directory: string, kilobytes: number) => {
+    await mkdir(join(root, directory), { recursive: true });
+    await writeFile(join(root, directory, "data"), new Uint8Array(kilobytes * 1024).fill(1));
+  };
+  const measure = () =>
+    Effect.runPromise(
+      measureVolume({
+        plan: makeAppPlanFixture({}),
+        mount: { type: "volume", store: "data", target: PortablePath.make(root), readOnly: false },
+        provider: {
+          run: ({ command }) =>
+            Effect.sync(() => {
+              // The free space of the host changes while the test runs.
+              const df = "df() { echo Filesystem; echo /dev/x 9 9 1000 1% /; }; ";
+              const { stdout, exitCode } = Bun.spawnSync([
+                "sh",
+                "-c",
+                `${df}${command[2]}`,
+                ...command.slice(3),
+              ]);
+              return { exitCode, stdout: stdout.toString(), stderr: "" };
+            }),
+        },
+      }),
+    );
+  await write("base", 512);
+  const clean = await measure();
+  expect(clean).toMatchObject({ available: 1000 * 1024 });
+  await write(".lando-import-killed", 4096);
+  const after = await measure();
+  expect(after?.used).toBe(clean?.used ?? 0);
+  expect(after?.available).toBeGreaterThanOrEqual((1000 + 4096) * 1024);
 });

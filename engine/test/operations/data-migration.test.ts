@@ -498,6 +498,12 @@ describe("a move that fails before the data is replaced", () => {
       "Use an image that has postgis, then retry.",
     ],
     ["commit", "replace-failed", "the copy could not be put in place", "Fix the fake runtime."],
+    [
+      "commit-record",
+      "replace-failed",
+      "the copy could not be put in place",
+      "Check permissions and free space",
+    ],
   ] as const)(
     "%s: keeps the data, resumes the old server and says why",
     async (at, reason, problem, advice) => {

@@ -404,13 +404,16 @@ export const migrateDatabase = Effect.fn("AppActivation.migrateDatabase")(functi
   const beforeCommit = Effect.gen(function* () {
     const still = yield* proof.recheck;
     if (still.kind !== "quiet") return yield* quietVolumeError(plan.name, upgrade, still);
+  });
+  const onCommitting = Effect.suspend(() => {
     phases.set(upgrade.service, "committing");
-    yield* markUpgradeTeardown(volumePlan.id);
+    return markUpgradeTeardown(volumePlan.id);
   });
   yield* Effect.scoped(
     mover.upgradeVolume(proof.ref, fill, {
       expectedGeneration: proof.identity.generation,
       beforeCommit,
+      onCommitting,
       onCommit: () => {
         phases.set(upgrade.service, "moved");
       },
