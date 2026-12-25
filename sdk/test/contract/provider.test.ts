@@ -583,6 +583,42 @@ describe("RuntimeProvider contract", () => {
     await expectContractFailure(provider, "contract cleanup leaves no container or volume behind");
   });
 
+  test("fails when cleanup leaves the startup DNS container behind", async () => {
+    const provider: typeof TestRuntimeProvider = {
+      ...TestRuntimeProvider,
+      bringDown: (target, options) =>
+        TestRuntimeProvider.bringDown(
+          target,
+          target.app.startsWith("sdk-dns-") ? { containers: "stop" } : options,
+        ),
+    };
+
+    await expectContractFailure(provider, "contract cleanup leaves no container or volume behind");
+  });
+
+  test("never lists volumes for a provider without persistent storage", async () => {
+    let listed = 0;
+    const provider: typeof TestRuntimeProvider = {
+      ...TestRuntimeProvider,
+      capabilities: { ...TestRuntimeProvider.capabilities, persistentStorage: false },
+      listVolumes: () =>
+        Effect.suspend(() => {
+          listed += 1;
+          return Effect.fail(
+            new ProviderUnavailableError({
+              providerId: "test",
+              operation: "listVolumes",
+              message: "This provider has no volumes.",
+              remediation: "Choose a provider with persistent storage.",
+            }),
+          );
+        }),
+    };
+
+    await Effect.runPromise(runProviderContract(provider));
+    expect(listed).toBe(0);
+  });
+
   test("removes the fixture and its volume when an assertion fails", async () => {
     const applied: AppPlan[] = [];
     const provider = {
@@ -602,7 +638,7 @@ describe("RuntimeProvider contract", () => {
     expect(await Effect.runPromise(TestRuntimeProvider.listVolumes({ app }))).toEqual([]);
   });
 
-  test("labels every fixture with the caller's identity under an app id of its own", async () => {
+  test("labels every fixture with the caller's identity, but with an app id and data of its own", async () => {
     const appRoot = AbsolutePath.make("/tmp/contract-caller-app");
     const identity = {
       appRoot,
@@ -619,7 +655,9 @@ describe("RuntimeProvider contract", () => {
             return TestRuntimeProvider.apply(plan, options);
           }),
       };
-      await Effect.runPromise(runProviderContract(provider, undefined, { identity }));
+      await Effect.runPromise(
+        runProviderContract(provider, undefined, { identity: { ...identity, dataName: "existing-data" } }),
+      );
       return applied;
     };
     const first = await run();
