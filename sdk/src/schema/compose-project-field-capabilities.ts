@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 
-export const ComposeProjectFieldKey = Schema.Literals(["configs", "secrets"]).annotate({
+export const ComposeProjectFieldKey = Schema.Literals(["configs"]).annotate({
   identifier: "ComposeProjectFieldKey",
   title: "Compose Project Field Key",
   description:

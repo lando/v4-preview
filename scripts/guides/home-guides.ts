@@ -70,6 +70,19 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["engine/src/planner/build-prepare.ts"],
   },
   {
+    feature: "build-secrets",
+    guide: "docs/guides/config/build-secrets.mdx",
+    sources: [
+      "container-runtime/src/authored-build-step.ts",
+      "container-runtime/src/image-build-secrets.ts",
+      "engine/src/planner/authored-build-secrets.ts",
+      "engine/src/planner/build-secret-capabilities.ts",
+      "engine/src/services/build-secrets.ts",
+      "engine/src/services/reserved-build-step.ts",
+      "sdk/src/test/provider-build-secrets.ts",
+    ],
+  },
+  {
     feature: "bun-shell-front-matter",
     guide: "docs/guides/tooling/bun-shell-scripts.mdx",
     sources: ["engine/src/operations/app-config-lint-scripts.ts", "landofile/src/bun-sh-frontmatter.ts"],
@@ -242,6 +255,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "color-selection",
     guide: "docs/guides/cli/verbosity-and-debug.mdx",
     sources: ["core/src/cli/color-selection.ts", "renderer/src/color.ts", "core/src/cli/help-style.ts"],
+  },
+  {
+    feature: "compose-configs",
+    guide: "docs/guides/config/compose-service-block.mdx",
+    sources: ["engine/src/planner/authored-config-mounts.ts", "engine/src/planner/config-definition.ts"],
   },
   {
     feature: "config-lint-system-database",
@@ -889,6 +907,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "scratch-fork",
     guide: "docs/guides/scratch/fork-existing-app.mdx",
     sources: [
+      "engine/src/project-approval/scratch-fork.ts",
       "engine/src/scratch-app/fork-author-dependencies.ts",
       "engine/src/scratch-app/fork-author-layout.ts",
       "engine/src/scratch-app/fork-copy.ts",
@@ -931,6 +950,31 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "sdk-plan-fixtures",
     guide: "docs/guides/library/testing-runtime.mdx",
     sources: ["sdk/src/test/plan-fixtures.ts"],
+  },
+  {
+    feature: "secret-commands",
+    guide: "docs/guides/config/secrets-in-commands.mdx",
+    sources: [
+      "landofile/src/unsupported-secret-reference.ts",
+      "sdk/src/landofile/secret-reference-advice.ts",
+    ],
+  },
+  {
+    feature: "secret-files",
+    guide: "docs/guides/config/secret-files.mdx",
+    sources: [
+      "container-runtime/src/app-secret-files.ts",
+      "container-runtime/src/secret-file-targets.ts",
+      "container-runtime/src/secret-files.ts",
+      "engine/src/planner/authored-secret-files.ts",
+      "engine/src/planner/secret-file-capabilities.ts",
+      "engine/src/project-approval/reviewed-secret-files.ts",
+      "engine/src/services/secret-file-content.ts",
+      "redaction/src/delivered-secrets.ts",
+      "sdk/src/schema/compose-grants.ts",
+      "sdk/src/schema/secret-files.ts",
+      "sdk/src/test/provider-secret-files.ts",
+    ],
   },
   {
     feature: "secret-literal-lint",

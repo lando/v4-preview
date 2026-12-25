@@ -27,6 +27,7 @@
     "./plan-values": "./src/plan-values.ts",
     "./provider-error": "./src/provider-error.ts",
     "./provider-details": "./src/provider-details.ts",
+    "./delivered-secrets": "./src/delivered-secrets.ts",
     "./source-url": "./src/source-url.ts"
   },
   "files": ["./src", "./dist", "!./dist/**/*.tsbuildinfo"],

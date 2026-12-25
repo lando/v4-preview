@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadLandofileFile } from "@lando/landofile/service";
 import { makeLandoPaths } from "@lando/paths";
+import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { sha256Hex } from "@lando/sdk/digest";
+import { StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, PortablePath, ServiceConfig, ServiceName } from "@lando/sdk/schema";
 import {
   EnvironmentValueResolver,
@@ -12,6 +14,7 @@ import {
   GlobalAppService,
   InteractionService,
   PathsService,
+  SecretStore,
   StateStore,
 } from "@lando/sdk/services";
 import {
@@ -22,7 +25,7 @@ import {
 } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeTestStateStore } from "@lando/state-store/testing";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Layer, Redacted, Schema } from "effect";
 import { renderGlobalDist } from "../../src/global-app/dist-content.ts";
 import { makeGlobalAppServiceForRoot } from "../../src/global-app/service.ts";
 import { applyActivation } from "../../src/lifecycle/activation-apply.ts";
@@ -52,6 +55,7 @@ import { rememberGeneratedGlobalDefaults } from "../../src/project-approval/glob
 import { rememberExplicitScratchCwd } from "../../src/project-approval/scratch-infrastructure.ts";
 import { prepareProvider } from "../../src/providers/prepared.ts";
 import { pinScratchForkRoot } from "../../src/scratch-app/fork-source.ts";
+import * as ValueResolver from "../../src/services/environment-value-resolver.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { loadLandofileLayers } from "../../src/services/landofile-live.ts";
 import * as Planner from "../../src/services/planner.ts";
@@ -301,6 +305,92 @@ test("review distinguishes ordinary bind mounts from external sources and privil
   }
 });
 
+test.each([
+  ["service", "    secrets:\n      - token\n    build:\n      prepare:\n        - 'true'\n"],
+  ["build", "    build:\n      secrets:\n        - token\n      artifact:\n        - 'true'\n"],
+] as const)(
+  "a %s secret from outside the project needs review, and is read only from the reviewed file",
+  async (kind, grant) => {
+    const temp = await realpath(await mkdtemp(join(tmpdir(), "lando-approval-secret-")));
+    const appRoot = join(temp, "project");
+    const file = join(appRoot, ".lando.yml");
+    const link = join(appRoot, "token.txt");
+    try {
+      await mkdir(appRoot);
+      await Bun.write(join(temp, "reviewed"), "reviewed secret");
+      await Bun.write(join(temp, "swapped"), "another secret");
+      await Bun.write(link, "project secret");
+      await Bun.write(
+        file,
+        `name: approval-secret\nsecrets:\n  token:\n    file: ./token.txt\nservices:\n  web:\n    type: lando\n    image: alpine:3.22\n${grant}`,
+      );
+      const store = makeTestStateStore().service;
+      const web = ServiceName.make("web");
+      const readApproved = Effect.scoped(
+        Effect.gen(function* () {
+          const landofile = yield* loadLandofileFile(file);
+          const plan = yield* planWithCapabilities(landofile, {
+            ...TestRuntimeProvider.capabilities,
+            artifactBuild: true,
+            buildSecrets: true,
+          });
+          rememberProjectExposure(plan, { landofile });
+          yield* recheckProjectExposure(plan);
+          const service = plan.services[web];
+          if (service === undefined) return yield* Effect.die("missing service");
+          const secrets = yield* (yield* EnvironmentValueResolver).openSession();
+          const [secret] =
+            kind === "build"
+              ? yield* secrets.resolveBuildSecrets(plan, service)
+              : yield* secrets.resolveSecretFiles(plan, service);
+          return secret === undefined ? "" : new TextDecoder().decode(Redacted.value(secret.content));
+        }),
+      ).pipe(
+        Effect.provide(projectExposureApprovalLayer()),
+        Effect.provide(Planner.layer),
+        Effect.provide(
+          ValueResolver.layer.pipe(
+            Layer.provide(Layer.succeed(RedactionService, makeRedactionService())),
+            Layer.provide(
+              Layer.succeed(SecretStore, {
+                id: "test",
+                get: () => Effect.die("unexpected secret lookup"),
+                has: () => Effect.succeed(false),
+                list: Effect.succeed([]),
+              }),
+            ),
+          ),
+        ),
+        Effect.provide(
+          Layer.mergeAll(Registry.layer, BunFileSystem.layer, Layer.succeed(PathsService, makeLandoPaths())),
+        ),
+        Effect.provideService(StateStore, store),
+      );
+      const needsReview = {
+        _tag: "HostApprovalRequiredError",
+        items: [{ kind: "secret-file", path: ["secrets", "token", "file"] }],
+      };
+      const approve = Effect.flatMap(loadLandofileFile(file), admitProjectExposures).pipe(
+        Effect.provideService(StateStore, store),
+      );
+
+      expect(await Effect.runPromise(readApproved)).toBe("project secret");
+
+      await rm(link);
+      await symlink(join(temp, "reviewed"), link);
+      expect(await Effect.runPromise(Effect.flip(readApproved))).toMatchObject(needsReview);
+      await Effect.runPromise(approve);
+      expect(await Effect.runPromise(readApproved)).toBe("reviewed secret");
+
+      await rm(link);
+      await symlink(join(temp, "swapped"), link);
+      expect(await Effect.runPromise(Effect.flip(readApproved))).toMatchObject(needsReview);
+    } finally {
+      await rm(temp, { force: true, recursive: true });
+    }
+  },
+);
+
 test("unattended event and container security reviews deny without prompting or recording approval", async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "lando-unattended-exposures-")));
   const file = join(root, ".lando.yml");
@@ -445,6 +535,195 @@ test("the Compose settings selected by the service planner are reviewed with the
     await Effect.runPromise(verify());
   } finally {
     await rm(root, { force: true, recursive: true });
+  }
+});
+
+test.each([
+  [
+    "the project is replaced",
+    /project directory was moved, replaced/u,
+    /run the command again/u,
+    { onQuestion: "replace" },
+  ],
+  ["a link changes", /leads somewhere else/u, /run the command again/u, { onQuestion: "relink" }],
+  ["a link leads nowhere", /can't tell where/u, /broken link/u, { link: "nowhere" }],
+  ["a setting is invalid", /can't tell what/u, /plain value/u, { compose: { cap_add: 5 } }],
+  ["the approval store cannot be opened", /saved approvals/u, /^Restore the file\.$/u, { store: "broken" }],
+] as const)(
+  "a check that fails because %s says so instead of asking for approval",
+  async (_label, says, fix, given) => {
+    const temp = await realpath(await mkdtemp(join(tmpdir(), "lando-failed-check-")));
+    const root = join(temp, "project");
+    const file = join(root, ".lando.yml");
+    const link = join(temp, "current");
+    try {
+      for (const directory of [root, join(temp, "shared"), join(temp, "elsewhere")]) await mkdir(directory);
+      await symlink(join(temp, "link" in given ? given.link : "shared"), link);
+      await Bun.write(
+        file,
+        "name: failed-check\nservices:\n  web:\n    type: lando\n    mounts: ['../current:/shared']\n",
+      );
+      const landofile = await Effect.runPromise(loadLandofileFile(file));
+      const service = makeServicePlanFixture({
+        mounts: [
+          {
+            type: "bind",
+            origin: "authored",
+            source: link,
+            target: PortablePath.make("/shared"),
+            readOnly: false,
+            realization: "passthrough",
+          },
+        ],
+        extensions: "compose" in given ? { compose: given.compose } : {},
+      });
+      const plan = makeAppPlanFixture({
+        root: AbsolutePath.make(root),
+        services: { [service.name]: service },
+      });
+      rememberProjectExposure(plan, { landofile });
+      const store = makeTestStateStore().service;
+      const answer = () =>
+        Effect.promise(async () => {
+          if (!("onQuestion" in given)) return true;
+          if (given.onQuestion === "relink") {
+            await rm(link);
+            await symlink(join(temp, "elsewhere"), link);
+          } else {
+            await rename(root, join(temp, "previous"));
+            await symlink(join(temp, "elsewhere"), root);
+          }
+          return true;
+        });
+      const error = await Effect.runPromise(
+        recheckProjectExposure(plan).pipe(
+          Effect.provide(projectExposureApprovalLayer(undefined, answer)),
+          Effect.provideService(
+            StateStore,
+            "store" in given
+              ? {
+                  ...store,
+                  open: () =>
+                    Effect.fail(
+                      new StateStoreError({
+                        reason: "decode",
+                        operation: "open",
+                        remediation: "Restore the file.",
+                      }),
+                    ),
+                }
+              : store,
+          ),
+          Effect.flip,
+        ),
+      );
+      expect(error).toMatchObject({
+        _tag: "HostApprovalRequiredError",
+        appRoot: root,
+        message: expect.stringMatching(says),
+        remediation: expect.stringMatching(fix),
+      });
+    } finally {
+      await rm(temp, { force: true, recursive: true });
+    }
+  },
+);
+
+test.each([
+  [
+    "the project directory is gone",
+    /project directory was moved/u,
+    /run the command again/u,
+    { root: "gone" },
+  ],
+  [
+    "a lookup finds no Landofile",
+    /no longer has the Landofile/u,
+    /run the command again/iu,
+    { lookup: true },
+  ],
+  [
+    "a lookup finds a Landofile without its sources",
+    /no longer has the Landofile/u,
+    /run the command again/iu,
+    { lookup: true, landofile: "unsourced" },
+  ],
+  [
+    "a lookup has no approval store",
+    /cannot verify project approval/u,
+    /runtime with project host approval/u,
+    { lookup: true, landofile: "valid", store: "none" },
+  ],
+  [
+    "the Landofile is invalid",
+    /invalid.*Multiple Lando mounts claim \/shared/u,
+    /Keep only one mounts/u,
+    { landofile: "invalid" },
+  ],
+  [
+    "a mount reaches the host",
+    /could not confirm that you approved/u,
+    /run the command again so that Lando reads the project/u,
+    {},
+  ],
+] as const)("a recheck refused because %s says so", async (_label, says, fix, given) => {
+  const temp = await realpath(await mkdtemp(join(tmpdir(), "lando-recheck-refused-")));
+  const root = join(temp, "project");
+  const file = join(root, ".lando.yml");
+  try {
+    for (const directory of [root, join(temp, "shared")]) await mkdir(directory);
+    const mount = "      - '../shared:/shared'\n";
+    const invalid = "landofile" in given && given.landofile === "invalid";
+    await Bun.write(
+      file,
+      `name: recheck-refused\nservices:\n  web:\n    type: lando\n    mounts:\n${mount}${invalid ? mount : ""}`,
+    );
+    const service = makeServicePlanFixture({
+      // A job's mounts are compared with those the Landofile gives the service it copies.
+      name: ServiceName.make("web-job"),
+      provenance: { derivedFrom: "web" },
+      mounts: [
+        {
+          type: "bind",
+          origin: "authored",
+          source: join(temp, "shared"),
+          target: PortablePath.make("/shared"),
+          readOnly: false,
+          realization: "passthrough",
+        },
+      ],
+    });
+    const plan = makeAppPlanFixture({
+      root: AbsolutePath.make(root),
+      services: { [service.name]: service },
+    });
+    if ("landofile" in given) {
+      const landofile = await Effect.runPromise(loadLandofileFile(file));
+      rememberProjectExposure(plan, {
+        landofile: given.landofile === "unsourced" ? { ...landofile, provenance: undefined } : landofile,
+      });
+    }
+    if ("root" in given) await rm(root, { recursive: true });
+    const store = makeTestStateStore().service;
+    const recheck = recheckProjectExposure(plan, "lookup" in given ? "lookup-only" : undefined);
+    const error = await Effect.runPromise(
+      Effect.flip(
+        "store" in given
+          ? recheck
+          : recheck.pipe(
+              Effect.provide(projectExposureApprovalLayer()),
+              Effect.provideService(StateStore, store),
+            ),
+      ),
+    );
+    expect(error).toMatchObject({
+      _tag: "HostApprovalRequiredError",
+      appRoot: root,
+      message: expect.stringMatching(says),
+      remediation: expect.stringMatching(fix),
+    });
+  } finally {
+    await rm(temp, { force: true, recursive: true });
   }
 });
 
@@ -650,6 +929,106 @@ test("template enrollment requires an exact affirmative decision and durable dec
     await rm(temp, { force: true, recursive: true });
   }
 });
+
+test.each([
+  ["a service secret", "    secrets: [token]\n"],
+  ["a build secret", "    build:\n      artifact: 'true'\n      secrets: [token]\n"],
+])(
+  "template consent shows and approves the outside file of %s, so a start does not ask again",
+  async (_label, grant) => {
+    const temp = await realpath(await mkdtemp(join(tmpdir(), "lando-template-secret-")));
+    try {
+      const root = join(temp, "project");
+      const file = join(root, ".lando.yml");
+      const outside = join(temp, "token");
+      const yaml = `name: reviewed-secret\nsecrets:\n  token:\n    file: ${outside}\nservices:\n  web:\n    type: lando\n${grant}`;
+      await mkdir(root);
+      await Bun.write(file, yaml);
+      await Bun.write(outside, "value");
+      const landofile = await Effect.runPromise(loadLandofileFile(file));
+      const store = makeTestStateStore().service;
+      const review = await Effect.runPromise(
+        prepareTemplateProjectExposures({
+          projectRoot: root,
+          rootPin: await pinProjectApprovalRoot(root),
+          projectedLandofile: landofile,
+          actionFingerprint: "normalized-template-actions",
+          expectedFinalFiles: [{ path: ".lando.yml", digest: sha256Hex(yaml) }],
+        }),
+      );
+      expect(review.hostExposures).toEqual([`secret-file: ${file}#["secrets","token","file"]`]);
+
+      const scope: TemplateConsentScope = {
+        source: { provenance: ["remote"], locator: "synthetic", runnableDigest: "reviewed-template" },
+        target: { canonicalDestination: root, mode: "new", occupancy: "missing-or-empty" },
+        authority: { kind: "resolved", fingerprint: review.fingerprint },
+        actions: { steps: [{ kind: "lando" }], environments: [], hostExposures: review.hostExposures },
+      };
+      const prompt = decideTemplateConsent(scope, { canPrompt: true });
+      if (prompt.kind !== "prompt") throw new Error("Expected a scope-bound template consent prompt");
+      const consent = decideTemplateConsent(scope, {
+        request: { kind: "review", binding: prompt.binding, accepted: true, remember: true },
+      });
+      const enroll = withAppMutationLock(
+        { id: "template-run", kind: "user", root },
+        enrollTemplateProjectExposures({ review, consent, scope, committedLandofile: landofile }),
+      ).pipe(
+        Effect.provideService(StateStore, store),
+        Effect.provideService(PathsService, makeLandoPaths({ userDataRoot: join(temp, "private") })),
+        Effect.provide(PrivateFileAccessService.layer),
+      );
+      const secret = {
+        name: "token",
+        uid: 0,
+        gid: 0,
+        mode: 0o444,
+        source: { kind: "file" as const, path: AbsolutePath.make(outside) },
+      };
+      const service = makeServicePlanFixture({
+        name: ServiceName.make("web"),
+        ...(grant.includes("build:")
+          ? { buildSecrets: [{ ...secret, id: "token" }] }
+          : { secretFiles: [{ ...secret, target: PortablePath.make("/run/secrets/token") }] }),
+      });
+      const plan = makeAppPlanFixture({
+        root: AbsolutePath.make(root),
+        services: { [service.name]: service },
+      });
+      let asked = 0;
+      const start = Effect.flatMap(requireProjectExposure, (authorize) =>
+        authorize === undefined ? Effect.die("Expected the approval layer") : authorize({ landofile, plan }),
+      ).pipe(
+        Effect.provide(
+          projectExposureApprovalLayer(undefined, () =>
+            Effect.sync(() => {
+              asked += 1;
+              return false;
+            }),
+          ),
+        ),
+        Effect.provideService(StateStore, store),
+      );
+
+      expect((await Effect.runPromise(Effect.flip(start)))._tag).toBe("HostApprovalRequiredError");
+      expect(asked).toBe(1);
+
+      // The path the person saw must still lead to the same file when the approval is saved.
+      const elsewhere = join(temp, "elsewhere");
+      await Bun.write(elsewhere, "other");
+      await rm(outside);
+      await symlink(elsewhere, outside);
+      expect((await Effect.runPromise(Effect.flip(enroll)))._tag).toBe("HostApprovalRequiredError");
+      await rm(outside);
+      await Bun.write(outside, "value");
+
+      await Effect.runPromise(enroll);
+      await Effect.runPromise(start);
+      expect(asked).toBe(1);
+    } finally {
+      await rm(temp, { force: true, recursive: true });
+    }
+  },
+);
 
 test("scratch retains only exact engine-owned pinned infrastructure binds", async () => {
   const temp = await realpath(await mkdtemp(join(tmpdir(), "lando-scratch-infrastructure-")));
