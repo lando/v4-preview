@@ -461,16 +461,18 @@ describe("AppPlanner home persistence and host reachability", () => {
     });
   });
 
-  test("Given home.path on an official image at another tag, When planned, Then the authored path wins", async () => {
+  test("Given home.path on an official image, When its tag changes, Then the authored path keeps its volume", async () => {
     await withAppRoot(async (appRoot) => {
-      const result = await plan(
-        appRoot,
-        landofile({ db: { type: "mariadb", image: "mariadb:latest", home: { path: "/chosen" } } }),
-      );
-      expect(result.services[ServiceName.make("db")]?.home).toMatchObject({
+      const db = { type: "mariadb:11.4", home: { path: "/chosen" } };
+      const before = await plan(appRoot, landofile({ db }));
+      const after = await plan(appRoot, landofile({ db: { ...db, image: "mariadb:latest" } }));
+      expect(after.services[ServiceName.make("db")]?.home).toEqual({
         state: "persisted",
         target: "/chosen",
+        store: homeStoreName(after.slug, "db", "root"),
+        user: "root",
       });
+      expect(await runNotice(before, after)).toEqual([]);
     });
   });
 
