@@ -2,12 +2,10 @@ import { expect, test } from "bun:test";
 import { type DatabaseCredentialConvergenceResult, Renderer } from "@lando/sdk/services";
 import { formatPlainUiDocument } from "@lando/sdk/ui";
 import { Effect } from "effect";
-import { plugin } from "../src/index.ts";
+import { spec } from "../src/commands/creds-apply.ts";
 
 /** What `lando db:creds:apply` prints for one convergence result. */
 const printed = async (result: Partial<DatabaseCredentialConvergenceResult>) => {
-  const spec = await plugin.commands?.get("db:creds:apply")?.();
-  if (spec?.render === undefined) throw new TypeError("expected db:creds:apply to render its result");
   let text = "";
   const renderer = Renderer.of({
     id: "test",
@@ -25,7 +23,7 @@ const printed = async (result: Partial<DatabaseCredentialConvergenceResult>) => 
   await Effect.runPromise(
     spec
       .render({
-        input: { flags: {}, args: {}, argv: [], parsedArgv: [], interaction: "non-interactive" },
+        input: { flags: {}, args: {}, argv: [], parsedArgv: [] },
         result: { service: "db", family: "mysql", outcome: "planned", changedMembers: [], ...result },
         stdout: "",
         stderr: "",
