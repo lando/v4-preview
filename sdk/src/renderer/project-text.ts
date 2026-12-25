@@ -2,7 +2,7 @@ import { escapeDiagnosticText } from "./validation-issue-text.ts";
 
 // Characters that look like a space but are not one. `escapeDiagnosticText` writes out the invisible ones.
 const OTHER_BLANK = /[\u00a0\u1680\u2000-\u200a\u202f\u205f\u2800\u3000]/gu;
-const PLAIN_WORD = /^[\w./:@%+=,~-]+$/u;
+const PLAIN_WORD = /^[\w./\\:@%+=,~-]+$/u;
 
 /** Write out every character that shows nothing or is not what it looks like, then count long runs of spaces. */
 const visible = (text: string): string =>
@@ -14,7 +14,10 @@ const visible = (text: string): string =>
 export const projectTextLine = (text: string): string =>
   visible(text).replace(/ +$/u, (blanks) => "\\u0020".repeat(blanks.length));
 
-/** Text from a project inside a sentence of Lando's: a plain word stays bare, and anything else is quoted. */
+/**
+ * Text from a project inside a sentence of Lando's: a plain word stays bare, and anything else is quoted.
+ * Only quoted text has escapes, so a backslash in a bare word, such as in a Windows path, is just that.
+ */
 export const quoteProjectText = (text: string): string =>
   PLAIN_WORD.test(text) ? text : visible(JSON.stringify(text)).replaceAll("`", "\\u0060");
 

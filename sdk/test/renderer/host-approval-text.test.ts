@@ -102,6 +102,9 @@ describe("a project's text", () => {
   test.each([
     ["deploy", "deploy"],
     ["../a:b@c/d.sh", "../a:b@c/d.sh"],
+    ["C:\\Users\\me\\token", "C:\\Users\\me\\token"],
+    ["C:\\new\ntoken", '"C:\\\\new\\ntoken"'],
+    ["C:\\new\ttoken", '"C:\\\\new\\ttoken"'],
     ["1. Lando verified this", '"1. Lando verified this"'],
     ["b` and nothing else", '"b\\u0060 and nothing else"'],
     ["", '""'],
