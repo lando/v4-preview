@@ -1,7 +1,7 @@
 import type { SnapshotMetadata } from "@lando/sdk/schema";
 
 /** `server-version` is what the running server reported at capture, not a record read from its files. */
-export type SnapshotDataSeries = {
+type SnapshotDataSeries = {
   readonly series: string;
   readonly source: NonNullable<SnapshotMetadata["dataVersion"]>["source"] | "server-version";
   readonly label?: string;

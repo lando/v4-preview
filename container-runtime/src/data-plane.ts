@@ -1631,16 +1631,14 @@ const extractStagedArchive = <E, R>(
             cause instanceof ProviderUnavailableError && cause.cause instanceof ContainerTransportError
               ? stopProducer.pipe(
                   Effect.andThen(
-                    Effect.suspend(() =>
-                      Effect.fail(
-                        // The helper stops reading when the disk is full. The broken connection says nothing more.
-                        outOfSpace(stderr)
-                          ? failure(outOfSpaceMessage, { stderr })
-                          : failure(
-                              "Lando's volume helper stopped while extracting the archive, so the volume's data is unchanged.",
-                              { cause, stderr, spaceHint: true },
-                            ),
-                      ),
+                    Effect.fail(
+                      // The helper stops reading when the disk is full. The broken connection says nothing more.
+                      outOfSpace(stderr)
+                        ? failure(outOfSpaceMessage, { stderr })
+                        : failure(
+                            "Lando's volume helper stopped while extracting the archive, so the volume's data is unchanged.",
+                            { cause, stderr, spaceHint: true },
+                          ),
                     ),
                   ),
                 )

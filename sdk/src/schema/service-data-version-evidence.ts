@@ -40,11 +40,10 @@ export const stampDataVersionImage = (
   if (contract.series === undefined) return contract;
   const { image: _image, imageId: _imageId, ...series } = contract.series;
   const rule = series.imageVersion;
-  const stated = rule === undefined ? undefined : image.env?.[rule.env];
   const version =
-    rule === undefined || stated === undefined
+    rule === undefined
       ? undefined
-      : validVersion(compilePattern(rule.pattern, "u")?.exec(stated)?.[1]);
+      : validVersion(compilePattern(rule.pattern, "u")?.exec(image.env?.[rule.env] ?? "")?.[1]);
   const components = version?.split(".") ?? [];
   return {
     ...contract,

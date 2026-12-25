@@ -1,7 +1,12 @@
 import type { FileIoError, SqlRecoveryUnavailableError } from "@lando/sdk/errors";
 import type { ExecutableCommandStdio } from "@lando/sdk/plugins";
 import type { AbsolutePath, ServiceDataVersion } from "@lando/sdk/schema";
-import type { CommandConfirmation, EnvironmentValueResolver, RuntimeProvider } from "@lando/sdk/services";
+import type {
+  CommandConfirmation,
+  EnvironmentValueResolver,
+  ProviderError,
+  RuntimeProvider,
+} from "@lando/sdk/services";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import type { Context, Effect } from "effect";
 import type { SqlExec, SqlMover } from "./actions.ts";
@@ -42,7 +47,7 @@ export type DbCommandInput = {
 export interface UnreadImage {
   readonly contract: ServiceDataVersion;
   readonly ref: string;
-  readonly cause: import("@lando/sdk/services").ProviderError;
+  readonly cause: ProviderError;
 }
 
 export type SqlCommandDeps = SqlMover &
@@ -76,7 +81,7 @@ export type SqlCommandDeps = SqlMover &
       selector: { readonly id: string } | { readonly root: AbsolutePath },
     ) => Effect.Effect<
       import("@lando/sdk/schema").AppPlanBase | undefined,
-      import("@lando/sdk/services").ProviderError | import("@lando/sdk/errors").NoProviderInstalledError
+      ProviderError | import("@lando/sdk/errors").NoProviderInstalledError
     >;
     readonly inspectSource: RuntimeProvider["Service"]["inspect"];
     readonly canonicalizeSourcePath: (

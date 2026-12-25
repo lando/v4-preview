@@ -36,7 +36,7 @@ export const describeState = (input: {
   readonly replacement: DataReplacement;
   readonly restore: SqlPhysicalRestore | undefined;
   /** Set when the swap ended before Lando removed the data it replaced: what became of that old copy. */
-  readonly oldCopy?: "removed" | "kept";
+  readonly oldCopy?: "removed" | "kept" | undefined;
 }): DatabaseNotice | undefined => {
   const { service, state, replacement, restore, oldCopy } = input;
   const runs = state === "running" || state === "restarted";
@@ -164,13 +164,7 @@ export const restartOnFailure =
         }
       }
       const replacement = yield* context.replacement;
-      const notice = describeState({
-        service,
-        state,
-        replacement,
-        restore,
-        ...(oldCopy === undefined ? {} : { oldCopy }),
-      });
+      const notice = describeState({ service, state, replacement, restore, oldCopy });
       if (notice === undefined) return yield* Effect.failCause(failure);
       if (Cause.hasFails(cause))
         return yield* Effect.failCause(

@@ -161,11 +161,10 @@ const inContainerdStore = (inspect: unknown): boolean => {
 
 /**
  * Whether a local copy answers for the platform pin. Acquiring an image and creating its container
- * both ask this, so a copy that needs replacing is replaced before anything is stopped. Docker's
- * containerd store keeps every platform of a tag under one id, while its inspect describes only one of
- * them, so that store is asked about the pinned platform itself. A daemon too old to answer keeps its
- * copy: pulling instead would repeat on every start, and creating the container reports a platform
- * that is really missing.
+ * both ask this, so a copy is replaced before anything is stopped. Docker's containerd store keeps
+ * every platform of a tag under one id but describes only one, so it is asked about the pinned one. A
+ * daemon too old to answer keeps its copy: pulling instead would repeat on every start, and creating
+ * the container reports a platform that is really missing.
  */
 export const localImageMatchesPlatform = (
   request: NonNullable<EngineHttpApi["request"]>,

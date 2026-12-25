@@ -60,6 +60,21 @@ const idsFor = Effect.fnUntraced(function* (service: string, ids: ReadonlySet<st
   );
 });
 
+/** How to return to the data the restore replaced, as far as `db:restore` could tell. */
+const undoAdvice = (
+  { service, label, from }: { readonly service: string; readonly label: string; readonly from: string },
+  { recoverySnapshotId: undo, undoPrerequisite }: typeof RestoreResult.Type,
+): string => {
+  const saved = ` The ${from} data is saved as undo point ${undo}.`;
+  const restore = `lando db:restore ${undo} --service ${service}`;
+  const { command, series } = undoPrerequisite ?? {};
+  if (command !== undefined)
+    return `${saved} To return to it, run \`${command}\`, then \`${restore}\`, then \`lando start\`.`;
+  if (series !== undefined)
+    return `${saved} To return to it, select ${label} ${series} in the Dockerfile of ${service}, then run \`${restore} --any-series\`, then \`lando start\`.`;
+  return saved;
+};
+
 /**
  * Runs the one restore implementation, `db:restore`. It saves the current data before replacing it. The
  * refusal already compared the versions, and `db:restore` can't for an image the app builds.
@@ -79,20 +94,8 @@ const goBack = Effect.fn("RestorePointOffer.goBack")(function* (
     returnValue: true,
   });
   const restored = Option.getOrUndefined(Schema.decodeUnknownOption(RestoreResult)(value));
-  const undo = restored?.recoverySnapshotId;
   const from = refusal.dataVersion.dataVersion ?? "newer";
-  const { command: select, series: undoSeries } = restored?.undoPrerequisite ?? {};
-  const undoRestore = `lando db:restore ${undo} --service ${service}`;
-  const undoText =
-    undo === undefined
-      ? ""
-      : ` The ${from} data is saved as undo point ${undo}.${
-          select !== undefined
-            ? ` To return to it, run \`${select}\`, then \`${undoRestore}\`, then \`lando start\`.`
-            : undoSeries !== undefined
-              ? ` To return to it, select ${point.label} ${undoSeries} in the Dockerfile of ${service}, then run \`${undoRestore} --any-series\`, then \`lando start\`.`
-              : ""
-        }`;
+  const undoText = restored === undefined ? "" : undoAdvice({ service, label: point.label, from }, restored);
   yield* (yield* EventService).publish(
     MessageInfoEvent.make({
       body: `${service} is back on the ${point.label} ${point.series} restore point from ${yield* restorePointTime(point.createdAt)}.${undoText}`,
@@ -103,7 +106,7 @@ const goBack = Effect.fn("RestorePointOffer.goBack")(function* (
     service,
     from,
     to: point.series,
-    ...(undo === undefined ? {} : { restorePoint: undo }),
+    ...(restored === undefined ? {} : { restorePoint: restored.recoverySnapshotId }),
   } satisfies DataVersionChange;
 });
 

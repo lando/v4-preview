@@ -105,7 +105,7 @@ export const requireRestoreCompatibleSnapshot = (
         if (order === 0) return Effect.void;
         if (series === undefined || order === undefined)
           return refuse(
-            `Lando can't confirm which ${desiredSeries.label} version snapshot ${id} holds.`,
+            `Lando can't confirm which ${label} version snapshot ${id} holds.`,
             "Its files didn't show their version when the snapshot was taken.",
             `If you have checked that it holds ${label} ${image} data, run \`${restore} --any-series\`.`,
           );

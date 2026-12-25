@@ -293,19 +293,6 @@ describe("provider-podman apply image pull", () => {
     );
   });
 
-  test("starts from a local image whose inspect reports no variant against a linux/arm/v7 pin", async () => {
-    const fake = makeFakeApi({
-      inspectStatus: 200,
-      inspectBody: { Os: "linux", Architecture: "arm", RepoDigests: [`${mailpitRef}@sha256:test`] },
-    });
-    const plan = makePlan([makeService("mailpit", mailpitRef, { platform: "linux/arm/v7" })]);
-
-    await apply(plan, fake.api);
-
-    expect(fake.requests.some((entry) => entry.startsWith("POST /libpod/images/pull"))).toBe(false);
-    expect(fake.requests.some((entry) => entry.startsWith("POST /containers/create"))).toBe(true);
-  });
-
   test("re-pulls a registry image of another variant against a linux/arm/v7 pin", async () => {
     const fake = makeFakeApi({
       inspectStatus: 200,

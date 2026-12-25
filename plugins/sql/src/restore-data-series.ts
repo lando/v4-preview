@@ -21,7 +21,7 @@ import type { SqlFamily } from "./families.ts";
 import type { UndoPrerequisite } from "./schemas.ts";
 import type { SqlPlanService } from "./views.ts";
 
-export type DesiredSeriesCheck = {
+type DesiredSeriesCheck = {
   readonly label: string;
   /** The version the service is set to, or last ran when only a build can tell. Undefined when unknown. */
   readonly image: string | undefined;
@@ -215,8 +215,8 @@ export const planSeriesRestore = Effect.fn("Sql.planSeriesRestore")(function* (i
   /** What the Landofile sets. The plan carries an image either way. */
   readonly versionKey: VersionSource["key"];
 }): Effect.fn.Return<RestoreMatch, SqlRecoveryUnavailableError> {
-  const restoreAnyway = `lando db:restore ${input.source.id} --service ${input.service.name} --any-series`;
   const { service, source, desiredDataVersion, desiredImageRef, anySeries, versionKey } = input;
+  const restoreAnyway = `lando db:restore ${source.id} --service ${service.name} --any-series`;
   const metadata = source.metadata;
   if (metadata === undefined) return { kind: "exact", takesAnySeries: false };
   const desired = yield* (desiredDataVersion?.(service.name, "missing") ?? Effect.succeed(undefined)).pipe(
