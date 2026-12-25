@@ -1,0 +1,12 @@
+id: network-tools
+title: Network Tools
+description: One disposable BusyBox service that may change its own network settings.
+version: 1.0.0
+config:
+  runtime: 4
+  services:
+    tools:
+      type: compose
+      image: busybox:1.37
+      command: sleep infinity
+      cap_add: [NET_ADMIN]

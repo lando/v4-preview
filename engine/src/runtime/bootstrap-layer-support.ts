@@ -39,7 +39,7 @@ export interface BootstrapLayerInputs<R = unknown> {
   readonly projectHostApproval?: HostProjectApproval;
   readonly projectApprovalPrompt?: NonNullable<typeof ProjectApprovalPrompt.Service>;
   readonly explicitlyTrustedProjectRoot?: string;
-  readonly trustScratchFork?: true;
+  readonly trustScratch?: true;
   readonly projectApprovalRootPin?: NonNullable<typeof ProjectApprovalRootPin.Service>;
   readonly configInputs: import("../services/config.ts").GlobalConfigSources["Service"];
 }
