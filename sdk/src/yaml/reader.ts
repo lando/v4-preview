@@ -99,6 +99,14 @@ export interface YamlValueHooks {
   readonly tag: (name: string, payload: unknown, node: YamlTagged) => unknown;
   readonly plainScalar?: (spelling: string, path: readonly (string | number)[]) => YamlPlainValue | undefined;
 }
+export type YamlFlowProblem =
+  | {
+      readonly code: "flow";
+      readonly form: "malformed" | "unclosed" | "pair" | "key" | "value";
+      readonly opener: "[" | "{";
+    }
+  /** The span is the whole unquoted value holding `{{ }}`, the text to quote. */
+  | { readonly code: "flow"; readonly form: "expression"; readonly span: YamlSpan };
 export type YamlProblem =
   | { readonly code: "size"; readonly bytes: number; readonly limit: number }
   | ({ readonly at: YamlPosition } & (
@@ -106,17 +114,11 @@ export type YamlProblem =
       | {
           readonly code: "tab" | "line" | "indentation" | "colon-space" | "empty-item" | "nested-sequence";
         }
-      | { readonly code: "flow"; readonly opener: "[" | "{" }
+      | YamlFlowProblem
       | { readonly code: "line-break"; readonly character: "U+000D" | "U+2028" | "U+2029" }
       | { readonly code: "duplicate-key"; readonly first: YamlPosition; readonly key: string }
       | { readonly code: "scalar"; readonly message: string; readonly remediation: string }
       | { readonly code: "quoted"; readonly token: YamlPosition }
-      | {
-          readonly code: "flow-mapping";
-          readonly form: "value" | "pair";
-          readonly span: YamlSpan;
-          readonly parentKey: string | undefined;
-        }
       | { readonly code: "block-scalar" }
       | {
           readonly code: "tag";
@@ -142,7 +144,7 @@ const YAML_REFERENCE_NAME_PATTERN = /[^\s,[\]{}]+/;
 const anchorPattern = new RegExp(`^&(${YAML_REFERENCE_NAME_PATTERN.source})(?:\\s+(.*))?$`);
 const aliasPattern = new RegExp(`^\\*(${YAML_REFERENCE_NAME_PATTERN.source})$`);
 const ANCHOR_PREFIX_PATTERN = new RegExp(`^&${YAML_REFERENCE_NAME_PATTERN.source}\\s+`);
-const ALIAS_PREFIX_PATTERN = new RegExp(`^\\*${YAML_REFERENCE_NAME_PATTERN.source}`);
+const flowReferencePattern = new RegExp(`[&*](${YAML_REFERENCE_NAME_PATTERN.source})`, "y");
 const span = (start: number, end: number): YamlSpan => ({ start, end });
 export const yamlChild = (node: YamlNode, segment: string | number): YamlEntry | YamlItem | undefined => {
   if (node.kind === "mapping" && typeof segment === "string")
@@ -172,100 +174,51 @@ const position = (source: Source, offset: number): YamlPosition => {
   const line = yamlLine(source, offset);
   return { line: line.number, column: offset - line.start + 1 };
 };
-interface FlowTokenContext {
+interface FlowCursor {
+  /** The value's text, without a trailing comment. */
+  readonly raw: string;
+  readonly start: number;
+  index: number;
+}
+interface FlowSite {
+  readonly opener: "[" | "{";
   readonly closer: "]" | "}";
-  state: "start" | "plain" | "complete";
+  readonly start: number;
+  readonly depth: number;
 }
 
-const splitInlineArray = (
-  value: string,
-): {
-  readonly parts: ReadonlyArray<string>;
-  readonly malformed: boolean;
-  readonly mappingOffset: number | undefined;
-} => {
-  const parts: string[] = [];
-  const parents: FlowTokenContext[] = [];
-  let context: FlowTokenContext = { closer: "]", state: "start" };
-  let start = 0;
-  let malformed = false;
-  let mappingOffset: number | undefined;
-  let quote: "'" | '"' | undefined;
-  for (let index = 0; index < value.length; index += 1) {
-    const char = value.charAt(index);
-    if (quote !== undefined) {
-      if (quote === '"' && char === "\\") index += 1;
-      else if (quote === "'" && char === "'" && value[index + 1] === "'") index += 1;
-      else if (char === quote) {
-        quote = undefined;
-        context.state = "complete";
-      }
-      continue;
-    }
-    if (/\s/.test(char)) continue;
-    const next = value[index + 1];
-    if (
-      context.closer === "]" &&
-      (char === ":" || (char === "?" && context.state === "start")) &&
-      (next === undefined || /[\s,\]}]/.test(next))
-    )
-      mappingOffset ??= index;
-    if (char === ":" && context.closer === "}") {
-      context.state = "start";
-      continue;
-    }
-    if (char === ",") {
-      if (context.state === "start") malformed = true;
-      context.state = "start";
-      if (parents.length === 0) {
-        parts.push(value.slice(start, index));
-        start = index + 1;
-      }
-      continue;
-    }
-    if (char === context.closer) {
-      const parent = parents.pop();
-      if (parent) {
-        context = parent;
-        context.state = "complete";
-      } else {
-        malformed = true;
-      }
-      continue;
-    }
-    if (context.state === "start") {
-      const anchor = char === "&" ? ANCHOR_PREFIX_PATTERN.exec(value.slice(index))?.[0] : undefined;
-      if (anchor !== undefined) {
-        index += anchor.length - 1;
-        continue;
-      }
-      const alias = char === "*" ? ALIAS_PREFIX_PATTERN.exec(value.slice(index))?.[0] : undefined;
-      if (alias !== undefined) {
-        index += alias.length - 1;
-        context.state = "complete";
-        continue;
-      }
-      if (char === "'" || char === '"') {
-        quote = char;
-        continue;
-      }
-      if (char === "[" || char === "{") {
-        parents.push(context);
-        context = { closer: char === "[" ? "]" : "}", state: "start" };
-        continue;
-      }
-      if (char === "]" || char === "}") malformed = true;
-      context.state = "plain";
-    } else if (context.state === "complete") {
-      malformed = true;
-      context.state = "plain";
-    }
+/** Inside a flow collection a colon ends a plain scalar only before a space, flow punctuation, or the line's end. */
+const isFlowColon = (text: string, index: number): boolean =>
+  text[index] === ":" && /^[\s,[\]{}]?$/.test(text.charAt(index + 1));
+
+const quotedEnd = (text: string, start: number): number | undefined => {
+  const quote = text[start];
+  for (let index = start + 1; index < text.length; index++) {
+    if (quote === '"' && text[index] === "\\") index++;
+    else if (text[index] !== quote) continue;
+    else if (quote === "'" && text[index + 1] === "'") index++;
+    else return index + 1;
   }
-  if (quote !== undefined || parents.length !== 0) malformed = true;
-  const last = value.slice(start);
-  // A trailing comma is valid YAML and does not manufacture an empty scalar.
-  if (last.trim() !== "" || parts.length === 0) parts.push(last);
-  return { parts, malformed, mappingOffset };
+  return undefined;
+};
+
+/** Text through the last `{{ }}`, up to where the surrounding value ends. */
+const expressionLength = (text: string, inFlow: boolean): number => {
+  let index = 0;
+  while (index < text.length) {
+    if (text.startsWith("{{", index)) {
+      const close = text.indexOf("}}", index);
+      if (close < 0) break;
+      index = close + 2;
+    } else if (
+      inFlow
+        ? /[,[\]{}]/.test(text.charAt(index)) || isFlowColon(text, index)
+        : text[index] === "#" && /\s/.test(text.charAt(index - 1))
+    )
+      break;
+    else index++;
+  }
+  return text.slice(0, index).trimEnd().length;
 };
 
 const quotedKey = String.raw`"(?:[^"\\\u0000-\u0008\u000a-\u001F]|\\.)*"|'(?:[^'\u0000-\u0008\u000a-\u001F]|'')*'`;
@@ -295,6 +248,8 @@ function stripYamlLineComment(body: string, valueStart: number): string {
   let quote: "'" | '"' | undefined;
   let flowDepth = 0;
   let tokenStart = true;
+  // A colon may touch its value after a quoted key or a collection, as in JSON.
+  let afterDelimited = false;
   for (let index = valueStart; index < body.length; index++) {
     const char = body[index];
     if (quote !== undefined) {
@@ -306,15 +261,28 @@ function stripYamlLineComment(body: string, valueStart: number): string {
     if (char === "#" && (index === valueStart || /[ \t]/.test(body.charAt(index - 1))))
       return body.slice(0, index);
     if (char === " " || char === "\t") continue;
-    if (tokenStart && (char === '"' || char === "'")) quote = char;
-    else if (tokenStart && (char === "[" || char === "{")) {
+    if (tokenStart && (char === "[" || char === "{")) {
       flowDepth++;
       continue;
-    } else if (flowDepth > 0 && (char === "]" || char === "}")) flowDepth--;
-    else if (flowDepth > 0 && (char === "," || char === ":")) {
+    }
+    if (tokenStart && flowDepth > 0 && char === "&") {
+      const anchor = ANCHOR_PREFIX_PATTERN.exec(body.slice(index))?.[0];
+      if (anchor) {
+        index += anchor.length - 1;
+        continue;
+      }
+    }
+    if (
+      flowDepth > 0 &&
+      (char === "," || (char === ":" && !tokenStart && afterDelimited) || isFlowColon(body, index))
+    ) {
       tokenStart = true;
       continue;
     }
+    const closes = flowDepth > 0 && (char === "]" || char === "}");
+    if (closes) flowDepth--;
+    else if (tokenStart && (char === '"' || char === "'")) quote = char;
+    afterDelimited = closes || quote !== undefined;
     tokenStart = false;
   }
   return body;
@@ -374,7 +342,6 @@ function scanLines(text: string, policy: YamlReadPolicy) {
 }
 interface ScalarSite {
   readonly depth: number;
-  readonly parentKey?: string | undefined;
   readonly flow?: boolean;
   readonly anchored?: boolean;
 }
@@ -436,48 +403,121 @@ class YamlDocumentReader {
       });
     }
   }
-  flowCollection(raw: string, start: number, site: ScalarSite): YamlNode {
-    const mapping = raw.startsWith("{");
-    if (!raw.endsWith(mapping ? "}" : "]"))
-      return fail({ code: "flow", opener: mapping ? "{" : "[", at: this.at(start) });
-    const depth = site.depth + 1;
+  flowFailure(form: Exclude<YamlFlowProblem["form"], "expression">, opener: "[" | "{", start: number): never {
+    return fail({ code: "flow", form, opener, at: this.at(start) });
+  }
+  /** YAML reads `{{ x }}` as a mapping whose key is a mapping, so an unquoted expression gets its own problem. */
+  rejectExpression(token: string, start: number, inFlow: boolean) {
+    if (!token.includes("{{")) return;
+    const rest = this.text.slice(start, yamlLine(this, start).contentEnd);
+    if (!rest.includes("}}")) return;
+    const extent = span(start, start + expressionLength(rest, inFlow));
+    fail({ code: "flow", form: "expression", span: extent, at: this.at(start) });
+  }
+  flowCollection(raw: string, start: number, depth: number): YamlNode {
+    const cursor: FlowCursor = { raw, start, index: 0 };
+    this.rejectExpression(raw.slice(0, 2), start, false);
+    const node = this.flowNode(cursor, depth);
+    if (cursor.index < raw.length) return this.flowFailure("malformed", raw[0] === "{" ? "{" : "[", start);
+    return node;
+  }
+  /** Moves to the next token and returns its first character, or undefined at the end of the line. */
+  flowNext(cursor: FlowCursor): string | undefined {
+    while (/\s/.test(cursor.raw.charAt(cursor.index))) cursor.index++;
+    return cursor.raw[cursor.index];
+  }
+  flowNode(cursor: FlowCursor, depth: number): YamlMapping | YamlSequence {
+    const start = cursor.start + cursor.index;
+    const mapping = cursor.raw[cursor.index] === "{";
+    const site: FlowSite = { opener: mapping ? "{" : "[", closer: mapping ? "}" : "]", start, depth };
     this.checkDepth(depth, start);
-    const extent = span(start, start + raw.length);
-    const inner = raw.slice(1, -1);
-    if (mapping) {
-      if (inner.trim())
-        return fail({
-          code: "flow-mapping",
-          form: "value",
-          span: extent,
-          parentKey: site.parentKey,
-          at: this.at(start),
-        });
-      return { kind: "mapping", style: "flow", entries: [], ...extent };
-    }
+    const entries: YamlEntry[] = [];
     const items: YamlFlowItem[] = [];
-    if (inner.trim()) {
-      const { parts, malformed, mappingOffset } = splitInlineArray(inner);
-      if (mappingOffset !== undefined)
-        return fail({
-          code: "flow-mapping",
-          form: "pair",
-          span: extent,
-          parentKey: undefined,
-          at: this.at(start + 1 + mappingOffset),
-        });
-      if (malformed) return fail({ code: "flow", opener: "[", at: this.at(start) });
-      let cursor = start + 1;
-      for (const part of parts) {
-        const itemStart = cursor + part.length - part.trimStart().length;
-        items.push({ value: this.scalar(part.trim(), itemStart, { depth, flow: true }) });
-        cursor += part.length + 1;
-      }
+    const seen = new Map<string, number>();
+    cursor.index++;
+    // A trailing comma is valid YAML and does not manufacture an empty scalar.
+    for (let next = this.flowNext(cursor); next !== site.closer; next = this.flowNext(cursor)) {
+      if (next === undefined) return this.flowFailure("unclosed", site.opener, start);
+      if (next === ",") return this.flowFailure("malformed", site.opener, start);
+      if (mapping) entries.push(this.flowEntry(cursor, site, seen));
+      else items.push({ value: this.flowValue(cursor, site) });
+      const separator = this.flowNext(cursor);
+      if (separator === ",") cursor.index++;
+      else if (separator === ":" && !mapping)
+        return this.flowFailure("pair", site.opener, cursor.start + cursor.index);
+      else if (separator !== undefined && separator !== site.closer)
+        return this.flowFailure("malformed", site.opener, start);
     }
-    return { kind: "sequence", style: "flow", items, ...extent };
+    cursor.index++;
+    const extent = span(start, cursor.start + cursor.index);
+    return mapping
+      ? { kind: "mapping", style: "flow", entries, ...extent }
+      : { kind: "sequence", style: "flow", items, ...extent };
+  }
+  /** Moves past one key, scalar, or alias. Only a mapping value keeps an indicator colon, which `scalar` refuses. */
+  flowToken(cursor: FlowCursor, site: FlowSite, isValue: boolean): string {
+    const { raw, index: from } = cursor;
+    flowReferencePattern.lastIndex = from;
+    if (raw[from] === '"' || raw[from] === "'") {
+      cursor.index = quotedEnd(raw, from) ?? this.flowFailure("unclosed", site.opener, site.start);
+    } else if (raw[from] === "*" && flowReferencePattern.test(raw))
+      cursor.index = flowReferencePattern.lastIndex;
+    else
+      while (
+        cursor.index < raw.length &&
+        raw[cursor.index] !== "," &&
+        raw[cursor.index] !== site.closer &&
+        (isValue || !isFlowColon(raw, cursor.index))
+      )
+        cursor.index++;
+    return raw.slice(from, cursor.index).trimEnd();
+  }
+  flowEntry(cursor: FlowCursor, site: FlowSite, seen: Map<string, number>): YamlEntry {
+    const start = cursor.start + cursor.index;
+    const rawKey = this.flowToken(cursor, site, false);
+    const isQuoted = rawKey.startsWith('"') || rawKey.startsWith("'");
+    if (!isQuoted) this.rejectExpression(rawKey, start, true);
+    const separator = this.flowNext(cursor);
+    if (separator === undefined) return this.flowFailure("unclosed", site.opener, site.start);
+    if (separator !== ":")
+      return separator === "," || separator === site.closer
+        ? this.flowFailure("value", site.opener, start)
+        : this.flowFailure("malformed", site.opener, site.start);
+    if (entryPattern.exec(`${rawKey}:`)?.[1] !== rawKey) return this.flowFailure("key", site.opener, start);
+    const { key, merge } = this.key(rawKey, start, seen);
+    cursor.index++;
+    const colon = cursor.start + cursor.index;
+    this.flowNext(cursor);
+    const value = this.flowValue(cursor, site);
+    return { key, keySpan: span(start, start + rawKey.length), colon, merge, value };
+  }
+  flowValue(cursor: FlowCursor, site: FlowSite, anchored = false): YamlNode {
+    const { raw, index: from } = cursor;
+    const start = cursor.start + from;
+    const char = raw[from];
+    if (char === undefined) return this.flowFailure("unclosed", site.opener, site.start);
+    if (char === "," || char === site.closer) return this.flowFailure("value", site.opener, start);
+    if (char === "[" || char === "{") {
+      this.rejectExpression(raw.slice(from, from + 2), start, true);
+      return this.flowNode(cursor, site.depth + 1);
+    }
+    flowReferencePattern.lastIndex = from;
+    const name = char === "&" ? flowReferencePattern.exec(raw)?.[1] : undefined;
+    if (name !== undefined) {
+      if (anchored) return fail({ code: "anchor", form: "second", name, at: this.at(start) });
+      const anchor = this.reserve(name, start);
+      cursor.index = flowReferencePattern.lastIndex;
+      this.flowNext(cursor);
+      return this.bind(this.flowValue(cursor, site, true), anchor);
+    }
+    if (site.opener === "[" && /^[?:](?:[\s,\]]|$)/.test(raw.slice(from, from + 2)))
+      return this.flowFailure("pair", site.opener, start);
+    const token = this.flowToken(cursor, site, site.opener === "{");
+    if (char !== '"' && char !== "'") this.rejectExpression(token, start, true);
+    return this.scalar(token, start, { depth: site.depth, flow: true });
   }
   scalar(raw: string, start: number, site: ScalarSite): YamlNode {
-    if (raw.startsWith("[") || raw.startsWith("{")) return this.flowCollection(raw, start, site);
+    if (raw.startsWith("[") || raw.startsWith("{")) return this.flowCollection(raw, start, site.depth + 1);
     const extent = span(start, start + raw.length);
     const alias = aliasPattern.exec(raw)?.[1];
     if (alias) return { kind: "alias", name: alias, aliasSpan: extent, ...extent };
@@ -570,12 +610,26 @@ class YamlDocumentReader {
       end: content.end,
     };
   }
-  child(line: Line, depth: number, parentKey?: string): YamlNode {
+  child(line: Line, depth: number): YamlNode {
     if (line.body.startsWith("[") || line.body.startsWith("{")) {
       this.index++;
-      return this.scalar(line.body, line.start, { depth, parentKey });
+      return this.scalar(line.body, line.start, { depth });
     }
     return isItem(line.body) ? this.sequence(line, depth + 1) : this.mapping(line.indent, depth + 1);
+  }
+  key(rawKey: string, start: number, seen: Map<string, number>): Pick<YamlEntry, "key" | "merge"> {
+    const quoted = rawKey.startsWith('"') || rawKey.startsWith("'");
+    const key = this.decode(start, () =>
+      quoted ? decodeYamlQuotedScalar(rawKey) : resolveYamlPlainKey(rawKey),
+    );
+    const merge = rawKey === "<<";
+    if (!merge) {
+      const first = seen.get(key);
+      if (first !== undefined)
+        return fail({ code: "duplicate-key", key, first: this.at(first), at: this.at(start) });
+      seen.set(key, start);
+    }
+    return { key, merge };
   }
   member(keyLine: Line, depth: number, seen: Map<string, number>): YamlEntry {
     let line = keyLine;
@@ -608,17 +662,7 @@ class YamlDocumentReader {
     const keySpan = span(keyStart, keyStart + rawKey.length);
     const rawValue = line.body.slice(colon - line.start);
     if (rawValue && !/^\s/.test(rawValue)) return fail({ code: "colon-space", at: this.at(colon) });
-    const quoted = rawKey.startsWith('"') || rawKey.startsWith("'");
-    const key = this.decode(keyStart, () =>
-      quoted ? decodeYamlQuotedScalar(rawKey) : resolveYamlPlainKey(rawKey),
-    );
-    const merge = rawKey === "<<";
-    if (!merge) {
-      const first = seen.get(key);
-      if (first !== undefined)
-        return fail({ code: "duplicate-key", key, first: this.at(first), at: this.at(keyStart) });
-      seen.set(key, keyStart);
-    }
+    const { key, merge } = this.key(rawKey, keyStart, seen);
     let raw = rawValue.trimStart();
     let start = line.start + line.body.length - raw.length;
     const anchorMatch = anchorPattern.exec(raw);
@@ -641,16 +685,14 @@ class YamlDocumentReader {
     if (blockHeader.test(raw)) payload = this.blockScalar(line, raw, start);
     else if (raw === "") {
       const next = this.peek();
-      if (next && next.indent > line.indent) payload = this.child(next, depth, key);
+      if (next && next.indent > line.indent) payload = this.child(next, depth);
       else if (mode === "wrap") tagFailure("payload-missing", tagStart);
     } else if (mode === "discard") {
-      if ((raw.startsWith("[") && !/^\[\s*\]$/.test(raw)) || (raw.startsWith("{") && !/^\{\s*\}$/.test(raw)))
-        tagFailure("payload-populated", start);
       payload =
         raw.startsWith("[") || raw.startsWith("{")
           ? this.scalar(raw, start, { depth })
           : { kind: "scalar", style: "plain", value: raw, start, end: start + raw.length };
-    } else payload = this.scalar(raw, start, { depth, parentKey: key, anchored: !!anchor && !mode });
+    } else payload = this.scalar(raw, start, { depth, anchored: !!anchor && !mode });
     if (
       mode === "discard" &&
       ((payload?.kind === "mapping" && payload.entries.length) ||

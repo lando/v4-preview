@@ -282,6 +282,15 @@ const diagnosticFields = (
   return out;
 };
 
+const contextFields = (
+  context: ProjectedFailure["failureContext"],
+  redact: RedactComponent,
+): ReadonlyArray<readonly [string, string]> =>
+  Object.entries(context ?? {}).flatMap(([key, value]) => {
+    const text = typeof value === "string" ? value : value.join(", ");
+    return text === "" ? [] : [[key, redact(text)] as const];
+  });
+
 export const renderPlainBugReport = (
   envelope: BugReportEnvelope,
   options: PlainBugReportOptions = {},
@@ -437,6 +446,7 @@ export const buildBugReport = (
   input: {
     readonly error: unknown;
     readonly additionalErrors?: ProjectedFailure["additionalErrors"];
+    readonly failureContext?: ProjectedFailure["failureContext"];
     readonly context: BugReportContext;
     readonly redactor?: Redactor;
     readonly hostEnv?: Readonly<Record<string, string | undefined>>;
@@ -519,7 +529,10 @@ export const buildBugReport = (
       ...(deepest === undefined ? [] : [["cause", redactor.redactString(deepest._tag)] as const]),
       ...causeFields,
     ],
-    diagnosticFields(error, redactor.redactString, templateExposures),
+    [
+      ...diagnosticFields(error, redactor.redactString, templateExposures),
+      ...contextFields(input.failureContext, redactor.redactString),
+    ],
   );
   const issues = diagnostics.flatMap((item) => item.issues ?? []);
   const failures = Array.isArray(error.failures) ? redactor.redactValue(error.failures) : undefined;
@@ -571,6 +584,7 @@ export const buildBugReport = (
               redactor,
               error: additionalError,
               additionalErrors: [],
+              failureContext: undefined,
             });
             const identity = [
               ["appId", additional.appId, appId],

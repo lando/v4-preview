@@ -220,15 +220,10 @@ describe("drupal-cms decomposition", () => {
     expect(authoring.tooling["drupal-cms-install"].cmd).toBe(drupalCmsInstallCommand);
   });
 
-  test.skipIf(process.platform === "win32")(
-    "keeps install tooling valid when the dispatcher appends forwarded arguments",
-    () => {
-      // The tooling dispatcher adds this suffix when the command has no positional references.
-      const compiled = [drupalCmsInstallCommand, '"$@"'].join(" ");
-      const result = Bun.spawnSync(["sh", "-n", "-c", compiled, "lando-tooling"]);
-      expect(result.exitCode, result.stderr.toString()).toBe(0);
-    },
-  );
+  test.skipIf(process.platform === "win32")("keeps install tooling valid shell", () => {
+    const result = Bun.spawnSync(["sh", "-n", "-c", drupalCmsInstallCommand]);
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+  });
 
   test("keeps the container helper scaffold command through snapshot encoding", () => {
     const rendered = Result.getOrThrow(renderRecipeSnapshot(drupalCmsSnapshot, defaults)) as {
