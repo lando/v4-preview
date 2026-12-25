@@ -1716,9 +1716,8 @@ const executeUninstall = async (
                 ? cause.message
                 : String(cause);
       executed.push({ ...step, outcome: "failed", error });
-      // Removing the whole data root would hit the same locked file and leave the rest half deleted.
-      if (step.id === "mutagen-binary") blockUserDataRoot = true;
-      if (step.id === "managed-provider-machines" || step.id === "runtime-service") break;
+      // The user has to run uninstall again after these, so Lando and its install record must survive.
+      if (["managed-provider-machines", "runtime-service", "mutagen-binary"].includes(step.id)) break;
     }
   }
 

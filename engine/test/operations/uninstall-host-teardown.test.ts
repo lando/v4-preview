@@ -78,7 +78,7 @@ describe("plugin host processes during uninstall", () => {
       { ...entry, pid: 4242, process: "/opt/mutagen (process 4242)" },
       { ...entry, pid: undefined, process: "/opt/mutagen" },
     ]),
-  )("fail and keep the binary while $process runs, $name", async ({ runtime, failedStep, pid, process }) => {
+  )("keep Lando installed while $process runs, $name", async ({ runtime, failedStep, pid, process }) => {
     const install = await makeInstall({ runtime });
 
     const first = await install.run({
@@ -92,8 +92,35 @@ describe("plugin host processes during uninstall", () => {
       outcome: "failed",
       error: `${process} is still running. End it, then run \`lando uninstall --purge\` again.`,
     });
-    expect(existsSync(install.mutagen)).toBe(true);
+    for (const path of [install.lando, install.record, install.mutagen]) expect(existsSync(path)).toBe(true);
+
+    const second = await install.run({ state: "idle" });
+
+    expect(second.failed).toBe(false);
+    for (const path of [install.lando, install.root]) expect(existsSync(path)).toBe(false);
   });
+
+  test.each(["EBUSY", "EPERM"])(
+    "keep Lando installed when the Mutagen binary fails with %s",
+    async (code) => {
+      const install = await makeInstall({ runtime: false });
+
+      const first = await install.run({ state: "idle" }, { removeError: code });
+
+      expect(first.failed).toBe(true);
+      expect(first.step("mutagen-binary")).toMatchObject({
+        outcome: "failed",
+        error: `Another process is using ${install.mutagen}. End it, then run \`lando uninstall --purge\` again.`,
+      });
+      for (const path of [install.lando, install.record, install.mutagen])
+        expect(existsSync(path)).toBe(true);
+
+      const second = await install.run({ state: "idle" });
+
+      expect(second.failed).toBe(false);
+      for (const path of [install.lando, install.root]) expect(existsSync(path)).toBe(false);
+    },
+  );
 
   test("keep running with --keep-data", async () => {
     const install = await makeInstall({ runtime: true });
