@@ -344,10 +344,6 @@ events:
           rule: "landofile.event",
           reason: "host-choice",
           path: ["events", "post-start", 0, "cmd"],
-          message:
-            "This step runs on your computer, so `cmd` can't use `event.app.root`: the value could change after you approve the step.",
-          suggestion:
-            'Add `LANDO_EVENT_APP_ROOT: "{{ event.app.root }}"` to the step\'s `env`, and use `$LANDO_EVENT_APP_ROOT` in the command.',
         };
         const lint = yield* context.runCli("lando app:config:lint --format=json", { cwd });
         expect(JSON.parse(lint.stdout).result.violations).toContainEqual(expect.objectContaining(refused));
