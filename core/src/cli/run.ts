@@ -21,6 +21,7 @@ import {
   parseBuiltInCommandInput,
   parseCommandTokens,
 } from "./command-input";
+import { startConfigStdinCapture } from "./commands/config-value-file";
 import { installCurrentCompiledDecoders } from "./compiled-decoder-gate";
 import { COMPILED_DECODER_ASTS } from "./compiled-decoder-targets";
 import {
@@ -581,31 +582,50 @@ const runCompiledCli = async (
           return;
         }
 
-        if (
-          entry.meta.bootstrap === "app" ||
-          entry.id === "app:config" ||
-          entry.id === "app:config:lint" ||
-          entry.id === "app:includes:update" ||
-          entry.id === "app:includes:verify"
-        ) {
-          if (entry.id !== "app:trust" && entry.id !== "app:config:explain")
-            await reviewProject(split.globals);
+        // A config `set --value-file -` producer may write and close before
+        // plugin bootstrap finishes; start consuming its pipe now, from the
+        // parsed input, so no bootstrap step (project approval, plugin
+        // discovery, runtime layers, renderer) sits between the producer
+        // and the reader. Selection refuses nothing itself: invocations the
+        // command would reject before reading capture nothing, and the
+        // command spec awaits the captured read with its usual taxonomy.
+        // A host-proxy call's stdin is its protocol, never a value.
+        const stdinCapture =
+          hostProxy === undefined
+            ? startConfigStdinCapture(entry.id, parsed.success.input, context.io, signal)
+            : undefined;
+        if (stdinCapture !== undefined) context = { ...context, configStdinValue: stdinCapture.value };
+        try {
+          if (
+            entry.meta.bootstrap === "app" ||
+            entry.id === "app:config" ||
+            entry.id === "app:config:lint" ||
+            entry.id === "app:includes:update" ||
+            entry.id === "app:includes:verify"
+          ) {
+            if (entry.id !== "app:trust" && entry.id !== "app:config:explain")
+              await reviewProject(split.globals);
+          }
+          if (
+            split.globals.includes("--trust-project") &&
+            (entry.id === "meta:global:config" ||
+              (entry.id.startsWith("meta:global:config:") && entry.id !== "meta:global:config:describe"))
+          )
+            await reviewProject(split.globals, true);
+          await registerBundledPlugins();
+          await runBuiltInCommand(entry, tokens, {
+            selections,
+            context,
+            input: parsed.success.input,
+            snapshot: parsed.success.snapshot,
+            ...(signal === undefined ? {} : { signal }),
+            ...(hostProxy === undefined ? {} : { hostProxy }),
+          });
+        } finally {
+          // Settle a capture nobody awaited so a slow producer cannot hold
+          // the process open past a bootstrap refusal or other early exit.
+          stdinCapture?.abort();
         }
-        if (
-          split.globals.includes("--trust-project") &&
-          (entry.id === "meta:global:config" ||
-            (entry.id.startsWith("meta:global:config:") && entry.id !== "meta:global:config:describe"))
-        )
-          await reviewProject(split.globals, true);
-        await registerBundledPlugins();
-        await runBuiltInCommand(entry, tokens, {
-          selections,
-          context,
-          input: parsed.success.input,
-          snapshot: parsed.success.snapshot,
-          ...(signal === undefined ? {} : { signal }),
-          ...(hostProxy === undefined ? {} : { hostProxy }),
-        });
       };
 
       switch (owner.kind) {

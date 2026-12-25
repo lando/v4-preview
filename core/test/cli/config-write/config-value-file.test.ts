@@ -14,10 +14,12 @@ import { Cause, Effect, Exit, Fiber, Result } from "effect";
 import {
   CONFIG_VALUE_FILE_MAX_BYTES,
   type HostStdinSource,
+  configStdinCaptureTarget,
   hostStdinSource,
   readBoundedStream,
   readStdinConfigValue,
   resolveConfigSetValue,
+  startConfigStdinCapture,
 } from "../../../src/cli/commands/config-value-file.ts";
 import { CliInvocation, processInvocationContext } from "../../../src/runtime/invocation-context.ts";
 
@@ -504,5 +506,172 @@ describe("readStdinConfigValue host selection", () => {
     await Effect.runPromise(Fiber.interrupt(fiber));
     const exit = await Effect.runPromise(Fiber.await(fiber));
     expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+  });
+});
+
+describe("early stdin capture selection", () => {
+  const input = (args: Record<string, unknown>, flags: Record<string, unknown> = { "value-file": "-" }) => ({
+    args,
+    flags,
+  });
+
+  test("every config set surface captures a - value with a named key", () => {
+    expect(configStdinCaptureTarget("app:config:set", input({ key: "name" }))).toEqual({
+      command: "app:config:set",
+      label: "app:config",
+    });
+    expect(configStdinCaptureTarget("app:config", input({ subcommand: "set", key: "name" }))).toEqual({
+      command: "app:config",
+      label: "app:config",
+    });
+    expect(configStdinCaptureTarget("meta:config", input({ subcommand: "set", key: "name" }))).toEqual({
+      command: "meta:config",
+      label: "config",
+    });
+    expect(
+      configStdinCaptureTarget(
+        "meta:global:config",
+        input({ subcommand: "set" }, { "value-file": "-", path: "name" }),
+      ),
+    ).toEqual({ command: "meta:global:config", label: "global:config" });
+    expect(configStdinCaptureTarget("meta:global:config:set", input({ key: "name" }))).toEqual({
+      command: "meta:global:config:set",
+      label: "global:config",
+    });
+  });
+
+  test("invocations refused before reading capture nothing", () => {
+    // Not a config set surface, or not the set subcommand.
+    expect(configStdinCaptureTarget("app:start", input({ key: "name" }))).toBeUndefined();
+    expect(configStdinCaptureTarget("app:config", input({ subcommand: "get", key: "name" }))).toBeUndefined();
+    expect(configStdinCaptureTarget("app:config", input({ key: "name" }))).toBeUndefined();
+    // A file path, an empty path, and no flag keep the late classified read.
+    expect(
+      configStdinCaptureTarget("app:config:set", input({ key: "name" }, { "value-file": "value.yml" })),
+    ).toBeUndefined();
+    expect(configStdinCaptureTarget("app:config:set", input({ key: "name" }, {}))).toBeUndefined();
+    // Both a value and --value-file: the conflict refusal must not consume.
+    expect(configStdinCaptureTarget("app:config:set", input({ key: "name", value: "x" }))).toBeUndefined();
+    // No key named (or an empty key shadowing --path): key-first refusal.
+    expect(configStdinCaptureTarget("app:config:set", input({}))).toBeUndefined();
+    expect(
+      configStdinCaptureTarget("app:config:set", input({ key: "" }, { "value-file": "-", path: "name" })),
+    ).toBeUndefined();
+    // An unknown --type is refused without consuming; a known one captures.
+    expect(
+      configStdinCaptureTarget(
+        "app:config:set",
+        input({ key: "name" }, { "value-file": "-", type: "bogus" }),
+      ),
+    ).toBeUndefined();
+    expect(
+      configStdinCaptureTarget("app:config:set", input({ key: "name" }, { "value-file": "-", type: "yaml" })),
+    ).toBeDefined();
+  });
+
+  test("capture starts the host read immediately and resolution awaits it", async () => {
+    const host = new FakeHostStdin(["captured\n"]);
+    const captured = startConfigStdinCapture(
+      "app:config:set",
+      input({ key: "name" }),
+      createStdioRendererIO(),
+      undefined,
+      host,
+    );
+    if (captured === undefined) throw new Error("expected a captured read");
+    // The read is already running before any bootstrap or resolution.
+    expect(host.reads).toBeGreaterThan(0);
+    const result = await Effect.runPromise(
+      resolveConfigSetValue(
+        { valueFile: "-" },
+        { command: "app:config:set", label: "app:config", subcommand: "set", key: "name" },
+      ).pipe(
+        Effect.provideService(CliInvocation, {
+          cwd: dir,
+          env: {},
+          io: createBufferedRendererIO({ stdin: "late\n" }),
+          configStdinValue: captured.value,
+          setExitCode: () => undefined,
+        }),
+        Effect.result,
+      ),
+    );
+    expect(Result.isSuccess(result) && result.success.value).toBe("captured");
+  });
+
+  test("injected IO never captures; its stream stays for the late read", async () => {
+    const host = new FakeHostStdin(["host\n"]);
+    const captured = startConfigStdinCapture(
+      "app:config:set",
+      input({ key: "name" }),
+      createBufferedRendererIO({ stdin: "custom\n" }),
+      undefined,
+      host,
+    );
+    expect(captured).toBeUndefined();
+    expect(host.reads).toBe(0);
+  });
+
+  test("a captured terminal refusal replays with the command taxonomy", async () => {
+    const host = new FakeHostStdin(["never\n"]);
+    host.isTTY = true;
+    const captured = startConfigStdinCapture(
+      "meta:config",
+      input({ subcommand: "set", key: "name" }),
+      createStdioRendererIO(),
+      undefined,
+      host,
+    );
+    expect(host.reads).toBe(0);
+    if (captured === undefined) throw new Error("expected a captured read");
+    const result = await Effect.runPromise(
+      resolveConfigSetValue(
+        { valueFile: "-" },
+        { command: "meta:config", label: "config", subcommand: "set", key: "name" },
+      ).pipe(
+        Effect.provideService(CliInvocation, {
+          cwd: dir,
+          env: {},
+          io: createBufferedRendererIO(),
+          configStdinValue: captured.value,
+          setExitCode: () => undefined,
+        }),
+        Effect.result,
+      ),
+    );
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "CommandStdioError", stream: "stdin", reason: "terminal" },
+    });
+    if (Result.isFailure(result)) expect(result.failure.remediation).toContain("lando config set");
+  });
+
+  test("a captured oversize value replays the cap refusal", async () => {
+    const host = new FakeHostStdin([new Uint8Array(CONFIG_VALUE_FILE_MAX_BYTES + 100).fill(0x78)]);
+    const captured = startConfigStdinCapture(
+      "app:config:set",
+      input({ key: "name" }),
+      createStdioRendererIO(),
+      undefined,
+      host,
+    );
+    await expect(captured?.value).rejects.toMatchObject({ reason: "too-large" });
+  });
+
+  test("aborting an unawaited capture settles it instead of holding the process", async () => {
+    const host: HostStdinSource = {
+      isTTY: false,
+      read: () => new Promise<number>(() => undefined),
+    };
+    const captured = startConfigStdinCapture(
+      "app:config:set",
+      input({ key: "name" }),
+      createStdioRendererIO(),
+      undefined,
+      host,
+    );
+    if (captured === undefined) throw new Error("expected a captured read");
+    captured.abort();
+    await expect(captured.value).rejects.toBeDefined();
   });
 });

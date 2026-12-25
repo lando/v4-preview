@@ -2,7 +2,7 @@ import { constants, fstatSync, read as readFd, readSync } from "node:fs";
 import { type FileHandle, open, stat } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { type RendererIO, isHostStdinStream, isStdioRendererIO } from "@lando/renderer/io";
-import { CommandInputValidationError, type CommandStdioError } from "@lando/sdk/errors";
+import { CommandInputValidationError, CommandStdioError } from "@lando/sdk/errors";
 import { Effect } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { stdinTerminalError } from "../command-stdio";
@@ -14,6 +14,15 @@ import { stdinTerminalError } from "../command-stdio";
  * working directory and stdin; the resolved text then goes through exactly
  * the same `--type` interpretation and refusal rules as an argument, with
  * `redactValue` set so failures never echo the content back.
+ *
+ * A `-` value on the real CLI is captured by the dispatcher before plugin
+ * bootstrap (`startConfigStdinCapture`), because a producer that writes and
+ * closes immediately (`printf ... | lando app:config:set ... --value-file -`)
+ * must not depend on a reader attaching only after bootstrap; on Windows
+ * every reader variant attached that late hung with no data and no EOF.
+ * Resolution then awaits the captured read, with the same bounded reader,
+ * terminal refusal, and error taxonomy as the late read it replaces, which
+ * remains the path for injected IO (library, MCP, tests).
  *
  * Every source is read bounded: at most the 1 MiB cap plus the slack a
  * byte-order mark and one trailing line terminator can add, so a device such
@@ -183,19 +192,21 @@ export interface HostStdinSource {
 }
 
 /**
- * Read descriptor 0 directly. Three async surfaces over it hung identically
- * in the Windows guide scenario, with no data and no EOF: a
- * `Bun.stdin.stream()` reader, the `process.stdin` event adapter, and an
- * async descriptor read. Nothing in bootstrap claims stdin first (the
- * renderer's key subscription is terminal-only, the interaction service
- * attaches only when a prompt runs, and the IO's stdin getter is guarded at
- * every pre-command site), so the common factor is the async pipe machinery
- * itself, attached only after plugin bootstrap, by which time the scenario
- * writer has already written and closed. Windows therefore reads the
- * descriptor synchronously: a blocking read of the handle sees the pipe's
- * buffered bytes and EOF as operating-system state, however late it starts,
- * and a Windows pipe read has no nonblocking `EAGAIN` to spin on. A terminal
- * is refused before any read, so the blocking read only ever waits on a pipe
+ * Read descriptor 0 directly. Four reader variants hung identically in the
+ * Windows guide scenario, with no data and no EOF, when the reader attached
+ * only after plugin bootstrap and the writer had already written and
+ * closed: a `Bun.stdin.stream()` reader, the `process.stdin` event adapter,
+ * an async descriptor read, and finally a synchronous descriptor read. No
+ * bootstrap site claims stdin first that anyone has found (the renderer's
+ * key subscription is terminal-only, the interaction service attaches only
+ * when a prompt runs, and the IO's stdin getter is guarded at every
+ * pre-command site), so the fix is timing, not surface: the dispatcher
+ * starts this read before bootstrap (`startConfigStdinCapture`), while the
+ * producer pipe is still the invocation's live input, as MCP's reader does
+ * relative to its writer. Windows still reads the descriptor synchronously:
+ * a blocking read of the handle cannot spin on a nonblocking `EAGAIN` a
+ * Windows pipe never reports. A terminal is refused before any read, so the
+ * blocking read only ever waits on a pipe
  * or file, which always delivers data or EOF; it does block the event loop
  * meanwhile, so an interrupt lands only when the producer ends or closes,
  * which is the trade for a read that completes at all. Other platforms keep
@@ -303,9 +314,105 @@ export const readStdinConfigValue = Effect.fnUntraced(function* (
 });
 
 const readStdinValue = Effect.fnUntraced(function* (command: string, label: string) {
-  const { io } = yield* CliInvocation;
-  return yield* readStdinConfigValue(command, label, io);
+  const invocation = yield* CliInvocation;
+  const captured = invocation.configStdinValue;
+  if (captured === undefined) return yield* readStdinConfigValue(command, label, invocation.io);
+  // The dispatcher started this read before bootstrap; awaiting it here
+  // replays its value or its tagged failure exactly as the late read's.
+  return yield* Effect.tryPromise({
+    try: () => captured,
+    catch: (cause) =>
+      cause instanceof CommandInputValidationError || cause instanceof CommandStdioError
+        ? cause
+        : unreadableError(command, "stdin"),
+  });
 });
+
+/** The config `set` surfaces that accept `--value-file`, by canonical id. */
+const CONFIG_SET_SURFACES: Readonly<Record<string, { readonly label: string; readonly umbrella: boolean }>> =
+  {
+    "app:config": { label: "app:config", umbrella: true },
+    "app:config:set": { label: "app:config", umbrella: false },
+    "meta:config": { label: "config", umbrella: true },
+    "meta:global:config": { label: "global:config", umbrella: true },
+    "meta:global:config:set": { label: "global:config", umbrella: false },
+  };
+
+const VALUE_TYPES: ReadonlyArray<string> = ["string", "number", "boolean", "json", "yaml"];
+
+/**
+ * Whether a parsed built-in invocation is a config `set` whose value must
+ * come from stdin, decided from the dispatcher's own parse so aliases,
+ * global flags, and flag spellings are already resolved exactly as the
+ * command spec will see them. Anything `resolveConfigSetValue` would refuse
+ * before reading (a non-`set` subcommand, no key named, both a value and
+ * `--value-file`, an unknown `--type`) selects nothing, so those refusals
+ * still happen without consuming stdin; a `-` path is the only capture, so
+ * file paths and stdin-alias paths keep their late, classified read.
+ */
+export const configStdinCaptureTarget = (
+  commandId: string,
+  input: {
+    readonly args: Readonly<Record<string, unknown>>;
+    readonly flags: Readonly<Record<string, unknown>>;
+  },
+): { readonly command: string; readonly label: string } | undefined => {
+  const surface = CONFIG_SET_SURFACES[commandId];
+  if (surface === undefined) return undefined;
+  if (surface.umbrella && input.args.subcommand !== "set") return undefined;
+  if (input.flags["value-file"] !== "-") return undefined;
+  if (input.args.value !== undefined) return undefined;
+  const key = input.args.key ?? input.flags.path;
+  if (typeof key !== "string" || key === "") return undefined;
+  const type = input.flags.type;
+  if (type !== undefined && (typeof type !== "string" || !VALUE_TYPES.includes(type))) return undefined;
+  return { command: commandId, label: surface.label };
+};
+
+/**
+ * Start reading a config `set --value-file -` value from the host stdin
+ * before plugin bootstrap, returning the read for the invocation context, or
+ * `undefined` when this invocation does not capture. Only stdio IO captures:
+ * injected IO (library, scenario, MCP) keeps its stream for the late read,
+ * and a host-proxy call's stdin is its protocol, never a value. The read is
+ * the same bounded, terminal-refusing reader resolution would run, so its
+ * failures keep their taxonomy when resolution awaits it; a failure nobody
+ * awaits (bootstrap refused first) is handled here so it cannot surface as
+ * an unhandled rejection. On Windows the synchronous descriptor read blocks
+ * until the producer closes, which is the documented producer shape; other
+ * platforms read asynchronously while bootstrap proceeds. `abort` settles a
+ * read nobody awaited (the invocation ended first) so a slow producer
+ * cannot keep the process alive past its result; aborting after the value
+ * landed is a no-op.
+ */
+export const startConfigStdinCapture = (
+  commandId: string,
+  input: {
+    readonly args: Readonly<Record<string, unknown>>;
+    readonly flags: Readonly<Record<string, unknown>>;
+  },
+  io: RendererIO,
+  signal?: AbortSignal,
+  host: HostStdinSource = hostStdinSource(),
+): { readonly value: Promise<string>; readonly abort: () => void } | undefined => {
+  const target = configStdinCaptureTarget(commandId, input);
+  if (target === undefined || !isStdioRendererIO(io)) return undefined;
+  const controller = new AbortController();
+  const abortFromSignal = () => controller.abort(signal?.reason);
+  if (signal?.aborted === true) abortFromSignal();
+  else signal?.addEventListener("abort", abortFromSignal, { once: true });
+  const value = Effect.runPromise(readStdinConfigValue(target.command, target.label, io, host), {
+    signal: controller.signal,
+  });
+  value.catch(() => undefined);
+  return {
+    value,
+    abort: () => {
+      signal?.removeEventListener("abort", abortFromSignal);
+      controller.abort();
+    },
+  };
+};
 
 interface FileIdentity {
   readonly dev: bigint;
