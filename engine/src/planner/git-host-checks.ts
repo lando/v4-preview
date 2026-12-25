@@ -139,7 +139,9 @@ const readWorktree = Effect.fnUntraced(
 
     const containerGitDir = containerPath(target, gitPath);
     const containerCommonDir = posix.resolve(containerGitDir, "../..");
-    if (containerGitDir !== posix.join(containerCommonDir, "worktrees", host.basename(gitDir))) return null;
+    // The disk resolved the gitfile's spelling to `gitDir`, so a difference it ignored is the same folder.
+    const layout = posix.join(containerCommonDir, "worktrees", host.basename(gitDir));
+    if (foldPath(containerGitDir) !== foldPath(layout)) return null;
     if (!parseContainerDestination(containerCommonDir).ok) return null;
 
     const read = (name: string) =>

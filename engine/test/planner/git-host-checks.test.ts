@@ -386,6 +386,27 @@ test.each([
   }),
 );
 
+test.each([
+  ["case", "Shop", "shop"],
+  ["Unicode normalization", "caf\u00e9", "cafe\u0301"],
+])(
+  "a gitfile that differs from its Git directory only in %s matches where the disk ignores it",
+  (_case, spelled, stored) =>
+    withFolder(async (root) => {
+      const app = join(root, "app");
+      const worktrees = join(root, "repo", ".git", "worktrees");
+      const gitDir = await linkWorktree(join(root, "repo"), stored, app);
+      // A disk that ignores the difference opens either spelling. Here a link does, and reports the stored one too.
+      await symlink(gitDir, join(worktrees, spelled));
+      await Bun.write(join(app, ".git"), `gitdir: ${join(worktrees, spelled)}\n`);
+      expect(await readFrom(app)).toMatchObject({ containerCommonDir: join(root, "repo", ".git") });
+      // Another name for the same directory is a link the container may not be able to follow.
+      await symlink(gitDir, join(worktrees, "other"));
+      await Bun.write(join(app, ".git"), `gitdir: ${join(worktrees, "other")}\n`);
+      expect(await readFrom(app)).toBeNull();
+    }),
+);
+
 test("a Git directory built entirely in the app root is not mounted", () =>
   withFolder(async (root) => {
     const app = join(root, "app");
