@@ -237,8 +237,23 @@ serviceDefaults:
 ```
 
 A service's own key wins, then the app's `serviceDefaults`, then `serviceDefaults` in your global
-config. When none of them says, a service gets the global CAs and doesn't get the proxy. These keys
-have no effect on a `type: compose` service.
+config. When none of them says, a service gets the global CAs and doesn't get the proxy.
+
+A `type: compose` service gets nothing unless you set the keys on that service. `serviceDefaults`
+never applies to it. Use `tls.ca.inherit: true` for your global CAs, `tls.ca.certs` for CAs of its own,
+and `outboundProxy.inherit: true` for the proxy:
+
+```yaml
+services:
+  search:
+    type: compose
+    image: "docker.io/library/debian:13-slim"
+    tls:
+      ca:
+        inherit: true
+    outboundProxy:
+      inherit: true
+```
 
 ### Load local CA files
 
@@ -378,7 +393,7 @@ setting, then run `lando start`.
 
 ## Runtime CA environment
 
-When a `type: lando` service receives injected CAs, Lando mounts each host PEM read-only under
+When a service receives injected CAs, Lando mounts each host PEM read-only under
 `/usr/local/share/ca-certificates` and sets these variables. The paths stay the same after a rebuild:
 
 ```text

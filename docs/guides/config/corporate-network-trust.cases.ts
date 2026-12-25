@@ -45,7 +45,8 @@ const echoService = (name: string) => `  ${name}:
 export const cases: readonly GuideCase[] = [
   {
     id: "inherit-precedence",
-    reason: "A service's own inherit wins, then the app's serviceDefaults, the environment, and config.yml",
+    reason:
+      "A service's own inherit wins, then the app's serviceDefaults, the environment, and config.yml, and a Compose service takes only its own",
     tags: ["config", "security", "ca"],
     layer: "scenario",
     run: (context) =>
@@ -76,6 +77,14 @@ ${step.app ?? ""}services:
   raw:
     type: compose
     image: nginx:alpine
+  asking:
+    type: compose
+    image: nginx:alpine
+    tls:
+      ca:
+        inherit: true
+    outboundProxy:
+      inherit: true
 `,
           );
           const run = yield* context.runCli("lando info --create-config --format=json", {
@@ -99,6 +108,7 @@ ${step.app ?? ""}services:
             web: expected,
             opposite: { ca: !expected.ca, proxy: !expected.proxy },
             raw: { ca: false, proxy: false },
+            asking: { ca: true, proxy: true },
           });
         });
 
