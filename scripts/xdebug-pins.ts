@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { SaxesParser } from "saxes";
+import { PeclReleaseError, type PhpRange, compareReleases, parsePhpRange } from "./pecl-release.ts";
 
 export const XDEBUG_PINS_PATH = "plugins/service-lando/src/services/php-xdebug-pins.json";
 export const xdebugTarballUrl = (version: string): string => `https://xdebug.org/files/xdebug-${version}.tgz`;
@@ -7,10 +7,6 @@ export const xdebugTarballUrl = (version: string): string => `https://xdebug.org
 const releasePattern = /^3\.\d+\.\d+(?:(?:alpha|beta|RC)\d+)?$/iu;
 const phpVersionPattern = /^\d+\.\d+\.\d+$/u;
 export const isStableXdebug = (version: string): boolean => /^\d+\.\d+\.\d+$/u.test(version);
-
-export class XdebugUpdateError extends Error {
-  override readonly name = "XdebugUpdateError";
-}
 
 const XdebugPin = Schema.Struct({
   phpMax: Schema.String.check(Schema.isPattern(phpVersionPattern)),
@@ -30,56 +26,16 @@ export type XdebugPins = typeof XdebugPins.Type;
 export const readXdebugPins = async (path: string): Promise<XdebugPins> =>
   Schema.decodeUnknownSync(XdebugPins)(await Bun.file(path).json());
 
-// Turn PECL's 3.x.yRC10 spelling into semver's 3.x.y-rc.10 for precedence.
-const semver = (version: string): string => version.toLowerCase().replace(/(alpha|beta|rc)(\d+)$/u, "-$1.$2");
-
 export const newestXdebugFirst = (tags: readonly string[]): string[] =>
-  [...new Set(tags.filter((tag) => releasePattern.test(tag)))].sort((a, b) =>
-    Bun.semver.order(semver(b), semver(a)),
-  );
+  [...new Set(tags.filter((tag) => releasePattern.test(tag)))].sort((a, b) => compareReleases(b, a));
 
-type PhpRange = Pick<XdebugPin, "phpMin" | "phpMax">;
-
-export const parseXdebugPhpRange = (xml: string): PhpRange => {
-  const parser = new SaxesParser({ xmlns: true });
-  const path: string[] = [];
-  let min = "";
-  let max = "";
-  const collect = (text: string) => {
-    switch (path.join("/")) {
-      case "package/dependencies/required/php/min":
-        min += text;
-        break;
-      case "package/dependencies/required/php/max":
-        max += text;
-        break;
-    }
-  };
-  parser.on("opentag", (tag) => {
-    path.push(tag.local);
-  });
-  parser.on("closetag", () => {
-    path.pop();
-  });
-  parser.on("text", collect);
-  parser.on("cdata", collect);
-  parser.write(xml).close();
-
-  const phpMin = min.trim();
-  const phpMax = max.trim();
-  if (
-    !phpVersionPattern.test(phpMin) ||
-    !phpVersionPattern.test(phpMax) ||
-    Bun.semver.order(phpMin, phpMax) > 0
-  ) {
-    throw new XdebugUpdateError("package.xml has no valid dependencies/required/php min and max range.");
+/** Every Xdebug release names both ends of its PHP range, so a missing maximum is a broken package. */
+export const parseXdebugPhpRange = (xml: string): Required<PhpRange> => {
+  const { phpMin, phpMax } = parsePhpRange(xml);
+  if (phpMax === undefined) {
+    throw new PeclReleaseError("package.xml has no valid dependencies/required/php min and max range.");
   }
-  return { phpMax, phpMin };
-};
-
-export const supportsPhp = ({ phpMin, phpMax }: PhpRange, line: string): boolean => {
-  const version = `${line}.0`;
-  return Bun.semver.order(phpMin, version) <= 0 && Bun.semver.order(version, phpMax) <= 0;
+  return { phpMin, phpMax };
 };
 
 export const changedXdebugPins = (baseline: XdebugPins, candidate: XdebugPins) =>

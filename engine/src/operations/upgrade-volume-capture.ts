@@ -1,5 +1,9 @@
 import type { DataVersionRead } from "@lando/container-runtime/data-version-records";
-import { matchesServiceContainer, observeBoundContainerVolume } from "@lando/container-runtime/quiet-volume";
+import {
+  matchesServiceContainer,
+  observeBoundContainerVolume,
+  observeWithinLimit,
+} from "@lando/container-runtime/quiet-volume";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ServiceRestorePointError } from "@lando/sdk/errors";
 import { isIdleRunStatus } from "@lando/sdk/schema";
@@ -55,11 +59,11 @@ export const decideContainerCapture = Effect.fn("AppActivation.decideContainerCa
     locked?.identity === undefined
   )
     return yield* fail("the provider could not prove the coordinated database storage.", STORAGE_REMEDIATION);
-  const unobserved = (cause?: unknown) =>
-    fail("the applied database container could not be observed.", undefined, cause);
-  const inspect = provider.inspect(target).pipe(
-    mapFailures((cause) => unobserved(cause)),
-    Effect.timeoutOrElse({ duration: "2 seconds", orElse: () => Effect.fail(unobserved()) }),
+  const inspect = observeWithinLimit(provider.inspect(target), {
+    providerId: provider.id,
+    what: "the database container",
+  }).pipe(
+    mapFailures((cause) => fail("the applied database container could not be observed.", undefined, cause)),
   );
   const runtime = yield* inspect;
   const { containerId, imageIdentity } = runtime;

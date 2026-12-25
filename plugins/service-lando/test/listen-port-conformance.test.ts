@@ -64,6 +64,7 @@ const mechanisms: Readonly<
   php: { command: `Listen ${PORT}` },
   static: { command: String(PORT) },
   tomcat: { inlineFile: { target: TOMCAT_SERVER_XML_PATH, contains: `port="${PORT}"` } },
+  xhgui: { inlineFile: { target: "/etc/nginx/http.d/default.conf", contains: `listen ${PORT};` } },
   "static:caddy": {
     inlineFile: { target: CADDY_CONFIG_PATH, contains: `http://:${PORT} {` },
   },

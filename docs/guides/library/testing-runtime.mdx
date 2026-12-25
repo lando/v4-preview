@@ -166,6 +166,37 @@ by core tests.
 
 TestRuntimeProvider implements the data-plane methods in memory so contract tests can run without a live container runtime (`in-memory`).
 
+### Test a provider plugin
+
+`runProviderContract` runs the checks every provider must pass. It starts small test apps through your provider, then inspects, stops, and removes them. Point it at a real engine and it creates real containers and volumes, so give the test a few minutes.
+
+Each run uses an app ID of its own. It removes its test apps at the end, even when a check fails. The run fails if your provider still lists one of their containers or volumes.
+
+Pass `identity` to choose the app root and Lando data root the test apps are labeled with. The suite ignores a `dataName` in it, so a run never touches the data of an existing app.
+
+<Scenario id="provider-contract">
+  <Step name="run-the-provider-contract">
+    <Run
+      runtime="library"
+      code={`const { TestRuntimeProvider, runProviderContract } = yield* Effect.promise(() => import("@lando/sdk/test"));
+yield* runProviderContract(TestRuntimeProvider);
+const leaking: typeof TestRuntimeProvider = {
+  ...TestRuntimeProvider,
+  bringDown: (target, options) =>
+    TestRuntimeProvider.bringDown(target, target.plan === undefined || options.containers === "stop" ? options : { ...options, volumes: false }),
+};
+const failed = yield* Effect.exit(runProviderContract(leaking));
+expect(Exit.isFailure(failed) && Cause.pretty(failed.cause)).toContain("contract cleanup leaves no container or volume behind");`}
+      displayCode={`import { test } from "bun:test";
+import { Effect } from "effect";
+import { runProviderContract } from "@lando/sdk/test";
+import { provider } from "../src/provider.ts";
+
+test("meets the provider contract", () => Effect.runPromise(runProviderContract(provider)), 180_000);`}
+    />
+  </Step>
+</Scenario>
+
 ## Composition contracts
 
 runServiceCompositionContract replays service type resolution and requires stable base and normalizedConfig output.

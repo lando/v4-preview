@@ -132,6 +132,7 @@ beforeEach(() => {
       entryPath: undefined,
       bunSourceEntryPath: "/tmp/lando-start-host-proxy-missing-entry.ts",
     }),
+    locateContainerHelper: () => Effect.die("Unused container helper"),
     resolveContainerHelper: (target: HostProxyShimTarget, options: { readonly cacheRoot: string }) => {
       prepareCalls.push(target);
       prepareCacheRoots.push(options.cacheRoot);

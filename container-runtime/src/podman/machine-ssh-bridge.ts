@@ -22,7 +22,7 @@ import {
 } from "./machine-ssh-host.ts";
 import { withoutPodmanRedirectsDefined } from "./managed-invocation.ts";
 
-export type { MachineSshBridgeHost } from "./machine-ssh-host.ts";
+export { type MachineSshBridgeHost, findSshClient } from "./machine-ssh-host.ts";
 
 export interface MachineSshBridgeOptions {
   readonly podmanBin: string;

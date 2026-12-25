@@ -32,7 +32,7 @@ lando scratch:start --from lamp --yes --detach --mount-cwd=/srv/site
 lando scratch:start --fork --detach --mount-cwd=/srv/site
 ```
 
-`--mount-cwd` adds one bind and changes nothing else. The scratch keeps its [isolation](#isolation), so the fork above still works on its own copy at the app mount and sees your directory only at `/srv/site`. The bind replaces any mount already at that path and removes that mount's file-sync session. `--source` picks the app to fork, not the directory to bind.
+`--mount-cwd` adds one bind and changes nothing else. The scratch keeps its [isolation](#isolation), so the fork above still works on its own copy at the app mount and sees your directory only at `/srv/site`. The bind replaces any mount already at that path. `--source` picks the app to fork, not the directory to bind.
 
 Passing `--mount-cwd` authorizes that one bind from your current directory. Lando verifies the directory identity again before applying the plan. Any separate host access declared by the Landofile needs its own project approval.
 
@@ -97,7 +97,7 @@ Isolation decides where the app mount and every mount with a relative source, su
 
 A [secret](../config/secret-files.mdx) with a relative `file:` is read from the same place, except that a `baked` fork reads it from the source app.
 
-Mounts with absolute sources pass through in every mode. Under `full` and recipe `baked`, a relative mount that leads outside the scratch's directory, for example `../shared` or a symlink pointing elsewhere, is not mounted. Lando warns with code `LANDO_SCRATCH_MOUNT_DROPPED`, and `--format=json` names the service and container path in the warning's `context.service` and `context.target`, with the fix in its `remediation`. Use an absolute source when a scratch really needs that directory.
+Mounts with absolute sources pass through in every mode. A source outside the app needs your approval, and [a fork uses the approval of its app](./fork-existing-app.mdx#fork-an-app-that-uses-files-outside-its-folder). Under `full` and recipe `baked`, a relative mount that leads outside the scratch's directory, for example `../shared` or a symlink pointing elsewhere, is not mounted. Lando warns with code `LANDO_SCRATCH_MOUNT_DROPPED`, and `--format=json` names the service and container path in the warning's `context.service` and `context.target`, with the fix in its `remediation`. A full fork fails with `ScratchAppError` when a relative secret `file:` leads outside the copy and not to the file your app reads. Its `cause` is a `SecretNotFoundError` that names the secret, and the remediation gives you the absolute path to use. Use an absolute source when a scratch really needs that file or directory.
 
 ## Control a full fork copy
 
@@ -113,7 +113,7 @@ Exclusions keep the selected Landofile layers and `.lando.lock.yml`, but the for
 
 ## Control scratch hostnames
 
-Lando adds `--<scratch-id>` to the label before the configured router domain. For a hostname outside that domain, it uses the label before the last two DNS labels. A default route already names the scratch, as in `web.<scratch-id>.lndo.site`, so it keeps that hostname.
+Lando adds `--<scratch-id>` to the label before the configured router domain. For a hostname outside that domain, it uses the label before the last two DNS labels. A default route already names the scratch, as in `web.<scratch-id>.lndo.site`, so it keeps that hostname. The certificate Lando makes for the service covers the renamed hostname.
 
 If the suffix would make a label longer than DNS allows, Lando shortens that label and adds a short hash; the label still ends in `--<scratch-id>`. Lando rejects a rewrite that can't fit or would give two different hostnames the same name. Keep every planned hostname with `--no-hostname-suffix`, or keep selected hostnames by repeating `--hostname`.
 

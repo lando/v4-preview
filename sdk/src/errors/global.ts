@@ -1,4 +1,5 @@
 import { Effect, Schema } from "effect";
+import { isLandoScratchSlug } from "../schema/physical-names.ts";
 
 export class GlobalServiceCapabilityError extends Schema.TaggedError<GlobalServiceCapabilityError>()(
   "GlobalServiceCapabilityError",
@@ -23,17 +24,15 @@ export class GlobalServiceCollisionError extends Schema.TaggedError<GlobalServic
 ) {}
 
 /**
- * A user-authored Landofile declared (or resolved to) the reserved app id
- * `global`, which is owned by the global Lando app. Raised during user-app
- * resolution before any plan is built.
+ * A user app's name resolves to an app id Lando keeps for itself: the global
+ * app's, or one shaped like a scratch app's. Raised during user-app resolution
+ * before any plan is built.
  */
 export class AppIdReservedError extends Schema.TaggedError<AppIdReservedError>()("AppIdReservedError", {
   reserved: Schema.String,
   suggested: Schema.optional(Schema.String),
   remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)).pipe(
-    Schema.withConstructorDefault(
-      Effect.succeed("Set name in your Landofile to an app name other than global."),
-    ),
+    Schema.withConstructorDefault(Effect.succeed("Set a different app name in your Landofile.")),
   ),
 }) {
   constructor(props: Schema.Struct.MakeIn<typeof AppIdReservedError.fields>, options?: Schema.MakeOptions) {
@@ -48,8 +47,9 @@ export class AppIdReservedError extends Schema.TaggedError<AppIdReservedError>()
     );
   }
 
-  override readonly message =
-    `The app id "${this.reserved}" is reserved for the global Lando app and cannot be used as a project name.`;
+  override readonly message = isLandoScratchSlug(this.reserved)
+    ? `The app name "${this.reserved}" is reserved. Names like scratch-<name>-<6 hex digits> are used by scratch apps.`
+    : `The app id "${this.reserved}" is reserved for the global Lando app and cannot be used as a project name.`;
 }
 
 /**

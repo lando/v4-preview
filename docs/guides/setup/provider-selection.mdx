@@ -76,7 +76,7 @@ The `docker-endpoint` check reports the endpoint in `context.endpoint` and what 
 
 Anyone who can reach an unencrypted TCP endpoint controls the engine and the machine it runs on. When a `plain` endpoint names a host other than `localhost` or a loopback IP address, `lando setup`, `lando start`, `lando restart`, and `lando rebuild` warn once and keep going, as the Docker CLI does, and `lando doctor` reports a `provider-advisory` warning. Each carries code `LANDO_DOCKER_PLAINTEXT_ENDPOINT` and a fix for whatever chose the endpoint: `DOCKER_HOST` or a Docker context. Lando never looks a name up to decide, so a name your hosts file points at `127.0.0.1` still warns. Use `localhost` or the address itself, a local socket, or [connect with TLS](#connect-to-a-docker-engine-that-requires-tls).
 
-If the engine behind that socket stops, Lando's error names the command that starts it again, such as `colima start` or `orb start`.
+If the engine behind that socket stops, Lando's error names the command that starts it again, such as `colima start` or `orb start`. If the engine is running but your user can't open its socket, the error says how to get access instead.
 
 Lando cannot connect through an `ssh://` context. Doctor and `lando start` fail with the context name before sending anything. Select a context whose endpoint is a local socket, or set `DOCKER_HOST` to the engine's socket, then retry.
 

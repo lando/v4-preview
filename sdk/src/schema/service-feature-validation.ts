@@ -13,6 +13,8 @@ export const ServiceFeatureValidationResult = Schema.Struct({
       "ini",
       "cnf",
       "conf",
+      "extensions",
+      "xhprof",
       "allowOverride",
       "framework",
     ]),

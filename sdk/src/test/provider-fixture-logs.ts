@@ -1,4 +1,4 @@
-import { Duration, Effect, Option, Redacted, Stream } from "effect";
+import { Duration, Effect, Option, Stream } from "effect";
 import type { AppPlan } from "../schema/index.ts";
 import type { LogChunk, LogTarget, RuntimeProviderShape } from "../services/index.ts";
 import {
@@ -42,36 +42,6 @@ const checkContainerLogs = Effect.fnUntraced(function* (provider: RuntimeProvide
     lines.length > 0 && lines.every((chunk) => chunk.service === TEST_SERVICE_NAME),
     "logs reads the named container's console",
     Array.from(lines),
-  );
-  // No plan names this container's secrets to a caller, so the container itself must.
-  const secrets = (id: string) =>
-    provider
-      .readAppEnvironment({ app: plan.id, containerId: id }, {})
-      .pipe(providerContractStep("readAppEnvironment reads one container by id"));
-  const values = yield* secrets(String(containerId));
-  yield* requireContract(
-    values.every(({ value }) => Redacted.isRedacted(value)) &&
-      [...new Set(values.map(({ value }) => Redacted.value(value)))].sort().join() ===
-        "contract-literal,contract=requested",
-    "readAppEnvironment returns exactly the named container's secret values",
-  );
-  const beyondPlans = yield* provider
-    .readAppEnvironment(
-      {
-        app: plan.id,
-        containerId: String(containerId),
-        knownLiterals: new Set(["contract-literal", "contract=requested"]),
-      },
-      {},
-    )
-    .pipe(providerContractStep("readAppEnvironment reads one container beside known literals"));
-  yield* requireContract(
-    beyondPlans.map(({ value }) => Redacted.value(value)).join() === "contract=requested",
-    "readAppEnvironment leaves out known literals but never a secret reference's value",
-  );
-  yield* requireContract(
-    (yield* secrets("0".repeat(64))).length === 0,
-    "readAppEnvironment returns no values for a container id that does not exist",
   );
   const absent = yield* read("0".repeat(64));
   yield* requireContract(

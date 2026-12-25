@@ -7,9 +7,10 @@ recipe:
     composer: "2"
     database: postgres:16
     php: "8.4"
+    redis: false
     webroot: public
   producer:
-    contentDigest: sha256:8c4dde1fd0aed2d89b56996f8f6cd38bed0d3494d650d029becc599fbaf2b58a
+    contentDigest: sha256:99832e9bd6d8de55bda465e75fb76c469538e1f4272123d7f6fef627a00ea174
     manifestVersion: 0.1.0
     packageName: "@lando/recipe-symfony"
     recipeId: symfony
@@ -24,18 +25,15 @@ services:
         - "composer install --no-interaction"
         - "php bin/console doctrine:migrations:migrate --no-interaction"
     composer: "{{ recipe.composer }}"
-    depends_on: [database, cache]
+    depends_on: [database]
     environment:
       DATABASE_URL: '{{ services.database.connectionUrl }}?serverVersion={{ split(recipe.database, ":")[1] }}{{ startsWith(recipe.database, "postgres:") ? "&charset=utf8" : startsWith(recipe.database, "mariadb:") ? ".0-MariaDB&charset=utf8mb4" : ".0&charset=utf8mb4" }}'
-      REDIS_URL: "{{ services.cache.connectionUrl }}"
     framework: symfony
     port: 80
     routes:
       - hostname: "{{ app.name }}.{{ router.defaultDomain }}"
     type: "php:{{ recipe.php }}"
     webroot: "{{ recipe.webroot }}"
-  cache:
-    type: redis
   database:
     type: "{{ recipe.database }}"
   worker:

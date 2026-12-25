@@ -69,6 +69,10 @@
       "digest": "a405b1cb3fd658d7c4e931719704002bdd2a02e25741f3ff034ec708a67e2358"
     },
     {
+      "fixture": "docs/guides/app-name-edge-cases/fixtures/scratch-id-name",
+      "digest": "3ba8427c557763ca5607a0284b30e9fab903dd4f074f183733e986a986cbb6e0"
+    },
+    {
       "fixture": "docs/guides/backdrop-workflow/fixtures/backdrop-dev",
       "digest": "4b238900c37311f5e5a1a379f50d2a5eeb4b7f51e513fb365c247ce23134f2c2"
     },
@@ -1062,6 +1066,10 @@
       "digest": "c0303dd0321e6fa593c41e482c20f012f11135ca0b0cc92e47586bf7665cda84"
     },
     {
+      "fixture": "docs/guides/file-sync-excludes/fixtures/git-any-user",
+      "digest": "3c68d4953a6ddcccf4d8f5f4e47188fea14727df1985d71f8fa66a8b13a841b3"
+    },
+    {
       "fixture": "docs/guides/file-sync-excludes/fixtures/nested-mounts",
       "digest": "9431bbf07d038df080a918448078b177ef5fd3830891880445e520e992fa0129"
     },
@@ -1254,7 +1262,7 @@
     },
     {
       "fixture": "docs/guides/laravel-vite/fixtures/laravel-vite",
-      "digest": "9770f5221f9665e3f818d86af02a0914c8e1c20ceadd7f69fa3244029962856c"
+      "digest": "1f4e3389d25dfbfe26fbaa631c007bdf353e678cddd9fe073477987b96582881"
     },
     {
       "fixture": "docs/guides/list-and-info/fixtures/scratch-info-web",
@@ -1302,7 +1310,7 @@
     },
     {
       "fixture": "docs/guides/magento/fixtures/mageos",
-      "digest": "d0087231609ba226eee19dec067ff363745336ca292a187795eb98dd05283626"
+      "digest": "7f8fb8cf64638b8979936507b3b58ffa98b087ea3099c94ac49fe8e381f826a6"
     },
     {
       "fixture": "docs/guides/mailpit/fixtures/invalid-target",
@@ -1720,6 +1728,10 @@
       "digest": "90f8f172cf629da9861364d4f18fb7bc3840db48f0c6b55aa8212dcbd85cfaf2"
     },
     {
+      "fixture": "docs/guides/php-customization/fixtures/composer-extension",
+      "digest": "4c956cda4cb9060976cdb4a6d3ac5eb31bcd1ae9c0bb31bfed58c8e3a3a6e8a3"
+    },
+    {
       "fixture": "docs/guides/php-customization/fixtures/db-client-auto",
       "digest": "ebc6a27c2cf464446d9c46d896320acfad996335f3b49cd971c3b8b3e2e51d1f"
     },
@@ -1740,12 +1752,20 @@
       "digest": "15f591b30d3b4bada0ddc3c3ee96020a32e26c301a872911026ea3b8975972c7"
     },
     {
+      "fixture": "docs/guides/php-customization/fixtures/extensions-local",
+      "digest": "bbf0df390f98937b3f496bd7ca5856098dcc3d133aefeb0c5f13a1e7e0e7cd4f"
+    },
+    {
+      "fixture": "docs/guides/php-customization/fixtures/extensions",
+      "digest": "6aa0ce88157a4656ad834099620a339f4805c29a4b026dc6d9be7deba6c6b3a9"
+    },
+    {
       "fixture": "docs/guides/php-customization/fixtures/extra-extension-pie",
-      "digest": "5529f40e996f6f065ffa2d5f9fe444fe98c619c699612ff0c4fb26bdd1d84ae7"
+      "digest": "59447d803a333ac0e9e262c71efb171cad6fdc1a4a164b4ca117ab2d61c8e939"
     },
     {
       "fixture": "docs/guides/php-customization/fixtures/extra-extension",
-      "digest": "86e0668fceebbf5a3a0ee38acbfa76d4be6ce3ae2c751e0b1c512318bb12eb53"
+      "digest": "c5e277ca904117d96a4ce9a30a0214a94971cae050c71a1577eabb635db70ad4"
     },
     {
       "fixture": "docs/guides/php-customization/fixtures/php-customization-demo",
@@ -1769,7 +1789,7 @@
     },
     {
       "fixture": "docs/guides/php-ffmpeg-worker/fixtures/ffmpeg-demo",
-      "digest": "97f3823b8d11ebeba6fe3bf4328e4f40bbb7a0c53cec729a25484b64b3adf063"
+      "digest": "42437f32ba55d563643d7943649955b2f55b88ba22764f05f02945e2b003a50b"
     },
     {
       "fixture": "docs/guides/php-security-updates/fixtures/php-patch-demo",
@@ -2295,7 +2315,7 @@
     },
     {
       "fixture": "docs/guides/symfony-messenger/fixtures/symfony-messenger",
-      "digest": "c29ba8eed6979ee17d92b87d22f4d85d761ebc36f6dc5f4c0ebd4df10662bbcc"
+      "digest": "55daa263f6702f66226578b2d409df7312ba8dc9b5a18f99c78f81469f46a0c7"
     },
     {
       "fixture": "docs/guides/task-events/fixtures/bracket-starts-target",
@@ -2490,7 +2510,7 @@
     },
     {
       "fixture": "docs/guides/wordpress-multisite/fixtures/wp-network",
-      "digest": "f6143619a0e57df38e752c143e813a6fc0997ff3ac7994b71aa5f786a2a98c22"
+      "digest": "fb7d381b83d6b09ee25b65e65286ce3ac8ead28f646e19b4cfdc035bca30f131"
     },
     {
       "fixture": "docs/guides/wordpress-vite/fixtures/wordpress-vite",
@@ -2530,7 +2550,7 @@
     },
     {
       "fixture": "docs/guides/xhprof-xhgui/fixtures/xhprof-demo",
-      "digest": "91bd3273a289aa51f8f493533cd73b4ba334cebade955db094a86f7edd8d0c3c"
+      "digest": "9e20e00b3b27796b448dd4593d936f9add282f7caedfff5da68997dfb7a11c17"
     },
     {
       "fixture": "docs/guides/your-landofile/fixtures/anchor-edit",

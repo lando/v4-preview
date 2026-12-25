@@ -19,7 +19,7 @@ import { provenanceOf } from "@lando/landofile/provenance";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import type { App, AppSelector } from "@lando/sdk/app";
 import { mapFailures } from "@lando/sdk/command-result";
-import { AppResolveError } from "@lando/sdk/errors";
+import { AppIdReservedError, AppResolveError } from "@lando/sdk/errors";
 import { type AppPlan, LandofileShape, type LoadScopedLandofile } from "@lando/sdk/schema";
 import {
   AppPlanner,
@@ -42,13 +42,13 @@ interface ResolvedLandofilePlan {
 const toAppResolveError = (cause: unknown): AppResolveError => {
   const tag = typeof cause === "object" && cause !== null ? (cause as { _tag?: string })._tag : undefined;
   if (tag === "AppResolveError") return cause as AppResolveError;
-  if (tag === "AppIdReservedError") {
+  if (cause instanceof AppIdReservedError) {
     return new AppResolveError({
-      message: "The resolved app uses the reserved `global` id and cannot be opened as a user app.",
+      message: cause.message,
       reason: "not-found",
       detail: "reserved-id",
       cause,
-      remediation: "Change the Landofile name: to a value other than global.",
+      remediation: cause.remediation,
     });
   }
   return new AppResolveError({

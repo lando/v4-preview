@@ -23,6 +23,7 @@ import { verifyGlobalConsumerAdmission } from "./global-consumer-lease.ts";
 import type { prepareAcceleratedStart } from "./prepare-accelerated-start.ts";
 import { selectedAppliedRecord } from "./selected-relaunch-record.ts";
 import { filteredPlan } from "./service-selection.ts";
+import { warnStaleSecretFiles } from "./stale-secret-files.ts";
 import { flushFileSyncSessions } from "./start-file-sync.ts";
 import { withApplyProgress } from "./start-progress-phases.ts";
 import type { ResetApplyOptions } from "./storage-reset-execution.ts";
@@ -38,7 +39,7 @@ type Launch<E, R, RetireR> = Pick<
   ActivationApply<never, never>,
   "plan" | "provider" | "certificates" | "previousPlan" | "routeUrls" | "reconcile" | "environment" | "signal"
 > & {
-  readonly waves: readonly (readonly ServiceName[])[];
+  readonly waves: Waves;
   readonly prepareGpgHome: (applied: AppPlanBase) => Effect.Effect<void, GpgAgentTransportError>;
   readonly landofileRouter?: RouterConfig;
   readonly forceAppBuild?: boolean;
@@ -52,6 +53,44 @@ type Launch<E, R, RetireR> = Pick<
     | (Selected & Start & { readonly policy: "selected-start"; readonly reset?: ResetApplyOptions })
     | (Selected & { readonly policy: "selected" })
   );
+
+type Waves = readonly (readonly ServiceName[])[];
+
+/**
+ * A kept consumer can leave a shared job idle. Its old exit is not this activation's
+ * result: inspect it when a later consumer runs it, or at its last opportunity.
+ */
+const lastGeneratedJobWaves = (plan: AppPlanBase, waves: Waves): ReadonlyMap<ServiceName, number> => {
+  const last = new Map<ServiceName, number>();
+  if (waves.length > 1)
+    for (const [index, names] of waves.entries())
+      for (const name of names)
+        for (const edge of plan.services[name]?.dependsOn ?? [])
+          if (isGeneratedJob(plan.services[edge.service])) last.set(edge.service, index);
+  return last;
+};
+
+/** A wave's services and the generated jobs they wait for that no earlier wave started. */
+const releasedServices = (
+  plan: AppPlanBase,
+  names: readonly ServiceName[],
+  jobs: ReadonlyMap<ServiceName, number>,
+  started: Pick<ReadonlyMap<ServiceName, unknown>, "has">,
+): ReadonlySet<ServiceName> => {
+  const released = new Set(names);
+  for (const name of names)
+    for (const edge of plan.services[name]?.dependsOn ?? [])
+      if (!started.has(edge.service) && jobs.has(edge.service)) released.add(edge.service);
+  return released;
+};
+
+/** What an activation applies first. A later wave can need a file that this one's builds write. */
+export const firstWavePlan = <P extends AppPlanBase>(plan: P, waves: Waves): P => {
+  const [first] = waves;
+  return first === undefined || waves.length === 1
+    ? plan
+    : filteredPlan(plan, [...releasedServices(plan, first, lastGeneratedJobWaves(plan, waves), new Map())]);
+};
 
 /** Only the applied prefix has new container intent. All prepared sync targets already exist. */
 export const activateUserServices = Effect.fn("AppOperation.activateUserServices")(function* <
@@ -93,22 +132,12 @@ export const activateUserServices = Effect.fn("AppOperation.activateUserServices
   const credentialChanges: NonNullable<Applied["credentialChanges"]>[number][] = [];
   let outcomes: Applied["services"];
   let servicesRemoved: readonly string[] = [];
-  // A kept consumer can leave a shared job idle. Its old exit is not this activation's
-  // result: inspect it when a later consumer runs it, or at its last opportunity.
-  const lastJobWave = new Map<ServiceName, number>();
-  if (waves.length > 1)
-    for (const [index, names] of waves.entries())
-      for (const name of names)
-        for (const edge of plan.services[name]?.dependsOn ?? [])
-          if (isGeneratedJob(plan.services[edge.service])) lastJobWave.set(edge.service, index);
+  const lastJobWave = lastGeneratedJobWaves(plan, waves);
   for (const [index, names] of waves.entries()) {
     const first = index === 0;
     const last = index === waves.length - 1;
     if (!first && signal?.aborted) return yield* Effect.interrupt;
-    const released = new Set(names);
-    for (const name of names)
-      for (const edge of plan.services[name]?.dependsOn ?? [])
-        if (!initial.has(edge.service) && lastJobWave.has(edge.service)) released.add(edge.service);
+    const released = releasedServices(plan, names, lastJobWave, initial);
     const wave = waves.length === 1 ? plan : filteredPlan(plan, [...released]);
     if (!first) {
       yield* flushFileSyncSessions(plan.fileSync.filter(({ session }) => initial.has(session.service)));
@@ -206,6 +235,7 @@ export const activateUserServices = Effect.fn("AppOperation.activateUserServices
         applied.services,
         last && input.notices.created ? outcomes : undefined,
       );
+    yield* warnStaleSecretFiles({ provider, plan: wave, changes: applied.services, environment });
     const completion = {
       ...(input.policy === "user-start"
         ? { policy: input.policy }

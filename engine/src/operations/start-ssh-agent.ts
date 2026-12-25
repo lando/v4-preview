@@ -32,7 +32,11 @@ import {
   withSshAgentOverlay,
 } from "../subsystems/ssh-agent/overlay.ts";
 import type { AgentRelayUpstream } from "../subsystems/ssh-agent/relay.ts";
-import { type AgentRelaySession, runtimeSshAgentReady } from "../subsystems/ssh-agent/session.ts";
+import {
+  type AgentRelaySession,
+  runtimeSshAgentReady,
+  runtimeSshAgentRunning,
+} from "../subsystems/ssh-agent/session.ts";
 import type { AgentRelayCleanupIntent } from "../subsystems/ssh-agent/worker-state.ts";
 import { type PublishSession, withRetainedSession } from "./retained-session.ts";
 import { startSshAgentTreeId } from "./start-progress.ts";
@@ -294,6 +298,55 @@ export const withStartedSshAgent = Effect.fnUntraced(function* <A, E, R>(
           },
     ),
   );
+});
+
+/**
+ * The volume every session mounts while the app's own runtime runs the sidecar and its agent answers.
+ * The sidecar's readiness command would run inside it, so only the socket it publishes on the host is
+ * asked: `undefined` means a start may still find no agent.
+ */
+export const answeringSidecarVolume = Effect.fnUntraced(
+  function* (plan: AppPlanBase, intent: SshAgentIntent) {
+    const ssh = yield* Effect.serviceOption(SshService);
+    const globalApp = yield* Effect.serviceOption(GlobalAppService);
+    if (intent.mode !== "managed" || Option.isNone(ssh) || Option.isNone(globalApp)) return undefined;
+    if ((yield* globalApp.value.providerId) !== plan.provider) return undefined;
+    const { runtimeVolume, socketPath } = yield* ssh.value.getAgentSocket(plan.id);
+    return runtimeVolume !== undefined &&
+      (yield* runtimeSshAgentRunning) &&
+      (yield* sidecarSocketReachable({ _tag: "unix", path: socketPath }))
+      ? runtimeVolume
+      : undefined;
+  },
+  Effect.orElseSucceed(() => undefined),
+);
+
+/**
+ * The plan as a start with a working agent gives it. Unless `settled`, a session can still find no
+ * agent, and only it has the socket mount. `volume` is what `answeringSidecarVolume` found.
+ */
+export const projectSshAgentOverlay = Effect.fnUntraced(function* <P extends AppPlanBase>(
+  plan: P,
+  app: AppRef,
+  capabilities: Capabilities,
+  volume: string | undefined,
+) {
+  if (app.kind === "global" || plan.id === "global" || !sshAgentWorkerNeeded(plan))
+    return { plan, settled: true };
+  if (capabilities.agentSocket === undefined) return { plan: stripSshAgentOverlay(plan), settled: true };
+  const knownHosts = yield* hostKnownHostsFile(homedir());
+  const overlaid = yield* withSshAgentOverlay(
+    plan,
+    {
+      kind: "ssh",
+      socketName: SSH_AGENT_SOCKET_NAME,
+      mount: { _tag: "volume", volume: volume ?? "unsettled" },
+    },
+    knownHosts === undefined
+      ? {}
+      : { knownHostsFile: knownHosts.path, knownHostsSourceIdentity: knownHosts.sourceIdentity },
+  );
+  return { plan: overlaid, settled: volume !== undefined };
 });
 
 /** Retires the recorded SSH agent relay when the whole desired plan no longer needs one. */

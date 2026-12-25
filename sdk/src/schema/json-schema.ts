@@ -10,6 +10,7 @@ import {
   ExecutionProcessResult,
   ExecutionSessionOptions,
 } from "../execution/contracts.ts";
+import { PreviewAppResult, PreviewedSecret } from "./app-change-preview.ts";
 import { AppPlan } from "./app-plan.ts";
 import { ExecAppResult, InfoAppResult, LandofileEventsOutcome } from "./app-results.ts";
 import { CommandWarningCode } from "./command-warning-codes.ts";
@@ -72,6 +73,7 @@ import {
   RabbitMQServiceConfig,
   TomcatServiceConfig,
   VarnishServiceConfig,
+  XhguiServiceConfig,
 } from "./services/index.ts";
 import { TemplateSource } from "./template-source.ts";
 import { ShareStopAppResult } from "./tunnel.ts";
@@ -122,6 +124,7 @@ const catalogServiceSchemaRegistry = schemaRegistry({
   RabbitMQServiceConfig,
   TomcatServiceConfig,
   VarnishServiceConfig,
+  XhguiServiceConfig,
 });
 
 const rawPublicSchemaRegistry = schemaRegistry({
@@ -177,6 +180,8 @@ const rawPublicSchemaRegistry = schemaRegistry({
   ReclaimableStorageInventory,
   ReclaimableStorageRemoval,
   InfoAppResult,
+  PreviewAppResult,
+  PreviewedSecret,
   ExecAppResult,
   ShareStopAppResult,
 });

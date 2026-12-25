@@ -64,8 +64,8 @@ section below.
 
 Service types with no Lando-emitted default command (`compose`, `lando`,
 `mariadb`, `mysql`, `mssql`, `mailhog`, `mailpit`, `phpmyadmin`, `tomcat`,
-`rabbitmq`, `localstack`, `elasticsearch`, `opensearch`, `meilisearch`) are out
-of scope here: their images own startup, and Lando adds no write.
+`rabbitmq`, `localstack`, `elasticsearch`, `opensearch`, `meilisearch`, `xhgui`) are
+out of scope here: their images own startup, and Lando adds no write.
 For catalog SQL Server, the activation credential worker, not a startup
 wrapper, creates the configured database when it is missing.
 

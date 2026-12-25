@@ -15,16 +15,18 @@ export const withAppNoProxy = (
   services: ReadonlyMap<string, ServicePlan>,
   input: {
     /** The entries `lando.security` was given for every service. */
-    readonly planned: readonly string[];
+    readonly serviceNoProxy: readonly string[];
     readonly appSlug: string;
     readonly nativeSlug?: string;
-    readonly drafts: readonly PlannedServiceDraft[];
+    readonly plannedServiceDrafts: readonly PlannedServiceDraft[];
   },
 ): ReadonlyMap<string, ServicePlan> => {
-  const plannedValue = input.planned.join(",");
-  const configs = new Map(input.drafts.map((entry) => [entry.name, entry.draft.normalizedConfig]));
+  const plannedValue = input.serviceNoProxy.join(",");
+  const configs = new Map(
+    input.plannedServiceDrafts.map((entry) => [entry.name, entry.draft.normalizedConfig]),
+  );
   const names = [
-    ...plannedDnsNameClaims(input.drafts, input.appSlug).map((claim) => claim.name),
+    ...plannedDnsNameClaims(input.plannedServiceDrafts, input.appSlug).map((claim) => claim.name),
     ...[...services.keys()].flatMap((name) => [
       name,
       `${name}.${input.appSlug}.internal`,
@@ -36,7 +38,7 @@ export const withAppNoProxy = (
       const keys = NO_PROXY_KEYS.filter((key) => service.environment[key] === plannedValue);
       if (keys.length === 0) return [name, service];
       const value = containerNoProxy([
-        ...input.planned,
+        ...input.serviceNoProxy,
         ...names,
         ...service.hostAliases.map((alias) => alias.hostname),
         ...Object.keys(configs.get(name)?.extra_hosts ?? {}),

@@ -150,6 +150,7 @@ describe("@lando/service-lando registration", () => {
       "varnish",
       "varnish:6",
       "varnish:7",
+      "xhgui",
     ]);
   });
 

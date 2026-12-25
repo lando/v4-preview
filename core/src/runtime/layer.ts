@@ -230,6 +230,7 @@ export const prepareRuntime = (
       ...(invocation.explicitlyTrustedProjectRoot === undefined
         ? {}
         : { explicitlyTrustedProjectRoot: invocation.explicitlyTrustedProjectRoot }),
+      ...(invocation.trustScratchFork === undefined ? {} : { trustScratchFork: invocation.trustScratchFork }),
       ...(invocation.projectApprovalRootPin === undefined
         ? {}
         : { projectApprovalRootPin: invocation.projectApprovalRootPin }),

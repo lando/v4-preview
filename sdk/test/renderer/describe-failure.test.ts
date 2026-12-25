@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { taggedErrorJson } from "@lando/sdk/command-result";
+import { SecretsUnavailableError } from "@lando/sdk/errors";
 import { describeFailure } from "@lando/sdk/renderer";
 import { createRedactor } from "@lando/sdk/secrets";
 
@@ -100,4 +101,52 @@ test("redacts the secret value without hiding the message at a secret-named path
     "services.web.environment.API_TOKEN: Unexpected value [redacted].",
   ]);
   expect(description.summary).not.toContain("planted-secret");
+});
+
+test("puts each secret that is missing on one line with its services and how to provide it", () => {
+  const diagnostic = taggedErrorJson({
+    _tag: "SecretsUnavailableError",
+    message: "Some secrets that this app needs are not available.",
+    remediation: "Provide each listed secret, then run the command again.",
+    failures: [
+      {
+        _tag: "SecretNotFoundError",
+        id: "API_KEY",
+        services: ["web", "worker"],
+        message: "Secret 'API_KEY' was not found in the environment.",
+        remediation: "Set the environment variable LANDO_SECRET_API_KEY to provide it.",
+      },
+    ],
+  });
+
+  const wrapped = taggedErrorJson({
+    _tag: "ScratchAppError",
+    message: "Unable to start scratch app demo.",
+    remediation: "Provide each listed secret, then run the command again.",
+    cause: diagnostic,
+  });
+
+  for (const error of [diagnostic, wrapped])
+    expect(describeFailure(error).failureLines).toEqual([
+      "web, worker: Secret 'API_KEY' was not found in the environment. Set the environment variable LANDO_SECRET_API_KEY to provide it.",
+    ]);
+});
+
+test("redaction keeps the ids of missing secrets in machine output", () => {
+  const error = new SecretsUnavailableError({
+    message: "Some secrets that this app needs are not available.",
+    remediation: "Provide each listed secret, then run the command again.",
+    failures: [
+      {
+        _tag: "SecretNotFoundError",
+        id: "API_KEY",
+        services: ["web"],
+        message: "Secret 'API_KEY' was not found in the environment.",
+        remediation: "Set the environment variable LANDO_SECRET_API_KEY to provide it.",
+      },
+    ],
+  });
+  expect(createRedactor("secrets").redactValue(taggedErrorJson(error))).toMatchObject({
+    failures: [{ id: "API_KEY", services: ["web"] }],
+  });
 });
