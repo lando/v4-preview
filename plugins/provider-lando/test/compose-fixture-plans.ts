@@ -24,6 +24,7 @@ export const composeFixtureIds = [
   "healthcheck",
   "service-extensions",
   "simple-configfile",
+  "simple-secretfile",
   "different-networks",
   "simple-network",
 ] as const;
@@ -38,6 +39,11 @@ export const composeFixtures: Readonly<Record<ComposeFixtureId, ComposeFixture>>
     file: "upstream/simple_configfile.compose.yaml",
     service: "entry",
     seedFiles: { "test_config.txt": "fixture-config\n" },
+  },
+  "simple-secretfile": {
+    file: "upstream/simple_secretfile.compose.yaml",
+    service: "entry",
+    seedFiles: { "test_secret.txt": "fixture secret canary\n" },
   },
   "different-networks": { file: "upstream/different_networks.compose.yaml", service: "entry" },
   "simple-network": { file: "upstream/simple_network.compose.yaml", service: "entry" },

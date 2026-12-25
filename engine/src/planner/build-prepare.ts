@@ -146,6 +146,8 @@ export const createBuildPrepareJobs = Effect.fn("AppPlanner.buildPrepareJobs")(f
       ...(consumer.projectUser === undefined ? {} : { projectUser: consumer.projectUser }),
       ...(workingDirectory === undefined ? {} : { workingDirectory }),
       ...(consumer.dotenv === undefined ? {} : { dotenv: consumer.dotenv }),
+      ...(consumer.secretFiles === undefined ? {} : { secretFiles: consumer.secretFiles }),
+      ...(consumer.buildSecrets === undefined ? {} : { buildSecrets: consumer.buildSecrets }),
       // An accelerated bind shares the service's own sync volume and session, so the
       // job writes the files the service will see and its writes sync to the host.
       mounts: consumer.mounts.map((mount) =>

@@ -195,7 +195,7 @@ type Entry = { readonly when?: string; readonly config: Mapping };
 
 // Only disjoint plain-map members commute. Fold those (including every root-only key)
 // through all earlier entries; leave collisions in place. A keyed collection (even map
-// form depends_on), list, scalar or directive is one indivisible operation. Tooling
+// form depends_on), whole-entry map, list, scalar or directive is one indivisible operation. Tooling
 // inputs are ordered: moving a new argument ahead of an earlier one changes its position.
 const split = (config: Mapping, earlier: readonly Mapping[], path: Path = []): [Mapping, Mapping] => {
   const fold: Mapping = Object.create(null);
@@ -203,6 +203,7 @@ const split = (config: Mapping, earlier: readonly Mapping[], path: Path = []): [
   for (const [key, value] of Object.entries(config)) {
     const prior = earlier.filter((entry) => Object.hasOwn(entry, key)).map((entry) => entry[key]);
     const at = [...path, key];
+    const rule = resolveLayerMergeRule(LandofileShape, at);
     if (!prior.length) fold[key] = value;
     else if (
       isPlainRecord(value) &&
@@ -210,7 +211,8 @@ const split = (config: Mapping, earlier: readonly Mapping[], path: Path = []): [
       prior.every(isPlainRecord) &&
       !prior.some(isMergeDirective) &&
       !(path.length === 2 && path[0] === "tooling" && (key === "args" || key === "flags")) &&
-      resolveLayerMergeRule(LandofileShape, at).descriptor.kind !== "keyed"
+      rule.descriptor.kind !== "keyed" &&
+      !rule.replacesRecord
     ) {
       const [up, rest] = split(value, prior, at);
       if (Object.keys(up).length || !Object.keys(rest).length) fold[key] = up;

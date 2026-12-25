@@ -243,6 +243,7 @@ export const dockerCapabilitiesForHost = (
     architectureEmulation: platform === "darwin" || platform === "win32",
     composeSpec: "native",
     composeKnobs: { supported: composeKnobsForDialect("docker") },
+    secretFiles: "writable-root",
     composeServiceFields: { supported: ["labels", "configs"] },
     authoredNetworks: true,
     appNetworkAttach: true,

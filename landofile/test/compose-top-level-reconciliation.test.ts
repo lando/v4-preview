@@ -18,6 +18,7 @@ describe("Compose top-level classification reconciliation", () => {
       Object.entries(composeTopLevelDispositions)
         .filter(([, entry]) => entry.disposition === "normalized" || entry.disposition === "preserved")
         .map(([key]) => key)
+        .filter((key) => !key.includes("."))
         .filter((key) => key !== COMPOSE_EXTENSION_TOP_LEVEL_PATTERN),
     );
 
@@ -39,7 +40,10 @@ describe("Compose top-level classification reconciliation", () => {
     expect(rejectedKeys.length).toBeGreaterThan(0);
     for (const key of rejectedKeys) {
       // When
-      const decoded = decode({ [key]: {} }, { onExcessProperty: "error" });
+      const value = key
+        .split(".")
+        .reduceRight<unknown>((child, part) => ({ [part === "*" ? "any" : part]: child }), {});
+      const decoded = decode(value, { onExcessProperty: "error" });
 
       // Then
       expect(Result.isFailure(decoded), key).toBe(true);

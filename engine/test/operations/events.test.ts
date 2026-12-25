@@ -9,6 +9,7 @@ import {
   LandofileEventLifecycleReentryError,
   LandofileEventStepFailedError,
   ProviderInternalError,
+  SecretNotFoundError,
   ServiceExecError,
   ServiceNotFoundError,
   ToolingCommandLookupError,
@@ -33,6 +34,7 @@ import {
   EventService,
   type ExecChunk,
   LandofileService,
+  type ProviderError,
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
   ShellRunner,
@@ -2155,6 +2157,8 @@ describe("ephemeral event steps", () => {
     options: {
       readonly exitCode?: number;
       readonly capable?: boolean;
+      /** What the provider reports instead of running the one-off. */
+      readonly refusal?: ProviderError;
       /** Services the runtime reports as exited. */
       readonly down?: ReadonlyArray<string>;
     } = {},
@@ -2180,6 +2184,7 @@ describe("ephemeral event steps", () => {
           Effect.map(heldVolumeLocks, (held) => {
             oneOffs.push({ target, command });
             heldLocks.push([...held.keys()]);
+            if (options.refusal !== undefined) return Stream.fail(options.refusal);
             return Stream.make<ReadonlyArray<ExecChunk>>(
               { kind: "stdout", chunk: new TextEncoder().encode("ran") },
               { exitCode: options.exitCode ?? 0 },
@@ -2291,6 +2296,27 @@ describe("ephemeral event steps", () => {
     );
     expect(error).toBeInstanceOf(LandofileEventStepFailedError);
     expect(error).toMatchObject({ event: "pre-start", index: 0, exitCode: 4, service: "worker" });
+  });
+
+  test("a step that cannot get a secret says which one, how to supply it, and that it did not run", async () => {
+    const plan = appWith({ "pre-start": [{ cmd: "composer install", service: "web", ephemeral: true }] });
+    const refusal = new SecretNotFoundError({
+      secret: "composer_auth",
+      message: "Secret composer_auth reads ./auth.json, which does not exist.",
+      remediation: "Create ./auth.json on this machine.",
+    });
+    const error = await Effect.runPromise(
+      runAppEvent(plan, "pre-start").pipe(Effect.provide(harness({ refusal }).layer), Effect.flip),
+    );
+    expect(error).toMatchObject({
+      _tag: "LandofileEventStepFailedError",
+      message:
+        "Event pre-start step 1 did not run: Secret composer_auth reads ./auth.json, which does not exist.",
+      outputTail: "",
+      remediation: "Create ./auth.json on this machine.",
+      cause: { _tag: "SecretNotFoundError", secret: "composer_auth" },
+    });
+    expect(error).not.toHaveProperty("exitCode");
   });
 
   test("a provider without one-off service containers fails the step with a capability error", async () => {

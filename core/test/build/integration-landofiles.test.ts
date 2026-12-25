@@ -60,9 +60,11 @@ const check = (file: string, code: string) => {
   return { checked, invalid };
 };
 
-test("every Landofile written out in an integration test is valid", async () => {
+test("every Landofile written out in an integration test or a live guide case is valid", async () => {
   const files = new Set((await collectTestFiles()).filter(isIntegrationTest));
   const read = (file: string) => Bun.file(resolve(TEST_ROOT, file)).text();
+  for await (const file of new Bun.Glob("{docs,recipes}/**/*.cases.ts").scan({ cwd: TEST_ROOT }))
+    if ((await read(file)).includes('layer: "e2e"')) files.add(file.replaceAll("\\", "/"));
   for (const file of [...files])
     for (const [, path = ""] of (await read(file)).matchAll(/from "(\.[^"]+\.ts)"/gu)) {
       const support = resolve(TEST_ROOT, dirname(file), path)
@@ -74,7 +76,7 @@ test("every Landofile written out in an integration test is valid", async () => 
   const results = await Promise.all([...files].map(async (file) => check(file, await read(file))));
   expect(results.flatMap(({ invalid }) => invalid)).toEqual([]);
   // The scan must not quietly stop matching.
-  expect(results.reduce((total, { checked }) => total + checked, 0)).toBeGreaterThanOrEqual(40);
+  expect(results.reduce((total, { checked }) => total + checked, 0)).toBeGreaterThanOrEqual(45);
 });
 
 test.each([

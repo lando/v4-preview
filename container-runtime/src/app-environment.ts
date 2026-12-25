@@ -3,13 +3,13 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
 import { planAppIdentity } from "@lando/sdk/schema";
 import { HOST_PROXY_CREDENTIAL_ENV_NAMES } from "@lando/sdk/secrets";
-import type { ProviderError, RuntimeProviderShape } from "@lando/sdk/services";
+import type { AppEnvironmentValue, ProviderError, RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect, Redacted, Schema } from "effect";
 import type { EngineHttpApi, EngineHttpRequest, ProviderErrorContext } from "./engine-api.ts";
 import { missingApi } from "./engine-errors.ts";
 import { APP_LABEL, APP_ROOT_LABEL, REDACTED_ENV_LABEL, SERVICE_LABEL } from "./labels.ts";
 
-const Containers = Schema.Array(
+export const LabeledContainers = Schema.Array(
   Schema.Struct({
     Id: Schema.String,
     Labels: Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Schema.String))),
@@ -23,25 +23,36 @@ const Container = Schema.Struct({
 });
 const RedactedEnvNames = Schema.fromJsonString(Schema.Array(Schema.String));
 
-const malformedEnvironment = (ctx: ProviderErrorContext) =>
+interface EngineRead {
+  readonly operation: string;
+  readonly subject: string;
+}
+const ENVIRONMENT_READ: EngineRead = { operation: "readAppEnvironment", subject: "app environment" };
+
+export const malformedRead = (ctx: ProviderErrorContext, { operation, subject }: EngineRead) =>
   new ProviderInternalError({
     providerId: ctx.providerId,
-    operation: "readAppEnvironment",
-    message: "Container engine returned invalid app environment metadata.",
+    operation,
+    message: `Container engine returned invalid ${subject} metadata.`,
     remediation: ctx.remediation,
   });
+const malformedEnvironment = (ctx: ProviderErrorContext) => malformedRead(ctx, ENVIRONMENT_READ);
 
 /** Parsed body of one engine read, or `undefined` when the engine has no such object. */
-const engineReader =
-  (request: NonNullable<EngineHttpApi["request"]>, ctx: ProviderErrorContext) =>
+export const engineReader =
+  (
+    request: NonNullable<EngineHttpApi["request"]>,
+    ctx: ProviderErrorContext,
+    { operation, subject }: EngineRead = ENVIRONMENT_READ,
+  ) =>
   (path: EngineHttpRequest["path"]) =>
     request({ method: "GET", path }).pipe(
       mapFailures(
         () =>
           new ProviderUnavailableError({
             providerId: ctx.providerId,
-            operation: "readAppEnvironment",
-            message: "Could not read app environment from the container engine.",
+            operation,
+            message: `Could not read ${subject} from the container engine.`,
             remediation: ctx.remediation,
           }),
       ),
@@ -51,14 +62,14 @@ const engineReader =
           return Effect.fail(
             new ProviderUnavailableError({
               providerId: ctx.providerId,
-              operation: "readAppEnvironment",
-              message: `Container engine app environment read failed with HTTP ${response.status}.`,
+              operation,
+              message: `Container engine ${subject} read failed with HTTP ${response.status}.`,
               remediation: ctx.remediation,
             }),
           );
         return Effect.try({
           try: (): unknown => JSON.parse(response.body),
-          catch: () => malformedEnvironment(ctx),
+          catch: () => malformedRead(ctx, { operation, subject }),
         });
       }),
     );
@@ -111,11 +122,11 @@ export const readAppEnvironment = Effect.fn("RuntimeProvider.readAppEnvironment"
   target: Parameters<RuntimeProviderShape["readAppEnvironment"]>[0],
   names: Readonly<Record<string, ReadonlyArray<string>>>,
   options: { readonly api: EngineHttpApi | undefined; readonly ctx: ProviderErrorContext },
-): Effect.fn.Return<ReadonlyArray<Redacted.Redacted<string>>, ProviderError> {
+): Effect.fn.Return<ReadonlyArray<AppEnvironmentValue>, ProviderError> {
   const { ctx } = options;
   if (target.containerId !== undefined)
     return (yield* readContainerSecrets(options.api, ctx, target.containerId, target.knownLiterals)).map(
-      (value) => Redacted.make(value),
+      (value) => ({ value: Redacted.make(value) }),
     );
   const request = options.api?.request;
   if (request === undefined) return yield* Effect.fail(missingApi(ctx, "readAppEnvironment"));
@@ -138,14 +149,14 @@ export const readAppEnvironment = Effect.fn("RuntimeProvider.readAppEnvironment"
     filters: JSON.stringify({ label: [`${APP_LABEL}=${target.app}`] }),
   });
   const body = yield* get(`/containers/json?${query}`);
-  const containers = yield* Schema.decodeUnknownEffect(Containers)(body).pipe(mapFailures(malformed));
+  const containers = yield* Schema.decodeUnknownEffect(LabeledContainers)(body).pipe(mapFailures(malformed));
   const current = new Set(
     containers
       .filter((container) => container.Labels?.[APP_LABEL] === target.app)
       .map((container) => container.Id),
   );
   evict(current);
-  const values = new Set<string>();
+  const values: AppEnvironmentValue[] = [];
   for (const container of containers) {
     const labels = container.Labels;
     if (labels?.[APP_LABEL] !== target.app) continue;
@@ -153,7 +164,7 @@ export const readAppEnvironment = Effect.fn("RuntimeProvider.readAppEnvironment"
       continue;
     const service = labels[SERVICE_LABEL];
     const requested = service === undefined || !Object.hasOwn(names, service) ? undefined : names[service];
-    if (requested === undefined || requested.length === 0) continue;
+    if (service === undefined || requested === undefined || requested.length === 0) continue;
     let cached = environments.get(container.Id);
     if (cached === undefined) {
       const inspected = yield* get(`/containers/${encodeURIComponent(container.Id)}/json`);
@@ -163,7 +174,8 @@ export const readAppEnvironment = Effect.fn("RuntimeProvider.readAppEnvironment"
       environments.set(container.Id, cached);
     }
     const keys = new Set(requested);
-    for (const [name, value] of environmentEntries(cached.env)) if (keys.has(name)) values.add(value);
+    for (const [name, value] of environmentEntries(cached.env))
+      if (keys.has(name)) values.push({ value: Redacted.make(value), variable: { service, name } });
   }
-  return [...values].map((value) => Redacted.make(value));
+  return values;
 });

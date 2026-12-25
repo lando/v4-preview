@@ -33,15 +33,14 @@ test.each([...composeFixtureIds])("plans the %s fixture the live suite starts", 
   expect(Object.keys(services)).toContain(composeFixtures[id].service);
 });
 
-test.each([
-  { file: "upstream/simple_secretfile.compose.yaml", service: "entry", key: "secrets" },
-  { file: "corpus/service-profiles.compose.yaml", service: "debugger", key: "profiles" },
-])("refuses $key in $file while planning", async ({ file, service, key }) => {
-  const error = await Effect.runPromise(Effect.flip(plan({ file, service })));
+test("refuses profiles while planning", async () => {
+  const error = await Effect.runPromise(
+    Effect.flip(plan({ file: "corpus/service-profiles.compose.yaml", service: "debugger" })),
+  );
   expect(error).toBeInstanceOf(CapabilityError);
   expect(error).toMatchObject({
-    service,
-    key,
+    service: "debugger",
+    key: "profiles",
     capability: "composeSpec",
     providerId: "lando",
     remediation: expect.any(String),

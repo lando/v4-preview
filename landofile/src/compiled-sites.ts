@@ -65,12 +65,15 @@ export const compiledValueError = (
       ? undefined
       : secretReferenceIn(valueAtPath(input.value, site.path.slice(input.pathPrefix?.length ?? 0)));
   const holding = input.pendingSites.filter((site) => secretAt(site) !== undefined);
-  // A step union reports the whole step, so the field holding the secret can sit below the issue.
+  // A union can report the whole entry, or another field of the variant it judged closest, so the
+  // field holding the secret can sit below or beside the issue.
   const refused =
     holding.find((site) => pathHasPrefix(path, site.path)) ??
     (issue === undefined || issue.path.length === 0
       ? undefined
-      : holding.find((site) => pathHasPrefix(site.path, path)));
+      : holding.find(
+          (site) => pathHasPrefix(site.path, path) || pathHasPrefix(path, site.path.slice(0, -1)),
+        ));
   const reference = refused === undefined ? undefined : secretAt(refused);
   if (refused !== undefined && reference !== undefined)
     return new ConfigExpressionError({

@@ -1,6 +1,8 @@
+import { AUTHORED_BUILD_STEP_PREFIX } from "@lando/container-runtime/authored-build-step";
 import { mapFailures } from "@lando/sdk/command-result";
 import { LandofileValidationError, ServiceFeatureError } from "@lando/sdk/errors";
 import {
+  type LandofileShape,
   type ServiceConfig,
   canonicalSqlitePath,
   isValidImageReference,
@@ -16,11 +18,12 @@ import { mergeComposeKnobs } from "../services/compose-knobs.ts";
 import { dataVersionProcessWithExtraArgs } from "../services/data-version.ts";
 import type { PreFinalizationServicePlan } from "../services/draft.ts";
 import { applyPreparedService } from "../services/feature.ts";
+import { compileBuildSecrets } from "./authored-build-secrets.ts";
 import { authoredGitAcquisitions, authoredSourceConflict } from "./authored-build-sources.ts";
-import { AUTHORED_BUILD_STEP_PREFIX } from "./authored-build-step.ts";
 import type { MountAuthoringContext } from "./authored-mount-entry.ts";
 import { compileAuthoredMounts } from "./authored-mounts.ts";
 import { applyAuthoredHealthcheck } from "./authored-probes.ts";
+import { compileSecretFiles } from "./authored-secret-files.ts";
 import { resolveServiceDotenv } from "./dotenv.ts";
 import {
   SERVICE_FEATURES_EXTENSION_KEY,
@@ -162,6 +165,7 @@ export const validateAuthoredInlineDockerfiles = Effect.fnUntraced(function* (
 
 export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* (input: {
   readonly landofilePath?: string;
+  readonly landofile: Pick<LandofileShape, "secrets">;
   readonly resolvedServices: ReadonlyArray<ResolvedService>;
   readonly mountContext: Omit<MountAuthoringContext, "serviceName">;
 }): Effect.fn.Return<ReadonlyArray<PlannedServiceDraft>, LandofileValidationError> {
@@ -275,7 +279,15 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
             name,
             config: service.dotenv,
           });
+    const secretFiles = compileSecretFiles(
+      { appRoot, serviceName: name },
+      input.landofile.secrets,
+      service.secrets,
+    );
+    if (secretFiles instanceof LandofileValidationError) return yield* secretFiles;
     const build = service.build;
+    const buildSecrets = compileBuildSecrets({ appRoot, serviceName: name }, input.landofile.secrets, build);
+    if (buildSecrets instanceof LandofileValidationError) return yield* buildSecrets;
     const sourceConflict = authoredSourceConflict({
       file: input.landofilePath ?? appRoot,
       serviceName: name,
@@ -366,6 +378,8 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
       plannedPort,
       keyValueEndpoint: resolution.keyValueEndpoint,
       ...(dotenv === undefined ? {} : { dotenv }),
+      ...(secretFiles.length === 0 ? {} : { secretFiles }),
+      ...(buildSecrets.length === 0 ? {} : { buildSecrets }),
       routes,
       extensions:
         buildConfigSources.length === 0
