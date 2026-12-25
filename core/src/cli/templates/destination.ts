@@ -130,6 +130,27 @@ type DestinationAttempt =
   | { readonly ok: true; readonly target: DestinationTarget }
   | { readonly ok: false; readonly occupied: boolean; readonly error: TemplateTargetError };
 
+/**
+ * The folder a check of a template plans against when its author names none: the default one, as if it
+ * were missing. What is there says nothing about the template, and can be the template itself.
+ */
+export const assumeDestination = Effect.fnUntraced(function* (
+  cwd: string,
+  fallback: string,
+  policy: DestinationTarget["policy"],
+): Effect.fn.Return<DestinationTarget, TemplateTargetError> {
+  const { root: parent, anchor } = yield* admitDestination(resolve(cwd), policy);
+  const root = resolve(parent, fallback);
+  return {
+    policy,
+    requested: resolve(cwd, fallback),
+    root,
+    occupancy: "missing",
+    identity: undefined,
+    anchor,
+  };
+});
+
 interface ResolveDestinationOptions {
   readonly fallback: string;
   readonly picking: boolean;

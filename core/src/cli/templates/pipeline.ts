@@ -28,6 +28,7 @@ import {
 import { unadmitted } from "./consent-evidence";
 import {
   type DestinationTarget,
+  assumeDestination,
   requireMcpDestination,
   resolveAddDestination,
   resolveDestination,
@@ -71,6 +72,7 @@ type DescribedQuestions = Effect.Success<ReturnType<typeof describeTemplateQuest
 
 interface Acquired {
   readonly [acquiredBrand]: true;
+  readonly operation: TemplateOperation;
   readonly commandId: TemplateCommandId;
   readonly caller: TemplateCaller;
   readonly cwd: string;
@@ -200,6 +202,7 @@ export const acquire = Effect.fnUntraced(function* (
   const questions = yield* describeTemplateQuestions(template);
   return {
     [acquiredBrand]: true as const,
+    operation: located.operation,
     commandId: located.commandId,
     caller: located.caller,
     cwd,
@@ -359,11 +362,14 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
       projectTarget,
     });
   } else {
-    projectTarget = yield* resolveDestination(cwd, input.destination ?? input.name, {
-      fallback: id,
-      picking: input.picked,
-      policy: capabilities.destination,
-    });
+    projectTarget =
+      acquired.operation === "validate" && input.destination === undefined
+        ? yield* assumeDestination(cwd, input.name ?? id, capabilities.destination)
+        : yield* resolveDestination(cwd, input.destination ?? input.name, {
+            fallback: id,
+            picking: input.picked,
+            policy: capabilities.destination,
+          });
     destinationTarget = projectTarget;
     project = yield* projectScopes(projectTarget);
   }

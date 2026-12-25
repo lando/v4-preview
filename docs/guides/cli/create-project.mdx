@@ -85,7 +85,7 @@ Set `mode: "0755"` on a rule in `starter/template.yml` to make its output execut
 
 An additive merge into the same output keeps its mode. Files without a matching mode use `0644` on POSIX. Windows accepts the same template syntax and cannot preserve the full POSIX permissions.
 
-If you're building an editor or validator for templates, use `TemplateSource` from `@lando/sdk/schema` to check the authored `template.yml`. It checks the declaration's shape. Use `lando templates:validate` to catch mistakes that require compiling the template, such as a merge assigned to an unknown step.
+If you're building an editor or validator for templates, use `TemplateSource` from `@lando/sdk/schema` to check the authored `template.yml`. It checks the declaration's shape. Use `lando templates:validate` to catch mistakes that require compiling the template, such as a merge assigned to an unknown step. Without a destination, it checks the template as a new project and ignores what is in the default folder, so you can run it from the folder that holds the template. With `--add`, it checks the template against your project instead.
 
 A merge path that names an undeclared answer fails validation even if its files step is disabled. If the error names `Merge 1 path`, check the path on the first entry under `merges` for a misspelled answer or value.
 
