@@ -126,7 +126,7 @@ test.each([
   [{ type: "tomcat" }, "environment"],
   [{ type: "varnish", backend: "peer" }, "command:"],
   ...["postgres", "mysql", "mariadb", "mongodb"].map(
-    (type) => [{ type, image: "example.test/db:custom" }, "catalog image"] as const,
+    (type) => [{ type, image: "example.test/db:custom" }, "official image"] as const,
   ),
 ] as const)("fails at extraArgs for unsupported %j", async (service, advice) => {
   const error = await Effect.runPromise(Effect.flip(plan({ ...service, extraArgs: ["--flag"] })));

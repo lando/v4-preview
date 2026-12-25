@@ -20,7 +20,7 @@ const configCapabilities: ProviderCapabilities = {
   ...TestRuntimeProvider.capabilities,
   composeProjectFields: { supported: ["configs"] },
   composeServiceFields: {
-    supported: ["configs", "secrets", "profiles", "labels"],
+    supported: ["configs", "profiles", "labels"],
   },
 };
 
@@ -142,13 +142,13 @@ describe("Compose config file identity", () => {
       expect(failure.issues).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
-            path: ["configs", "phpini"],
-            suggestion: expect.stringContaining("external configs"),
+            path: ["configs", "phpini", "external"],
+            suggestion: expect.stringContaining("Remove external"),
           }),
         ]),
       );
       expect(describeFailure(taggedErrorJson(failure)).issueLines.join("\n")).toContain(
-        "external configs are not supported",
+        "uses external: true, which Lando does not realize",
       );
     });
   });

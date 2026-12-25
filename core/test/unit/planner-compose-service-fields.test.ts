@@ -18,7 +18,7 @@ const composeServiceFieldCapabilities: ProviderCapabilities = {
     supported: [...(TestRuntimeProvider.capabilities.composeKnobs?.supported ?? []), "shm_size"],
   },
   composeServiceFields: {
-    supported: ["configs", "secrets", "profiles", "labels"],
+    supported: ["configs", "profiles", "labels"],
   },
 };
 
@@ -84,7 +84,6 @@ describe("Compose service field preservation", () => {
               "x-config": { strategy: "copy" },
             },
           ],
-          secrets: ["api-token"],
           profiles: ["dev"],
           "x-foo": nestedExtension,
         },
@@ -112,7 +111,6 @@ describe("Compose service field preservation", () => {
             "x-config": { strategy: "copy" },
           },
         ],
-        secrets: [{ source: "api-token" }],
         profiles: ["dev"],
         "x-foo": nestedExtension,
       };

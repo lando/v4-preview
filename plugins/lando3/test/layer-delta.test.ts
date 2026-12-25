@@ -335,3 +335,19 @@ describe("layer deltas", () => {
     ]);
   });
 });
+
+test("a changed config entry is written whole, because a higher layer replaces it", () => {
+  const plan = planLayerDeltas([
+    {
+      layer: "dist",
+      sourceIds: [],
+      desired: { configs: { a: { file: "./a", name: "x" }, b: { file: "./b" } } },
+    },
+    {
+      layer: "local",
+      sourceIds: [],
+      desired: { configs: { a: { file: "./a2", name: "x" }, b: { file: "./b" } } },
+    },
+  ]);
+  expect(plan.emitted[1]?.fragment).toEqual({ configs: { a: { file: "./a2", name: "x" } } });
+});

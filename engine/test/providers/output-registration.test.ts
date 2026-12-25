@@ -174,7 +174,7 @@ test.each(Object.entries(calls))("%s registers before its first output", async (
     readAppEnvironment: () =>
       Effect.sync(() => {
         reads++;
-        return [Redacted.make(canary)];
+        return [{ value: Redacted.make(canary) }];
       }),
   };
   await Effect.runPromise(

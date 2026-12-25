@@ -4,6 +4,8 @@ import { propertyNameRecordProjection } from "../schema/property-name-check.ts";
 
 type MergeNode = {
   rule?: LayerMergeRule;
+  /** A declared replace policy on an object; undeclared objects merge key by key. */
+  replacesRecord?: true;
   readonly properties: Map<string, MergeNode>;
   record?: MergeNode;
   item?: MergeNode;
@@ -110,6 +112,7 @@ const compile = (root: AST.AST): MergeNode => {
         break;
       }
       case "Objects":
+        if (rule?.kind === "replace") target.replacesRecord = true;
         for (const property of ast.propertySignatures) {
           if (typeof property.name !== "string") continue;
           const next = childNode(property.type, target.properties.get(property.name));
@@ -153,13 +156,16 @@ export const assertLayerMergeCompleteness = (root: Schema.Top): void => {
 };
 
 /** Read the compiled schema policy at a concrete property or array-item path. */
-export const layerMergeRuleAt = (root: Schema.Top, path: ReadonlyArray<string | number>): LayerMergeRule => {
+export const layerMergeRuleAt = (
+  root: Schema.Top,
+  path: ReadonlyArray<string | number>,
+): { readonly rule: LayerMergeRule; readonly replacesRecord: boolean } => {
   let current: MergeNode | undefined = compile(root.ast);
   for (const segment of path) {
     current =
       typeof segment === "number" ? current?.item : (current?.properties.get(segment) ?? current?.record);
   }
-  return current?.rule ?? replace;
+  return { rule: current?.rule ?? replace, replacesRecord: current?.replacesRecord === true };
 };
 
 /** List recursive collection paths for generated schema references. */

@@ -79,21 +79,56 @@ const contracts = {
   },
 } satisfies Record<string, ServiceDataVersion>;
 
-type Repository = keyof typeof contracts;
+export type Repository = keyof typeof contracts;
+
+const imageRepository = (image: string): string => canonicalImageReference(image).replace(/[:@][^/]*$/u, "");
+
+/** Whether a reference names Docker's official image of that repository, at any tag or digest. */
+export const isOfficialImage = (image: string, repository: Repository): boolean =>
+  imageRepository(image) === `docker.io/library/${repository}`;
+
+/** Images built on an official one that keep its entrypoint and default command. */
+const SAME_LAUNCHER_REPOSITORIES: Partial<Record<Repository, ReadonlyArray<string>>> = {
+  postgres: ["docker.io/pgvector/pgvector", "docker.io/postgis/postgis"],
+};
+
+/**
+ * Whether Lando knows how the service's image starts its server: the official image at any tag
+ * or digest, or one that keeps its launcher, as published or with script-only build steps on top.
+ */
+export const hasKnownLauncher = (
+  service: Pick<ServiceConfig, "build" | "image">,
+  repository: Repository,
+): boolean => {
+  if (service.build !== undefined && "context" in service.build) return false;
+  if (service.image === undefined) return true;
+  return (
+    isOfficialImage(service.image, repository) ||
+    SAME_LAUNCHER_REPOSITORIES[repository]?.includes(imageRepository(service.image)) === true
+  );
+};
+
+/** The tag of an official image, or `undefined` for another image or a digest. */
+const officialImageTag = (image: string, repository: Repository): string | undefined => {
+  const reference = canonicalImageReference(image);
+  if (!isOfficialImage(image, repository) || reference.includes("@")) return undefined;
+  return /:([^:@/]+)$/u.exec(reference)?.[1];
+};
 
 export const officialImageSeries = (
   image: string,
   repository: Repository,
   depth: number,
 ): string | undefined => {
-  const reference = canonicalImageReference(image);
-  if (reference.replace(/[:@][^/]*$/u, "") !== `docker.io/library/${repository}`) return undefined;
-  if (reference.includes("@")) return undefined;
-  const tag = /:([^:@/]+)$/u.exec(reference)?.[1];
+  const tag = officialImageTag(image, repository);
   const numericTag = /^(\d+(?:\.\d+)*)(?:-[\w.-]+)?$/u.exec(tag ?? "")?.[1];
   const parts = numericTag?.split(".");
   return parts !== undefined && parts.length >= depth ? parts.slice(0, depth).join(".") : undefined;
 };
+
+/** Whether an official MySQL tag, such as `lts` or `9`, leaves the series open. */
+const isMovingMysqlTag = (image: string): boolean =>
+  officialImageTag(image, "mysql") !== undefined && officialImageSeries(image, "mysql", 2) === undefined;
 
 export const databaseClientVersionMetadata = (
   repository: Repository,
@@ -104,6 +139,8 @@ export const databaseClientVersionMetadata = (
   const fromImage =
     service.image === undefined ? undefined : officialImageSeries(service.image, repository, depth);
   if (fromImage !== undefined) return { [DATABASE_CLIENT_VERSION_KEY]: fromImage };
+  if (repository === "mysql" && service.image !== undefined && isMovingMysqlTag(service.image))
+    return undefined;
   if (service.type === undefined) return undefined;
   const separator = service.type.indexOf(":");
   if (separator > 0) {
@@ -116,8 +153,7 @@ export const databaseClientVersionMetadata = (
 export const stockDatabaseImage = (service: ServiceConfig, image: string, repository: Repository) => {
   if (service.build !== undefined || service.command !== undefined || service.entrypoint !== undefined)
     return undefined;
-  const reference = canonicalImageReference(image);
-  return reference.replace(/[:@][^/]*$/u, "") === `docker.io/library/${repository}` ? reference : undefined;
+  return isOfficialImage(image, repository) ? canonicalImageReference(image) : undefined;
 };
 
 export const databaseVersionFeature = (

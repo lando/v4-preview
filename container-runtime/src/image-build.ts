@@ -3,12 +3,13 @@ import { type ArtifactBuildError, ProviderInternalError, ProviderUnavailableErro
 import { proxyVariables } from "@lando/sdk/network-trust";
 import type { ServicePlan } from "@lando/sdk/schema";
 import { isSecretEnvName } from "@lando/sdk/secrets";
-import type { ArtifactBuildRequest, ProviderArtifactRef } from "@lando/sdk/services";
+import type { ArtifactBuildRequest, ProviderArtifactRef, ResolvedBuildSecret } from "@lando/sdk/services";
 import { Effect } from "effect";
 
 import { type BuildContextEntry, packBuildContext, tarStream, tarText } from "./build-context.ts";
 import { type PreparedBuildStep, copyInstructions, prepareDerivedBuild } from "./image-build-ca.ts";
 import { type ContainerBuildOptions, requestContainerBuild } from "./image-build-http.ts";
+import { type BuildSecretUpload, prepareBuildSecrets, secretMounts } from "./image-build-secrets.ts";
 import { inspectInheritedImageUser, validateDockerfileUser } from "./image-build-user.ts";
 
 export { buildContextContentDigest, packBuildContext } from "./build-context.ts";
@@ -39,10 +40,14 @@ const validateDockerfileToken = (value: string, field: string, providerId: strin
       )
     : Effect.void;
 
-const runInstruction = (command: string | ReadonlyArray<string>, providerId: string) =>
+const runInstruction = (
+  command: string | ReadonlyArray<string>,
+  providerId: string,
+  mounts: ReadonlyArray<string>,
+) =>
   typeof command === "string"
     ? validateDockerfileToken(command, "Build step shell command", providerId).pipe(
-        Effect.as(`RUN ${command}`),
+        Effect.as(["RUN", ...mounts, command].join(" ")),
       )
     : Effect.forEach(
         command,
@@ -59,7 +64,7 @@ const runInstruction = (command: string | ReadonlyArray<string>, providerId: str
               )
             : Effect.void,
         { discard: true },
-      ).pipe(Effect.as(`RUN ${JSON.stringify(command)}`));
+      ).pipe(Effect.as(["RUN", ...mounts, JSON.stringify(command)].join(" ")));
 
 type DerivedDockerfileInput = {
   readonly providerId: string;
@@ -67,6 +72,7 @@ type DerivedDockerfileInput = {
   readonly steps: ReadonlyArray<PreparedBuildStep>;
   readonly inheritedUser: string;
   readonly finalUser: string;
+  readonly secrets: ReadonlyArray<ResolvedBuildSecret>;
 };
 
 const dockerfileForDerivedBuild = Effect.fnUntraced(function* (
@@ -81,7 +87,11 @@ const dockerfileForDerivedBuild = Effect.fnUntraced(function* (
       instructions.push(`USER ${target}`);
       active = target;
     }
-    instructions.push(...copyInstructions(step), yield* runInstruction(step.command, input.providerId));
+    const mounts = step.authored ? secretMounts(input.secrets) : [];
+    instructions.push(
+      ...copyInstructions(step),
+      yield* runInstruction(step.command, input.providerId, mounts),
+    );
     // An ARG reaches every later RUN without being saved in the image.
     for (const [name, value] of Object.entries(step.laterStepEnvironment)) {
       instructions.push(`ARG ${name}=${value}`);
@@ -127,7 +137,12 @@ const buildArgs = (input: ArtifactBuildRequest, derived: boolean): Readonly<Reco
   };
 };
 
-const buildPath = (input: ArtifactBuildRequest, tag: string | undefined, derived: boolean): `/${string}` => {
+const buildPath = (
+  input: ArtifactBuildRequest,
+  tag: string | undefined,
+  derived: boolean,
+  secrets?: BuildSecretUpload,
+): `/${string}` => {
   const params = new URLSearchParams();
   if (tag !== undefined) params.set("t", tag);
   if (!derived || tag !== undefined) params.set("labels", JSON.stringify(input.labels));
@@ -145,6 +160,11 @@ const buildPath = (input: ArtifactBuildRequest, tag: string | undefined, derived
   if (Object.keys(args).length > 0) params.set("buildargs", JSON.stringify(args));
   // Buildah keeps mounted stage containers after FROM-only, failed, or interrupted builds without forcerm.
   params.set("forcerm", "true");
+  if (secrets !== undefined) {
+    params.set("secrets", JSON.stringify(secrets.sources));
+    // Buildah's layer cache ignores secret content, so a cached layer could hold what another secret made.
+    params.set("nocache", "true");
+  }
   return `/build?${params.toString()}`;
 };
 
@@ -184,15 +204,20 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
     yield* validateDockerfileUser(service.user, "final service user", options.providerId);
   }
   const { steps, entries: derivedEntries } = yield* prepareDerivedBuild(service, options.providerId, input);
+  const secrets = yield* prepareBuildSecrets(service, input.secrets ?? [], options);
+  const stepSecrets = steps.some((step) => step.authored) ? secrets.upload : () => undefined;
   const needsInheritedUser = service.user !== undefined || steps.some((step) => step.user !== undefined);
   const tag = input.ref;
   let digest: string | undefined;
   // Ordinary build args are public and often short ("1", "22"); treating one as a secret would blank
   // every error that happens to contain it.
-  const secretValues =
-    artifact?.kind === "build" && artifact.args !== undefined
+  const secretValues = [
+    ...secrets.redaction.substring,
+    ...(artifact?.kind === "build" && artifact.args !== undefined
       ? Object.entries(artifact.args).flatMap(([name, value]) => (isSecretEnvName(name) ? [value] : []))
-      : [];
+      : []),
+  ];
+  const wholeTokenValues = secrets.redaction.wholeToken;
   // Proxy args carry userinfo the daemon may echo; a proxy under any other key is still a credential.
   const proxyUrls = [
     ...(artifact?.kind === "build" ? collectProxyUrls(artifact.args) : []),
@@ -213,17 +238,25 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
             "Re-run the command after checking provider logs; if it persists, report the internal provider error.",
         }),
     });
+    const upload = secrets.upload();
     const stdin =
-      artifact.specInline === undefined
+      artifact.specInline === undefined && upload === undefined
         ? packed.tar
         : tarStream([
-            ...packed.entries.filter((entry) => entry.name !== INLINE_DOCKERFILE_NAME),
-            {
-              kind: "file",
-              name: INLINE_DOCKERFILE_NAME,
-              mode: 0o644,
-              content: tarText(artifact.specInline),
-            },
+            ...packed.entries.filter(
+              (entry) => artifact.specInline === undefined || entry.name !== INLINE_DOCKERFILE_NAME,
+            ),
+            ...(artifact.specInline === undefined
+              ? []
+              : [
+                  {
+                    kind: "file" as const,
+                    name: INLINE_DOCKERFILE_NAME,
+                    mode: 0o644,
+                    content: tarText(artifact.specInline),
+                  },
+                ]),
+            ...(upload?.entries ?? []),
           ]);
     const baseTag = steps.length === 0 ? tag : undefined;
     const base = yield* requestContainerBuild({
@@ -231,10 +264,11 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
       ...streamOptions,
       options,
       ...outputOptions,
-      path: buildPath(input, baseTag, false),
+      path: buildPath(input, baseTag, false, upload),
       ...(baseTag === undefined ? {} : { tag: baseTag }),
       stdin,
       secretValues,
+      wholeTokenValues,
       proxyUrls,
     });
     digest = base.digest;
@@ -249,20 +283,24 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
         steps,
         inheritedUser,
         finalUser: service.user ?? inheritedUser,
+        secrets: input.secrets ?? [],
       });
+      const upload = stepSecrets();
       const entries: ReadonlyArray<BuildContextEntry> = [
         { kind: "file", name: "Dockerfile", mode: 0o644, content: tarText(dockerfile) },
         ...derivedEntries,
+        ...(upload?.entries ?? []),
       ];
       digest = (yield* requestContainerBuild({
         request,
         ...streamOptions,
         options,
         ...outputOptions,
-        path: buildPath(input, tag, true),
+        path: buildPath(input, tag, true, upload),
         tag,
         stdin: tarStream(entries),
         secretValues,
+        wholeTokenValues,
         proxyUrls,
       })).digest;
     }
@@ -276,6 +314,7 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
         steps: [],
         inheritedUser: "root",
         finalUser: "root",
+        secrets: [],
       });
       // FROM-only output lists every tag sharing the image, so it is not forwarded.
       const base = yield* requestContainerBuild({
@@ -287,6 +326,7 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
           { kind: "file", name: "Dockerfile", mode: 0o644, content: tarText(baseDockerfile) },
         ]),
         secretValues,
+        wholeTokenValues,
         proxyUrls,
       });
       baseRef = yield* requireBuildId(base, options.providerId);
@@ -300,20 +340,24 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
       steps,
       inheritedUser,
       finalUser: service.user ?? inheritedUser,
+      secrets: input.secrets ?? [],
     });
+    const upload = stepSecrets();
     const entries: ReadonlyArray<BuildContextEntry> = [
       { kind: "file", name: "Dockerfile", mode: 0o644, content: tarText(dockerfile) },
       ...derivedEntries,
+      ...(upload?.entries ?? []),
     ];
     digest = (yield* requestContainerBuild({
       request,
       ...streamOptions,
       options,
       ...outputOptions,
-      path: buildPath(input, tag, true),
+      path: buildPath(input, tag, true, upload),
       tag,
       stdin: tarStream(entries),
       secretValues,
+      wholeTokenValues,
       proxyUrls,
     })).digest;
   } else {

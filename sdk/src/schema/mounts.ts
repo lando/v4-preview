@@ -143,8 +143,8 @@ const inlineContentBytes = (content: string): number => new TextEncoder().encode
 
 /**
  * A read-only file Lando writes from planned text. Providers bind an immutable,
- * content-addressed private copy, which may be shared by every app with the
- * same content and mode, so a writable copy is unrepresentable.
+ * content-addressed private copy kept per app, provider, and container. Every
+ * start reuses that copy, so a writable one is unrepresentable.
  */
 export const InlineMountPlan = Schema.Struct({
   type: Schema.Literal("inline").annotate({ description: "Mount kind." }),

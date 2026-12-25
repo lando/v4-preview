@@ -5,6 +5,8 @@ import { podmanVolumeCreationLabels } from "@lando/container-runtime/podman/brin
 import { containerHelperTestOptions } from "@lando/container-runtime/testing/exec-supervision";
 import { allocateFreePort, withLiveDataRoot } from "@lando/container-runtime/testing/live-data-root";
 import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
+import * as EnvironmentValueResolverLayer from "@lando/engine/services/environment-value-resolver";
+import * as SecretStoreLayer from "@lando/engine/services/secret-store";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import {
   bringDown,
@@ -13,6 +15,7 @@ import {
   introspectProviderCapabilities,
   makePodmanApiClient,
 } from "@lando/provider-lando";
+import { RedactionService } from "@lando/redaction/service";
 import {
   ServiceName,
   landoServiceHomeStoreName as homeStoreName,
@@ -20,7 +23,8 @@ import {
   landoAuthoredNetworkName,
   landoServiceContainerName,
 } from "@lando/sdk/schema";
-import { Effect } from "effect";
+import { EnvironmentValueResolver } from "@lando/sdk/services";
+import { Effect, Layer } from "effect";
 import { assertServiceContainerRunning } from "./compose-fixture-container-state.ts";
 import {
   type ComposeFixtureId,
@@ -30,6 +34,10 @@ import {
 } from "./compose-fixture-plans.ts";
 
 const liveSocketPath = process.env.LANDO_TEST_PODMAN_SOCKET ?? "";
+const secretResolver = EnvironmentValueResolverLayer.layer.pipe(
+  Layer.provide(Layer.mergeAll(SecretStoreLayer.layer, RedactionService.layer)),
+);
+
 const field = (value: unknown, key: string): unknown =>
   typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined;
 
@@ -41,6 +49,7 @@ const arrayField = (value: unknown, key: string): readonly unknown[] => {
 interface LiveExpectation {
   readonly authoredNetworks?: Readonly<Record<string, readonly string[]>>;
   readonly statModes?: Readonly<Record<string, string>>;
+  readonly secretFiles?: Readonly<Record<string, string>>;
   readonly assertInspect?: (inspect: unknown, appRoot: string, publishedPort: number) => void;
 }
 
@@ -117,6 +126,10 @@ const liveExpectations: Readonly<Record<ComposeFixtureId, LiveExpectation>> = {
       expect(field(bind, "Source")).toBe(bindSource);
       expect(field(bind, "RW")).toBe(false);
     },
+  },
+  "simple-secretfile": {
+    statModes: { "/volumes/test_secret.txt": "444" },
+    secretFiles: { "/volumes/test_secret.txt": "fixture secret canary\n" },
   },
   "different-networks": {
     authoredNetworks: { entry: ["entrynetwork"], target: ["targetnetwork"] },
@@ -212,7 +225,16 @@ const runFixture = async (id: ComposeFixtureId): Promise<void> => {
       }
     }
     const helperOptions = await Effect.runPromise(containerHelperTestOptions(api));
-    await Effect.runPromise(bringUp(plan, { api, ...helperOptions }));
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const session = yield* (yield* EnvironmentValueResolver).openSession();
+        yield* bringUp(plan, {
+          api,
+          ...helperOptions,
+          resolveSecretFiles: (service) => session.resolveSecretFiles(plan, service),
+        });
+      }).pipe(Effect.scoped, Effect.provide(secretResolver)),
+    );
 
     const containerName = landoServiceContainerName(plan.slug, fixture.service);
     const response = await Effect.runPromise(
@@ -238,6 +260,18 @@ const runFixture = async (id: ComposeFixtureId): Promise<void> => {
         ),
       );
       expect(result).toMatchObject({ exitCode: 0, stdout: `${mode}\n` });
+    }
+    for (const [target, text] of Object.entries(expected.secretFiles ?? {})) {
+      const result = await Effect.runPromise(
+        exec(
+          plan,
+          { app: plan.id, service: ServiceName.make(fixture.service) },
+          { command: ["cat", target] },
+          { api, ...helperOptions },
+        ),
+      );
+      expect(result).toMatchObject({ exitCode: 0, stdout: text });
+      expect(response.body).not.toContain(text.trim());
     }
     for (const [service, keys] of Object.entries(expected.authoredNetworks ?? {})) {
       const response = await Effect.runPromise(

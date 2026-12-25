@@ -47,7 +47,6 @@ export const mergeComposeExtension = <S extends Pick<ServicePlan, "extensions">>
     startInterval === undefined &&
     !hasDependencyRestart &&
     service.configs === undefined &&
-    service.secrets === undefined &&
     service.profiles === undefined &&
     authoredExtensions.length === 0
   )
@@ -77,7 +76,6 @@ export const mergeComposeExtension = <S extends Pick<ServicePlan, "extensions">>
     compose.depends_on = dependsOn;
   }
   if (service.configs !== undefined) compose.configs = service.configs;
-  if (service.secrets !== undefined) compose.secrets = service.secrets;
   if (service.profiles !== undefined) compose.profiles = service.profiles;
   for (const [key, value] of authoredExtensions) compose[key] = value;
 

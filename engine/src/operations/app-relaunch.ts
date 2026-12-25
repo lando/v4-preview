@@ -37,6 +37,7 @@ export const haltAndRelaunchApp = Effect.fn("AppOperation.haltAndRelaunch")(func
 
   const certificates =
     admitted.dataUpgrades.length === 0 ? undefined : (yield* prepareServiceCertificates(plan)).certificates;
+  yield* admitted.secrets.prepare;
   const { result: halted } = yield* haltAppRuntime(
     target,
     admitted.prepareUpgrade.pipe(Effect.andThen(markStartMutation(plan))),

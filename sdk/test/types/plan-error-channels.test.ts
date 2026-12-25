@@ -124,6 +124,7 @@ type LegacyAppPlannerChannel =
   | ConfigExpressionError;
 
 type LegacyBuildChannel =
+  | HostApprovalRequiredError
   | EventError
   | NoProviderInstalledError
   | ProviderConfigError
@@ -567,14 +568,20 @@ describe("SDK named error channels", () => {
     expect(assertType<Equal<AppPlannerError, LegacyAppPlannerChannel>>(true)).toBe(true);
   });
 
-  test("BuildError composes event and provider failures", () => {
-    expect(assertType<Equal<BuildError, EventError | ProviderSelectionError | ProviderError>>(true)).toBe(
-      true,
-    );
+  test("BuildError composes event, approval, and provider failures", () => {
+    expect(
+      assertType<
+        Equal<BuildError, EventError | HostApprovalRequiredError | ProviderSelectionError | ProviderError>
+      >(true),
+    ).toBe(true);
   });
 
   test("BuildAppError adds only build-phase failures", () => {
-    expect(assertType<Equal<BuildAppError, BuildError | BuildPhaseFailedError>>(true)).toBe(true);
+    expect(
+      assertType<
+        Equal<BuildAppError, EventError | ProviderSelectionError | ProviderError | BuildPhaseFailedError>
+      >(true),
+    ).toBe(true);
   });
 
   test("AppPlanResolutionError composes the three resolution channels", () => {

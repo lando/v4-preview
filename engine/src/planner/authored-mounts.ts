@@ -229,7 +229,7 @@ export const validateAuthoredMounts = (
       path: ["services", context.serviceName, "appMount"],
     });
   for (const [index, entry] of (normalized.mounts ?? []).entries())
-    if (typeof entry === "object")
+    if (typeof entry === "object" && entry.type !== "inline")
       binds.push({
         target: entry.target,
         excludes: entry.excludes ?? [],

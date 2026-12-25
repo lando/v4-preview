@@ -247,6 +247,8 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
     environmentResolver: {
       openSession: () =>
         Effect.succeed({
+          resolveSecretFiles: () => Effect.succeed([]),
+          resolveBuildSecrets: () => Effect.succeed([]),
           resolveEnvironment: (environment) =>
             Effect.sync(() =>
               Object.fromEntries(

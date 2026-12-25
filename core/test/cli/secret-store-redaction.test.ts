@@ -83,7 +83,7 @@ test.each([
     const provider: RuntimeProviderShape = {
       ...TestRuntimeProvider,
       logs: () => Stream.make({ service: ServiceName.make("web"), stream: "stdout", line: value }),
-      readAppEnvironment: () => Effect.succeed(applied.map((value) => Redacted.make(value))),
+      readAppEnvironment: () => Effect.succeed(applied.map((value) => ({ value: Redacted.make(value) }))),
       execStream: () =>
         Stream.make(
           { kind: "stdout" as const, chunk: new TextEncoder().encode(value.slice(0, 9)) },
