@@ -220,6 +220,7 @@ events:
     "    echo {{ flags.to }}",
     HERE,
     ...inputs,
+    "  Approving this also lets you run `lando deploy` yourself, from any folder.",
   ]);
   expect(items["events.post-start.1"]).toEqual([
     "Run this Lando command after the app starts",
@@ -240,12 +241,14 @@ events:
     "  A step runs before `lando deploy`:",
     "    echo hook",
     "  in the app's folder",
+    "  Approving this also lets you run `lando deploy` yourself, from any folder.",
   ]);
   expect(items["events.post-start.2"]).toEqual([
     "Run this Lando command after the app starts",
     "    app:seed",
     "  It runs the script behind `lando seed` in .lando/scripts.",
     "  A change to that script asks again.",
+    "  Approving this also lets you run `lando seed` yourself, from any folder.",
   ]);
   expect(items["events.post-start.3"]).toEqual([
     "Run this Lando command after the app starts",

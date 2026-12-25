@@ -351,13 +351,17 @@ export type ReachedText = (text: ApprovalText) => Lines;
 export const reachedHostCode = (
   step: Parameters<typeof eventStepHostSites>[0],
   targets: EventHostTargets,
-  sites: InvocationProgram,
+  shownSites: InvocationProgram,
   own: InvocationProgram = [],
 ): ReachedText => {
   const start =
     typeof step !== "string" && "command" in step && step.command !== undefined ? "app" : "caller";
-  return (text) =>
-    eventStepHostSites(step, targets, own).flatMap((site): Lines => {
+  return (text) => {
+    const sites = eventStepHostSites(step, targets, own);
+    const commands = sites.flatMap((site) =>
+      site.kind === "task" ? [site.name] : site.kind === "script" ? [site.id.replace(/^app:/u, "")] : [],
+    );
+    const lines = sites.flatMap((site): Lines => {
       switch (site.kind) {
         case "step":
         case "file":
@@ -369,12 +373,13 @@ export const reachedHostCode = (
           ];
         case "task": {
           const task = targets.tasks[site.name];
-          return task === undefined
-            ? []
-            : taskLines(text, site.name, task, sitesUnder(sites, ["tooling", site.name]), start);
+          if (task === undefined) return [];
+          return text.repeats?.(JSON.stringify([start, site.name])) === true
+            ? [`  The task ${text.quoted(site.name)} runs the same as above.`]
+            : taskLines(text, site.name, task, sitesUnder(shownSites, ["tooling", site.name]), start);
         }
         case "event": {
-          const hook = sitesUnder(sites, ["events", site.event, site.index]);
+          const hook = sitesUnder(shownSites, ["events", site.event, site.index]);
           return [
             `  A step runs ${stepHeadline(text, site.step, hook, phase(text, site.event))}:`,
             ...stepLines(text, site.step, hook, start),
@@ -384,6 +389,13 @@ export const reachedHostCode = (
           return site satisfies never;
       }
     });
+    return commands.length === 0
+      ? lines
+      : [
+          ...lines,
+          `  Approving this also lets you run ${commands.map((name) => `\`lando ${text.quoted(name)}\``).join(" and ")} yourself, from any folder.`,
+        ];
+  };
 };
 
 export const eventStepDetail = (

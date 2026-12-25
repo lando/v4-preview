@@ -426,7 +426,7 @@ events:
     await trust();
     const paths = (await listed()).map(({ path }) => path);
     expect(
-      paths.map((path) => (path[0] === "events" ? ["event", ...path.slice(1)] : path.slice(0, 2)).join(":")),
+      paths.map((path) => (path[0] === "events" ? ["event", path[1]] : path.slice(0, 2)).join(":")),
     ).toEqual(await scopes());
     expect(paths).toEqual(
       expect.arrayContaining([

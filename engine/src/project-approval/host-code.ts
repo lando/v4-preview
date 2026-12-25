@@ -152,10 +152,10 @@ export const eventGrant = (
   const outside = stepOutsidePaths(declared, targets.outsideFiles);
   const [first, ...rest] = outside;
   return {
-    scope: `event:${event}:${index}`,
+    // Without its place in the list, so that adding or moving a step does not ask about the others.
+    scope: `event:${event}`,
     digest: coveredContentDigest("event-command", [
       event,
-      index,
       declared,
       ...literalTargets(declared, targets.outsideFiles).map((place) => place.outside),
       ...coveredCaptures(own),
@@ -189,6 +189,9 @@ const stepOutsidePaths = (step: unknown, outsideFiles: OutsideFiles): readonly O
       : outsideApproval(named.path, outsideFiles.get(eventPathKey(named))),
   );
 
+/** `at` is where the composed document has it, when its items name another file or place. */
+type HostCodeGrant = ApprovalGrant & { readonly at: ValidationIssuePath };
+
 /**
  * Every tooling and event approval a composed document needs before its host code runs. An entry that
  * cannot be decoded, or whose target a template picks, needs one too. Script content and host exposure
@@ -209,7 +212,7 @@ export const projectHostCodeGrants = (input: {
   readonly outsideFiles: OutsideFiles;
   /** Without them, an `app:<name>` that no task or script claims may be a plugin's, so it gets a grant. */
   readonly pluginCommands?: ReadonlySet<string> | undefined;
-}): readonly ApprovalGrant[] => {
+}): readonly HostCodeGrant[] => {
   const { value, sites, originAt, provenance } = input.document;
   const locate: LocateHostCode = (path) => {
     const planned = originAt?.(path);
@@ -223,29 +226,37 @@ export const projectHostCodeGrants = (input: {
     sites,
   });
   const code = { targets, shownSites: [...input.document.environmentSites, ...sites], locate };
+  const placed = (at: ValidationIssuePath, grant: ApprovalGrant | undefined): readonly HostCodeGrant[] =>
+    grant === undefined ? [] : [{ ...grant, at }];
   return [
-    ...tooling.map(({ name, entry, task }): ApprovalGrant | undefined =>
-      task === undefined
-        ? {
-            ...toolingContent(name, entry, sitesUnder(sites, ["tooling", name])),
-            items: [
-              {
-                kind: "tooling-command",
-                ...locate(["tooling", name]),
-                describe: (text) => toolingEntryDetail(text, name, entry),
-              },
-            ],
-          }
-        : taskGrant(code, name, task),
+    ...tooling.flatMap(({ name, entry, task }) =>
+      placed(
+        ["tooling", name],
+        task === undefined
+          ? {
+              ...toolingContent(name, entry, sitesUnder(sites, ["tooling", name])),
+              items: [
+                {
+                  kind: "tooling-command",
+                  ...locate(["tooling", name]),
+                  describe: (text) => toolingEntryDetail(text, name, entry),
+                },
+              ],
+            }
+          : taskGrant(code, name, task),
+      ),
     ),
-    ...events.map(({ event, index, entry, step }) =>
-      step !== undefined &&
-      (isInactiveEventStep(step) ||
-        eventStepHostReach(step, targets, sitesUnder(sites, ["events", event, index])) === undefined)
-        ? undefined
-        : eventGrant(code, event, index, step, step ?? entry),
+    ...events.flatMap(({ event, index, entry, step }) =>
+      placed(
+        ["events", event, index],
+        step !== undefined &&
+          (isInactiveEventStep(step) ||
+            eventStepHostReach(step, targets, sitesUnder(sites, ["events", event, index])) === undefined)
+          ? undefined
+          : eventGrant(code, event, index, step, step ?? entry),
+      ),
     ),
-  ].filter((grant) => grant !== undefined);
+  ];
 };
 
 /** A request for grants of the project at `appRoot`, which has to stay where it is. */
@@ -263,13 +274,11 @@ export const projectRequest = Effect.fnUntraced(function* (
 const RESOLVE_THEN_TRUST =
   "Run `lando app:config:lint`, fix the errors it lists, then run `lando app:trust` again.";
 
-/** Whether an unresolved path is part of what `scope` covers. Every task inherits from `toolingDefaults`. */
-const coversPath = (scope: string, [section, name, index]: ValidationIssuePath): boolean =>
-  section === "events"
-    ? scope === `event:${name}:${index}`
-    : section === "tooling"
-      ? scope === `tooling:${name}`
-      : section === "toolingDefaults" && scope.startsWith("tooling:");
+/** Whether an unresolved path is part of the declaration at `at`. Every task inherits from `toolingDefaults`. */
+const coversPath = (at: ValidationIssuePath, path: ValidationIssuePath): boolean =>
+  path[0] === "toolingDefaults"
+    ? at[0] === "tooling"
+    : at.every((part, index) => String(part) === String(path[index]));
 
 /**
  * Approve everything a run of the project will ask for, and return it. Host code whose content cannot be resolved is refused by name, and
@@ -292,7 +301,7 @@ export const admitProjectHostCode = Effect.fnUntraced(function* (landofile: Load
   });
   if (unresolved !== undefined) {
     const [first, ...rest] = grants
-      .filter(({ scope }) => unresolved.paths.some((path) => coversPath(scope, path)))
+      .filter(({ at }) => unresolved.paths.some((path) => coversPath(at, path)))
       .flatMap(({ items }) => items);
     if (first !== undefined)
       return yield* new HostApprovalRequiredError({

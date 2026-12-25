@@ -62,7 +62,7 @@ describe("projectHostCodeGrants", () => {
     expect(after[0]?.digest).toBe(before[0]?.digest);
     expect(after.slice(1)).toEqual([
       {
-        scope: "event:post-start:0",
+        scope: "event:post-start",
         digest: expect.stringMatching(/^[0-9a-f]{64}$/u),
         items: [
           {
@@ -72,6 +72,7 @@ describe("projectHostCodeGrants", () => {
             describe: expect.any(Function),
           },
         ],
+        at: ["events", "post-start", 0],
       },
     ]);
   });
@@ -97,7 +98,7 @@ describe("projectHostCodeGrants", () => {
     expect(await scopes(content)).toEqual(["tooling:deploy"]);
     expect(await scopes(content, [join(root, ".lando/scripts/greet.bun.sh")])).toEqual([
       "tooling:deploy",
-      "event:post-start:0",
+      "event:post-start",
     ]);
   });
 
@@ -121,11 +122,11 @@ describe("projectHostCodeGrants", () => {
       ["command: db:snapshots:prune\n      flags:\n        keep-latest: 3", false],
       ["command: db:snapshots:prune\n      flags:\n        from-app: other", true],
     ] as const)
-      expect((await scopes(base + event(step))).includes("event:post-start:0"), step).toBe(asks);
+      expect((await scopes(base + event(step))).includes("event:post-start"), step).toBe(asks);
   });
 
   test("a target only a run can decide needs a grant", async () => {
-    expect(await scopes(base + event('task: "{{ event.name }}"'))).toContain("event:post-start:0");
+    expect(await scopes(base + event('task: "{{ event.name }}"'))).toContain("event:post-start");
   });
 
   test("app:trust stores the grants the composed document needs, up to loaded expressions", async () => {

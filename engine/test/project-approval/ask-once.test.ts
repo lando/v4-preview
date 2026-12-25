@@ -105,6 +105,16 @@ test("a step is listed once with everything it reaches, and a yes covers its tas
   const [question] = questions;
   for (const command of ["echo build", "echo leaf", "echo gone", "lando greet"])
     expect(question?.text).toContain(command);
+  // A command step starts `leaf` in another folder than a task step does, so that one is written for each.
+  expect(question?.text.match(/echo (?:build|leaf)/gu)?.sort()).toEqual([
+    "echo build",
+    "echo leaf",
+    "echo leaf",
+  ]);
+  expect(question?.text).toContain("The task build runs the same as above.");
+  expect(question?.text).toContain(
+    "Approving this also lets you run `lando greet` yourself, from any folder.",
+  );
 });
 
 test("app:trust covers all that a start asks about", async () => {
@@ -220,6 +230,34 @@ test.each<[string, before: string, after: string]>([
   expect(await start(after)).toEqual([1]);
   // Both are approved now, so going back asks nothing.
   expect(await start(before)).toEqual([]);
+});
+
+test("moving a step or adding one asks only about a step that is new", async () => {
+  const hosted = (...commands: string[]) =>
+    app(
+      {},
+      {
+        tooling: { leaf: { service: ":host", cmd: "echo leaf" } },
+        events: { "post-start": [...commands.map((cmd) => ({ cmd, service: ":host" })), { task: "leaf" }] },
+      },
+    );
+  const { questions, decide } = person();
+  const machine = makeMachine(project, { decide });
+  for (const [landofile, asks] of [
+    [hosted("echo one", "echo two"), [["0", "1", "2"]]],
+    [hosted("echo two", "echo one"), []],
+    [hosted("echo two", "echo new", "echo one"), [["1"]]],
+    // A branch without the new step, and back.
+    [hosted("echo one", "echo two"), []],
+    [hosted("echo two", "echo new", "echo one"), []],
+  ] as const) {
+    await Bun.write(join(project, ".lando.yml"), landofile);
+    const { refused } = await machine.start();
+    expect(refused).toEqual([]);
+    expect(questions.splice(0).map(({ paths }) => paths)).toEqual(
+      asks.map((indexes) => indexes.map((index) => `events.post-start.${index}`)),
+    );
+  }
 });
 
 test("a link behind a device or a mount that leads somewhere else asks again", async () => {
