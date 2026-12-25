@@ -306,14 +306,13 @@ export const projectApprovalLayer = (
  * Operations ask once at their start, for everything they can reach. Everywhere else is a `"check"`,
  * which refuses what is not approved, even with `--trust-project`.
  */
-export const requireApprovals: RequireApprovals = (request, mode) =>
-  Effect.gen(function* () {
-    if (request.grants.length === 0) return;
-    const require = yield* ProjectApprovals;
-    if (require !== undefined) return yield* require(request, mode);
-    const report = yield* reportApprovals;
-    return yield* missingProjectApproval(
-      request.canonicalRoot,
-      report(itemsOf(request.grants.flatMap(reachedBy))),
-    );
-  });
+export const requireApprovals: RequireApprovals = Effect.fnUntraced(function* (request, mode) {
+  if (request.grants.length === 0) return;
+  const require = yield* ProjectApprovals;
+  if (require !== undefined) return yield* require(request, mode);
+  const report = yield* reportApprovals;
+  return yield* missingProjectApproval(
+    request.canonicalRoot,
+    report(itemsOf(request.grants.flatMap(reachedBy))),
+  );
+});
