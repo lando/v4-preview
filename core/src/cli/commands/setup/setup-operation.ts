@@ -225,7 +225,9 @@ export const runSetupOperation: (
     yield* applyLandoRootsPrivacy(hostChanges.applier, rootPrivacy, recorder);
   }
 
-  yield* saveNetworkAnswers.pipe(Effect.tapError((cause) => recorder.recordFailure("network", cause)));
+  const savedNetwork = yield* saveNetworkAnswers.pipe(
+    Effect.tapError((cause) => recorder.recordFailure("network", cause)),
+  );
 
   yield* runProviderSetupStep({
     input,
@@ -295,7 +297,7 @@ export const runSetupOperation: (
   }
 
   const caInheritConfigured =
-    resolveServiceInherit(globalConfig.serviceDefaults).tlsCa && network.tls.ca.loadedCerts.length > 0;
+    resolveServiceInherit(globalConfig.serviceDefaults).tlsCa && savedNetwork.tls.ca.loadedCerts.length > 0;
 
   return {
     dryRun: false,

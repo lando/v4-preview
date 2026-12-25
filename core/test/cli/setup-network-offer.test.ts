@@ -284,7 +284,7 @@ describe("setup on a network that re-signs HTTPS", () => {
       behindInterceptor({ configLayer: "tls:\n  ca:\n    certs: []\n", flags: { yes: true } }),
     );
 
-    expect(result.exit._tag).toBe("Success");
+    expect(result.exit).toMatchObject({ _tag: "Success", value: { caInheritConfigured: false } });
     expect(result.config.tls?.ca?.certs).toEqual([]);
     expect(result.warnings).toMatchObject([
       {

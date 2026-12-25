@@ -98,6 +98,7 @@ const narrate = Effect.fnUntraced(function* (body: string) {
     .pipe(Effect.ignore);
 });
 
+/** Returns whether later commands will use the saved certificate authority. */
 const saveCa = Effect.fnUntraced(function* (ca: InterceptingCa, path: string) {
   yield* Effect.tryPromise({
     try: () => writeFileAtomicViaRename(path, ca.pem, { mode: 0o644 }),
@@ -124,7 +125,8 @@ const saveCa = Effect.fnUntraced(function* (ca: InterceptingCa, path: string) {
     Effect.updateService(GlobalConfigSources, ({ coldConfig: _stale, ...sources }) => sources),
   );
   if ("value" in resolved && Array.isArray(resolved.value) && resolved.value.includes(path)) {
-    return yield* narrate(`Your apps and image builds will trust "${ca.name}" (${path}).`);
+    yield* narrate(`Your apps and image builds will trust "${ca.name}" (${path}).`);
+    return true;
   }
   yield* publishCommandWarnings([
     {
@@ -132,6 +134,7 @@ const saveCa = Effect.fnUntraced(function* (ca: InterceptingCa, path: string) {
       remediation: `Another config file replaces ${CA_CERTS_KEY} from config.yml. Add ${path} to the list in that file.`,
     },
   ]);
+  return false;
 });
 
 const saveProxy = Effect.fnUntraced(function* (address: string, inherit: boolean) {
@@ -159,7 +162,10 @@ const withCa = (
   },
 });
 
-/** Asks about each finding. Returns the config and network for later steps, and the effect that saves the answers. */
+/**
+ * Asks about each finding. Returns the config and network for later steps, and the effect that saves
+ * the answers and returns the network that later commands will resolve.
+ */
 export const offerNetworkToContainers = Effect.fn("SetupCommand.offerNetworkToContainers")(function* ({
   input,
   globalConfig,
@@ -215,6 +221,7 @@ export const offerNetworkToContainers = Effect.fn("SetupCommand.offerNetworkToCo
     ca !== undefined && caAnswer === "yes"
       ? { ca, path: networkCaCertificatePath(userConfRoot, ca.fingerprint.slice(0, 16)) }
       : undefined;
+  const settledNetwork = accepted === undefined ? network : withCa(network, accepted.path, accepted.ca.pem);
   return {
     globalConfig: {
       ...globalConfig,
@@ -237,12 +244,13 @@ export const offerNetworkToContainers = Effect.fn("SetupCommand.offerNetworkToCo
             },
           }),
     } satisfies GlobalConfig,
-    network: accepted === undefined ? network : withCa(network, accepted.path, accepted.ca.pem),
+    network: settledNetwork,
     save: Effect.gen(function* () {
-      if (accepted !== undefined) yield* saveCa(accepted.ca, accepted.path);
+      const caApplies = accepted === undefined || (yield* saveCa(accepted.ca, accepted.path));
       // Saving a no as well keeps the next setup from asking again.
       if (proxy !== undefined && proxyAnswer !== "unasked")
         yield* saveProxy(proxy.address, proxyAnswer === "yes");
+      return caApplies ? settledNetwork : network;
     }),
   };
 });
