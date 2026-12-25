@@ -404,6 +404,15 @@ test.each([
     says: { reason: "option", kind: "flag", field: "level", remediation: "level takes one of: short, full." },
   },
   {
+    argv: ["--level=shrt", "dev"],
+    says: {
+      reason: "option",
+      kind: "flag",
+      field: "level",
+      remediation: 'Did you mean "short"? level takes one of: short, full.',
+    },
+  },
+  {
     argv: ["--level"],
     says: { reason: "type", kind: "flag", field: "level", remediation: "level takes one of: short, full." },
   },

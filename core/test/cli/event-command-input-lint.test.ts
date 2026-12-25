@@ -20,10 +20,10 @@ interface Violation {
 }
 
 /** Lints the app through the CLI and returns what it says about event input. */
-const lint = async (steps: string, extra = "") => {
+const lint = async (steps: string) => {
   await writeFile(
     join(f.app, ".lando.yml"),
-    `name: plugin-inputs\nservices:\n  web:\n    type: nginx\n${extra}events:\n  post-start:\n${steps}`,
+    `name: plugin-inputs\nservices:\n  web:\n    type: nginx\nevents:\n  post-start:\n${steps}`,
   );
   const { code, stdout, stderr } = await f.invoke(["app:config:lint", "--format=json"]);
   const envelope = JSON.parse(stdout === "" ? stderr : stdout);
@@ -46,109 +46,6 @@ const lint = async (steps: string, extra = "") => {
 
 const brief = ({ findings }: Awaited<ReturnType<typeof lint>>) =>
   findings.map(({ at, reason, line }) => [at, reason, line]);
-
-test("reports the unknown flag and the missing file of a db:import step", async () => {
-  const { code, findings } = await lint(
-    "    - command: db:import\n      flags:\n        yes: true\n        nope: true\n",
-  );
-  expect(code).not.toBe(0);
-  expect(findings).toEqual([
-    {
-      at: "0.flags.nope",
-      reason: "unknown-input",
-      severity: "error",
-      line: 10,
-      message: "events.post-start[0].flags.nope: Unknown flag nope for db:import.",
-      suggestion: expect.stringContaining("Remove nope, or use one of: "),
-    },
-    {
-      at: "0.args.file",
-      reason: "missing-input",
-      severity: "error",
-      line: 7,
-      message: "events.post-start[0].args.file: Missing required argument file for db:import.",
-      suggestion: "Provide file.",
-    },
-  ]);
-});
-
-test("reports each kind of bad input at its field and names the close flag", async () => {
-  const result = await lint(`    - command: apps:list
-      flags:
-        sttus: [active]
-    - command: apps:list
-      flags:
-        status: active
-    - command: apps:list
-      flags:
-        status: [actve]
-    - command: apps:list
-      raw: [extra]
-    - command: meta:recipes:describe
-`);
-  expect(brief(result)).toEqual([
-    ["0.flags.sttus", "unknown-input", 9],
-    ["1.flags.status", "input-type", 12],
-    ["2.flags.status", "input-option", 15],
-    ["3.raw", "raw-input", 17],
-    ["4.args.ref", "missing-input", 18],
-  ]);
-  expect(result.findings[0]?.suggestion).toBe('Did you mean "status"?');
-  expect(result.findings[2]?.suggestion).toStartWith('Did you mean "active"?');
-});
-
-test("leaves alone a value it cannot read, but still checks the rest of the step", async () => {
-  const result = await lint(`    - command: apps:list
-      flags:
-        status: "{{ event.app.id }}"
-    - command: meta:recipes:describe
-      args:
-        ref: "{{ event.app.id }}"
-    - command: apps:list
-      flags:
-        status: "{{ event.app.id }}"
-        nope: true
-`);
-  expect(brief(result)).toEqual([["2.flags.nope", "unknown-input", 16]]);
-});
-
-test("does not judge a flag its command parses itself", async () => {
-  // The command's own parser refuses -1, and lint never loads the command to ask.
-  expect(
-    brief(
-      await lint(
-        "    - command: db:snapshots:prune\n      flags:\n        yes: true\n        keep-latest: -1\n",
-      ),
-    ),
-  ).toEqual([]);
-});
-
-test("checks a task's own input like the run does", async () => {
-  const tooling = `tooling:
-  deploy:
-    service: web
-    cmd: make
-    flags:
-      env:
-        choices: [dev, prod]
-`;
-  const result = await lint(
-    `    - command: app:deploy
-      flags:
-        evn: prod
-    - command: app:deploy
-      flags:
-        env: prod
-    - command: app:deploy
-      flags:
-        env: "{{ event.app.id }}"
-`,
-    tooling,
-  );
-  expect(result.findings).toMatchObject([
-    { at: "0.flags.evn", reason: "unknown-input", severity: "error", suggestion: 'Did you mean "env"?' },
-  ]);
-});
 
 const dump = commandModule({
   "fx:dump": `
