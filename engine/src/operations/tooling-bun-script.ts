@@ -1,6 +1,6 @@
+import { writeApproval } from "@lando/landofile/approval-text";
 import type { DiscoveredBunShellScript } from "@lando/landofile/bun-sh-discovery";
 import { resolveBunShellScript } from "@lando/landofile/bun-sh-script";
-
 import type { ToolingResult } from "@lando/sdk/app";
 import {
   type ShellExecError,
@@ -89,7 +89,7 @@ const executePreparedBunShellScript = Effect.fnUntraced(function* (
   const authorize = yield* readApprovedProjectScript;
   const decide = options.hostIo === "terminal" ? confirmProjectHostApproval : undefined;
   if (authorize === undefined) {
-    return yield* missingProjectApproval(appRoot, [scriptApproval(script.path)]);
+    return yield* missingProjectApproval(appRoot, [writeApproval(scriptApproval(script.path))]);
   }
   const staged = yield* stageApprovedProjectScript(
     appRoot,

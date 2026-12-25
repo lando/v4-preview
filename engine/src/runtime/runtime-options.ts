@@ -97,8 +97,9 @@ export const resolveRuntimeLogging = (
 };
 
 /**
- * Decides on what a project asks to use. Each item's `detail` is the project's own text, whole and
- * unmasked, so it can hold secrets and control characters: escape it before you show it.
+ * Decides on what a project asks to use. Each item's `detail` is ready to show: control characters are
+ * written out, and only the secret values of the user's own environment are masked. It can still hold a
+ * secret that the project itself contains, so don't log it.
  */
 export type HostProjectApproval = (
   request: Pick<HostApprovalRequiredError, "appRoot" | "items">,

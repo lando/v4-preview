@@ -1,11 +1,10 @@
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
-import { typeScriptApproval } from "@lando/landofile/approval-text";
+import { type PendingApproval, typeScriptApproval } from "@lando/landofile/approval-text";
 import { attributeLintIssue } from "@lando/landofile/lint";
 import { provenanceOf } from "@lando/landofile/provenance";
 import { mapFailures } from "@lando/sdk/command-result";
 import {
-  type HostApprovalRequest,
   HostApprovalRequiredError,
   type LandofileValidationError,
   type StateStoreError,
@@ -42,7 +41,7 @@ import {
 } from "./exposure-facts.ts";
 import { readinessDetail } from "./exposure-text.ts";
 import { managedGlobalRootPin } from "./global-defaults.ts";
-import { lintMessages } from "./masking.ts";
+import { lintMessages, reportApprovals } from "./masking.ts";
 import { rememberReviewedSecretFiles } from "./reviewed-secret-files.ts";
 import { ScratchForkApproval, reportAtSource } from "./scratch-fork.ts";
 import { PendingProjectApprovals, makeHostApprovalStore } from "./store.ts";
@@ -151,12 +150,13 @@ const approveExposures = Effect.fnUntraced(function* (
   }
   yield* verifyRoot;
   const locations = [exposureItem(first), ...remaining.map(exposureItem)] as const;
-  if (stateStore === undefined) return yield* missingProjectApproval(root, locations);
+  if (stateStore === undefined)
+    return yield* missingProjectApproval(root, (yield* reportApprovals)(locations));
   const [unresolved, ...otherUnresolved] = items.filter((item) => item.unresolved === true);
   if (unresolved !== undefined)
     return yield* new HostApprovalRequiredError({
       appRoot: root,
-      items: [exposureItem(unresolved), ...otherUnresolved.map(exposureItem)],
+      items: (yield* reportApprovals)([exposureItem(unresolved), ...otherUnresolved.map(exposureItem)]),
       message: "Lando can't tell what the listed settings allow, so nobody can approve them.",
       remediation:
         "Give each listed setting a plain value that Lando supports, in the service that uses it, then run the command again.",
@@ -281,8 +281,9 @@ export const recheckProjectExposure = Effect.fnUntraced(function* (plan: AppPlan
   }
   const services = Object.entries(plan.services);
   const [security, ...otherSecurity] = effectiveComposeSecurity(plan, file);
+  const report = yield* reportApprovals;
   if (security !== undefined)
-    return yield* refused(plan.root, [exposureItem(security), ...otherSecurity.map(exposureItem)]);
+    return yield* refused(plan.root, report([exposureItem(security), ...otherSecurity.map(exposureItem)]));
   for (const [name, service] of services) {
     const probe = effectiveReadiness(service);
     if (
@@ -290,14 +291,17 @@ export const recheckProjectExposure = Effect.fnUntraced(function* (plan: AppPlan
       probe.executionTarget === "host" &&
       (service.readiness === undefined || service.readinessSource !== "contributed")
     ) {
-      return yield* refused(plan.root, [
-        {
-          kind: "readiness-command",
-          file,
-          path: ["services", name, service.readiness === undefined ? "healthcheck" : "readiness"],
-          detail: readinessDetail(name, probe.command),
-        },
-      ]);
+      return yield* refused(
+        plan.root,
+        report([
+          {
+            kind: "readiness-command",
+            file,
+            path: ["services", name, service.readiness === undefined ? "healthcheck" : "readiness"],
+            describe: (text) => readinessDetail(text, name, probe.command),
+          },
+        ]),
+      );
     }
   }
   const hasReviewedSources = services.some(
@@ -319,11 +323,12 @@ export const recheckProjectExposure = Effect.fnUntraced(function* (plan: AppPlan
   const [first, ...rest] = yield* collectBindExposures({ plan }, [root], file).pipe(
     Effect.catchTag("LandofileValidationError", (error) => Effect.fail(landofileInvalid(root, file, error))),
   );
-  if (first !== undefined) return yield* refused(root, [exposureItem(first), ...rest.map(exposureItem)]);
+  if (first !== undefined)
+    return yield* refused(root, report([exposureItem(first), ...rest.map(exposureItem)]));
   const secretFiles = yield* collectSecretFileExposures({ plan }, [root], file);
   const [secret, ...otherSecrets] = secretFiles.exposures;
   if (secret !== undefined)
-    return yield* refused(root, [exposureItem(secret), ...otherSecrets.map(exposureItem)]);
+    return yield* refused(root, report([exposureItem(secret), ...otherSecrets.map(exposureItem)]));
   rememberReviewedSecretFiles(plan, secretFiles.paths);
 });
 
@@ -358,7 +363,7 @@ export const lintProjectHostAccess = Effect.fnUntraced(function* (
       inventory.provenance.documents,
     );
   const approvals: ConfigLintViolation[] = [];
-  const messageFor = (item: HostApprovalRequest) => Effect.map(lintMessages([item]), (texts) => texts.join());
+  const messageFor = (item: PendingApproval) => Effect.map(lintMessages([item]), (texts) => texts.join());
   for (const { kind, path, source } of inventory.items) {
     if (path[0] === "tooling" || path[0] === "events") continue;
     const place = { reason: kind, path, source };
@@ -368,14 +373,12 @@ export const lintProjectHostAccess = Effect.fnUntraced(function* (
       case "agent-forwarding":
       case "readiness-command": {
         const at = { file: "file" in source ? (source.file ?? file) : file, path: source.path };
-        const detail = configurationDetail(kind, path, inventory);
-        approvals.push(report({ ...place, message: yield* messageFor({ kind, ...at, detail }) }));
+        const describe = configurationDetail(kind, path, inventory);
+        approvals.push(report({ ...place, message: yield* messageFor({ kind, ...at, describe }) }));
         break;
       }
       case "agent-sandbox":
-        approvals.push(
-          report({ ...place, message: "Project host access requires approval before it takes effect." }),
-        );
+        approvals.push(report({ ...place, message: "Lando asks before it runs this agent sandbox." }));
         break;
       default:
     }

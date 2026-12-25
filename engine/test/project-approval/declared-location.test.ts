@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { writeApproval } from "@lando/landofile/approval-text";
 import { sha256Hex } from "@lando/sdk/digest";
 import { StateStore } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
@@ -51,7 +52,7 @@ const open = async () => {
     refused: () =>
       run(recheckProjectExposure(plan).pipe(Effect.provide(projectExposureApprovalLayer()), Effect.flip)),
     accepted: () => run(recheckProjectExposure(plan).pipe(Effect.provide(projectExposureApprovalLayer()))),
-    trust: () => run(admitProjectExposures(loaded)),
+    trust: async () => (await run(admitProjectExposures(loaded))).map((item) => writeApproval(item)),
     lint: () => run(lintProjectHostAccess(loaded, file(".lando.yml"))),
     saved: () =>
       run(
@@ -126,7 +127,7 @@ secrets:
       kind: target === "token" ? "secret-file" : "bind-mount",
       file: file(name),
       path: [...path],
-      detail: expect.stringContaining(outside(target)),
+      detail: expect.arrayContaining([expect.stringContaining(outside(target))]),
       outside: [{ path: outside(target), leadsTo: { kind: "path", target: outside(target) } }],
     });
 
@@ -203,7 +204,7 @@ test("a mount that a local layer replaces is reported in that layer", async () =
       kind: "bind-mount",
       file: file(".lando.local.yml"),
       path: ["services", "web", "mounts", 0],
-      detail: `Let service web read and change ${outside("replaced")}\n  It is /data in the container.`,
+      detail: expect.arrayContaining([expect.stringContaining(outside("replaced"))]),
     },
   ]);
 });

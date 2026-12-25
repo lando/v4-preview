@@ -1,4 +1,4 @@
-import { toolingEntryDetail, toolingSiteDetail } from "@lando/landofile/host-code-text";
+import { commandText } from "@lando/landofile/host-code-text";
 import { resolveServiceRef } from "@lando/landofile/tooling-input";
 import {
   type NormalizedToolingStep,
@@ -21,7 +21,6 @@ import {
   type AppPlan,
   type AppPlanBase,
   type HostTerminal,
-  PortablePath,
   SecretRef,
   type ServiceName,
   type ToolingTaskShape,
@@ -42,6 +41,7 @@ import { Effect, Option, Result, Schema, type Scope } from "effect";
 import { launcherServicesForPlan } from "../planner/effective-tooling.ts";
 import { isLauncherMarker } from "../planner/launchers.ts";
 import { missingProjectApproval } from "../project-approval/authorize.ts";
+import { reportApprovals } from "../project-approval/masking.ts";
 import { admitRecordedApp, planAppKind } from "../providers/app-placement.ts";
 import { runtimeProviderService } from "../runtime/bootstrap-layer-support.ts";
 import { appliedAppPlan, selectCommandIdentity } from "../services/execution-identity.ts";
@@ -346,34 +346,31 @@ export interface ExecuteToolingInput<E = never> {
 }
 
 /** Nobody can approve these commands here, so say what each one would have run. */
-const unapprovedTooling = ({
+const unapprovedTooling = Effect.fnUntraced(function* ({
   plan,
   tool,
   invocations,
-}: Pick<ExecuteToolingInput, "plan" | "tool" | "invocations">) => {
-  const item = (detail: string) =>
-    ({ kind: "tooling-command", file: plan.metadata.source, path: ["tooling", tool], detail }) as const;
-  const [first, ...rest] = invocations
+}: Pick<ExecuteToolingInput, "plan" | "tool" | "invocations">) {
+  const report = yield* reportApprovals;
+  const commands = invocations
     .filter(({ service }) => service === ":host")
-    .flatMap((invocation) =>
-      resolveHostSteps(invocation).map((step) =>
-        toolingSiteDetail(
-          tool,
-          {
-            cmd: step.kind === "shell" ? step.source : step.argv,
-            ...(invocation.cwd === undefined ? {} : { dir: PortablePath.make(invocation.cwd) }),
-            ...(invocation.env === undefined ? {} : { env: invocation.env }),
-          },
-          { kind: "tooling-command", path: ["cmd"], command: ["cmd"] },
-          { sites: [], appRoot: plan.root },
-        ),
-      ),
-    );
-  return missingProjectApproval(plan.root, [
-    item(first ?? toolingEntryDetail(tool, invocations)),
-    ...rest.map(item),
-  ]);
-};
+    .flatMap(resolveHostSteps)
+    .map((step) => commandText(step.kind === "shell" ? step.source : step.argv));
+  return yield* missingProjectApproval(
+    plan.root,
+    report([
+      {
+        kind: "tooling-command",
+        file: plan.metadata.source,
+        path: ["tooling", tool],
+        describe: (text) => [
+          `Run when you use \`lando ${text.quoted(tool)}\``,
+          ...commands.flatMap((command) => text.lines(command)),
+        ],
+      },
+    ]),
+  );
+});
 
 /**
  * Runs compiled invocations in authored order, stopping at the first non-zero exit. A
@@ -387,7 +384,7 @@ export const executeToolingInvocations = Effect.fnUntraced(function* <E = never>
   ToolingExecutionError | E,
   ToolingEngine | RuntimeProviderRegistry | EnvironmentValueResolver | Scope.Scope
 > {
-  const authorizeHost = input.authorizeHost ?? Effect.suspend(() => Effect.fail(unapprovedTooling(input)));
+  const authorizeHost = input.authorizeHost ?? unapprovedTooling(input);
   if (input.invocations.some(({ service }) => service === ":host")) yield* authorizeHost;
   const session = yield* (yield* EnvironmentValueResolver).openSession();
   // Running-command defaults come from the applied plan: a container created

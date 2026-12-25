@@ -1,8 +1,8 @@
 import { realpath } from "node:fs/promises";
-import { gitCredentialsApproval } from "@lando/landofile/approval-text";
+import { type PendingApproval, gitCredentialsApproval, writeApprovals } from "@lando/landofile/approval-text";
 import { AuthorizeProjectGitHostAccess } from "@lando/landofile/ports";
 import { mapFailures } from "@lando/sdk/command-result";
-import { type HostApprovalRequest, HostApprovalRequiredError } from "@lando/sdk/errors";
+import { HostApprovalRequiredError } from "@lando/sdk/errors";
 import { InteractionService, Renderer, StateStore } from "@lando/sdk/services";
 import { Effect, Layer, Option } from "effect";
 import {
@@ -11,13 +11,14 @@ import {
   confirmProjectHostApproval,
   requireProjectApproval,
 } from "./authorize.ts";
+import { reportApprovals } from "./masking.ts";
 import { coveredContentDigest, makeHostApprovalStore } from "./store.ts";
 
 /** Preserve anonymous access while requiring a grant for the repository's host credentials. */
 export const projectGitApprovalLayer = (
   explicitRoot?: string,
   decide?: DecideProjectApproval,
-  onAdmitted?: (item: HostApprovalRequest) => void,
+  onAdmitted?: (item: PendingApproval) => void,
 ) =>
   Layer.effect(
     AuthorizeProjectGitHostAccess,
@@ -32,13 +33,14 @@ export const projectGitApprovalLayer = (
         const root = Effect.tryPromise(() => realpath(appRoot));
         const currentRoot = root.pipe(Effect.orElseSucceed(() => undefined));
         return Effect.gen(function* () {
+          const report = yield* reportApprovals;
           const canonicalRoot = yield* root;
           const store = yield* makeHostApprovalStore(stateStore);
           const scope = coveredContentDigest("git-repository", url);
           const failure = () =>
             new HostApprovalRequiredError({
               appRoot: canonicalRoot,
-              items,
+              items: report(items),
               message: "The project root changed before Git credential use.",
               remediation: "Review the Git include and rerun the command.",
             });
@@ -71,7 +73,7 @@ export const projectGitApprovalLayer = (
               ? error
               : new HostApprovalRequiredError({
                   appRoot,
-                  items,
+                  items: writeApprovals(items),
                   message: "Lando could not verify project approval for accessing Git credentials.",
                   remediation: "Check the permissions on the project and approval store before retrying.",
                 }),

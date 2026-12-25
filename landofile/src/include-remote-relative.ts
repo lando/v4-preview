@@ -2,7 +2,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
 import { HostApprovalRequiredError } from "@lando/sdk/errors";
 import { Effect } from "effect";
-import { gitCredentialsApproval } from "./approval-text.ts";
+import { gitCredentialsApproval, writeApproval } from "./approval-text.ts";
 import type { FragmentResult, NormalizedInclude, ResolveContext } from "./include-context.ts";
 import { assertUnderRoot, includeError, realpathOrSelf } from "./include-guard.ts";
 import { readPinnedFragment } from "./include-pinned.ts";
@@ -64,7 +64,11 @@ export const fetchRemoteRelative = async (
                       Promise.reject(
                         new HostApprovalRequiredError({
                           appRoot: ctx.appRoot,
-                          items: [gitCredentialsApproval({ file: ctx.sourceRoot, path: [] }, credentials)],
+                          items: [
+                            writeApproval(
+                              gitCredentialsApproval({ file: ctx.sourceRoot, path: [] }, credentials),
+                            ),
+                          ],
                           message: "Lando cannot verify project approval for Git credentials.",
                           remediation: "Review the original Git include from the project and retry.",
                         }),

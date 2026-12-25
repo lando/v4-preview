@@ -1,3 +1,4 @@
+import { writeApproval } from "@lando/landofile/approval-text";
 import { mapFailures } from "@lando/sdk/command-result";
 import { HostApprovalRequiredError } from "@lando/sdk/errors";
 import type { AppPlanBase, GlobalConfig, LandofileShape, ServicePlan } from "@lando/sdk/schema";
@@ -65,16 +66,18 @@ export const resolveStartAgentIntent = <Extension, Intent extends { readonly soc
       new HostApprovalRequiredError({
         appRoot: target.root,
         items: [
-          {
+          writeApproval({
             kind: "agent-forwarding",
             file: plan.metadata.source,
             path: [`${config.agent}Agent`],
-            detail: agentDetail(
-              config.agent,
-              config.eligibleServices(plan).map(({ name }) => name),
-              intent.socket,
-            ),
-          },
+            describe: (text) =>
+              agentDetail(
+                text,
+                config.agent,
+                config.eligibleServices(plan).map(({ name }) => name),
+                intent.socket,
+              ),
+          }),
         ],
         message: `Lando could not verify project approval for the ${config.label} host agent.`,
         remediation: "Review the project agent configuration and run `lando app:trust`.",

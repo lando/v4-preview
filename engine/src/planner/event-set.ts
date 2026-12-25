@@ -1,4 +1,8 @@
-import { compileInvocationSites } from "@lando/landofile/compiled-sites";
+import {
+  type InvocationProgram,
+  compileInvocationSites,
+  compileShownSites,
+} from "@lando/landofile/compiled-sites";
 import { provenanceOf } from "@lando/landofile/provenance";
 import { landofileValidationError, unavailableEntryPath } from "@lando/landofile/validation";
 import { mapFailures } from "@lando/sdk/command-result";
@@ -353,28 +357,46 @@ export type ResolvedLandofile = ResolutionWith<ProviderPlacement | undefined>;
 /** A resolution planned against its provider's capabilities. */
 export type PlacedLandofile = ResolutionWith<ProviderPlacement>;
 
-/** Invocation-time expression sites of the effective tooling and events, compiled once per resolution. */
-export const invocationSitesOf = Effect.fnUntraced(function* (resolution: ResolvedLandofile) {
-  const { landofile, routes } = resolution;
-  const { tasks, beforeDefaults } = resolution.toolingResolution;
-  const sites = yield* compileInvocationSites(
-    resolution.pendingSites,
-    serviceScopeContext({ ...resolution, services: resolution.serviceCredsScope }),
-    landofile,
-  );
-  return effectiveInvocationSites({
+const effectiveSitesOf = (
+  { landofile, toolingResolution: { tasks, beforeDefaults } }: ResolvedLandofile,
+  sites: InvocationProgram,
+) =>
+  effectiveInvocationSites({
     landofile,
     taskNames: Object.keys(tasks),
     tasksBeforeDefaults: beforeDefaults,
-    sites: withRouteCaptures(
+    sites,
+  });
+
+const staticContextOf = (resolution: ResolvedLandofile) =>
+  serviceScopeContext({ ...resolution, services: resolution.serviceCredsScope });
+
+/** Invocation-time expression sites of the effective tooling and events, compiled once per resolution. */
+export const invocationSitesOf = Effect.fnUntraced(function* (resolution: ResolvedLandofile) {
+  const { landofile, routes } = resolution;
+  const sites = yield* compileInvocationSites(
+    resolution.pendingSites,
+    staticContextOf(resolution),
+    landofile,
+  );
+  return effectiveSitesOf(
+    resolution,
+    withRouteCaptures(
       sites,
       (service) =>
         routes
           .get(service)
           ?.map(({ hostname, scheme, pathPrefix }) => [hostname, scheme ?? null, pathPrefix ?? null]) ?? null,
     ),
-  });
+  );
 });
+
+/** Where the effective tooling and events hold a value from the user's environment, for text only. */
+export const environmentSitesOf = (resolution: ResolvedLandofile) =>
+  effectiveSitesOf(
+    resolution,
+    compileShownSites(resolution.provenance?.environmentSites ?? [], staticContextOf(resolution)),
+  );
 
 const knownEventSetFrom = Effect.fnUntraced(function* (
   resolution: PlacedLandofile,
@@ -400,6 +422,7 @@ const knownEventSetFrom = Effect.fnUntraced(function* (
     toolingProvenance,
     internalNames,
     invocationSites,
+    environmentSites: environmentSitesOf(resolution),
     knownEventNames,
   };
 });

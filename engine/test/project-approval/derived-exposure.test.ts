@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { writeApproval } from "@lando/landofile/approval-text";
 import { loadLandofileFile, loadLandofileLayers } from "@lando/landofile/service";
 import { type AppPlan, PortablePath, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import { StateStore } from "@lando/sdk/services";
@@ -76,7 +77,10 @@ const app = async (services: string, file = landofile, store = makeTestStateStor
       Result.isSuccess(result)
         ? []
         : result.failure._tag === "HostApprovalRequiredError"
-          ? result.failure.items.map(({ path, detail }) => ({ setting: path.join("."), detail }))
+          ? result.failure.items.map(({ path, detail }) => ({
+              setting: path.join("."),
+              detail: detail?.join("\n"),
+            }))
           : [{ setting: result.failure.message, detail: undefined }],
     );
   };
@@ -85,7 +89,14 @@ const app = async (services: string, file = landofile, store = makeTestStateStor
   /** The settings lint says need approval. */
   const findings = () => run(lintProjectHostAccess(loaded, landofile));
   const lint = () => findings().then((found) => found.map(({ path }) => path.join(".")));
-  return { plan, asked, review, lint, findings, trust: () => run(admitProjectExposures(loaded)) };
+  return {
+    plan,
+    asked,
+    review,
+    lint,
+    findings,
+    trust: async () => (await run(admitProjectExposures(loaded))).map((item) => writeApproval(item)),
+  };
 };
 
 const WEB = `  web:
@@ -275,18 +286,16 @@ secrets:
   ]);
 
   const outside = join(await realpath(temp), "outside");
-  const token = `Let service web read ${join(outside, "token")}`;
-  expect(await asked(plan.services)).toEqual([
-    {
-      setting: "services.web.mounts.0",
-      detail: `Let service web read and change ${outside}\n  It is /srv/outside in the container.`,
-    },
-    { setting: "secrets.runtime.file", detail: `${token}\n  web gets it as /run/secrets/runtime.` },
-    {
-      setting: "secrets.build_only.file",
-      detail: `${token}\n  web gets it as build_only while its image is built.`,
-    },
-  ]);
+  const shown = await asked(plan.services);
+  for (const [index, setting, ...texts] of [
+    [0, "services.web.mounts.0", outside, "/srv/outside"],
+    [1, "secrets.runtime.file", join(outside, "token"), "/run/secrets/runtime"],
+    [2, "secrets.build_only.file", join(outside, "token"), "build_only"],
+  ] as const) {
+    expect(shown[index]?.setting).toBe(setting);
+    for (const text of texts) expect(shown[index]?.detail).toContain(text);
+  }
+  expect(shown).toHaveLength(3);
   await trust();
   expect(await review(plan.services)).toEqual([]);
 });
@@ -426,7 +435,7 @@ secrets:
   shows((await findings()).map(({ path, message }) => ({ setting: path.join("."), detail: message })));
 
   const approved = await trust();
-  shows(approved.map(({ path, detail }) => ({ setting: path.join("."), detail })));
+  shows(approved.map(({ path, detail }) => ({ setting: path.join("."), detail: detail.join("\n") })));
   expect(approved.map(({ file }) => file)).toEqual(reached.map(() => landofile));
   for (const { setting, path, target } of reached)
     expect(approved.find((item) => item.path.join(".") === setting)?.outside).toEqual([

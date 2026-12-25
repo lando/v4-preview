@@ -51,7 +51,12 @@ test("the project include returns a tagged refusal before dispatching host Git",
     if (rejected._tag === "HostApprovalRequiredError") {
       expect(rejected.appRoot).toBe(root);
       expect(rejected.items).toMatchObject([
-        { kind: "git-credentials", file, path: ["includes", 0], detail: expect.stringContaining(url) },
+        {
+          kind: "git-credentials",
+          file,
+          path: ["includes", 0],
+          detail: expect.arrayContaining([expect.stringContaining(url)]),
+        },
       ]);
     }
     const requireRepository = (url: string) =>

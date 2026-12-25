@@ -1,14 +1,11 @@
-import { lstat, realpath } from "node:fs/promises";
+import { lstat, realpath, stat } from "node:fs/promises";
 import { dirname, posix, relative, resolve } from "node:path";
+import type { ApprovalText, PendingApproval } from "@lando/landofile/approval-text";
+import { compileShownSites } from "@lando/landofile/compiled-sites";
 import { type ProjectHostItem, inventoryProjectHostAccess } from "@lando/landofile/project-host-inventory";
 import { emptyProvenance, provenanceOf } from "@lando/landofile/provenance";
 import { isPathWithin } from "@lando/paths";
-import {
-  type HostApprovalRequest,
-  HostApprovalRequiredError,
-  LandofileValidationError,
-  isErrnoCode,
-} from "@lando/sdk/errors";
+import { HostApprovalRequiredError, LandofileValidationError, isErrnoCode } from "@lando/sdk/errors";
 import { containsExpressionOpener } from "@lando/sdk/expressions";
 import { isPlainRecord, valueOriginAt, withValueOrigins } from "@lando/sdk/landofile";
 import {
@@ -40,6 +37,7 @@ import { resolveSshAgentIntent } from "../subsystems/ssh/intent.ts";
 import { sshAgentEligibleServices } from "../subsystems/ssh-agent/overlay.ts";
 import type { RootPin } from "./authorize.ts";
 import {
+  type MountFacts,
   agentDetail,
   containerSecurityDetail,
   mountDetail,
@@ -48,12 +46,13 @@ import {
   secretFileDetail,
 } from "./exposure-text.ts";
 import { generatedGlobalService } from "./global-defaults.ts";
+import { type ReportApprovals, reportApprovals } from "./masking.ts";
 import type { OutsideApproval } from "./outside-files.ts";
 import type { ForkApproval } from "./scratch-fork.ts";
 import { verifiedScratchInfrastructure } from "./scratch-infrastructure.ts";
 import { coveredContentDigest } from "./store.ts";
 
-export interface Exposure extends HostApprovalRequest {
+export interface Exposure extends PendingApproval {
   /** The Landofile whose bytes an approval covers. Changing it makes saved approvals stop counting. */
   readonly coveredFile: string;
   readonly scope: string;
@@ -78,11 +77,11 @@ export interface ExposureInput {
 }
 
 /** What an exposure tells whoever approves it, without the facts that only the approval keeps. */
-export const exposureItem = ({ kind, file, path, detail, outside }: Exposure): HostApprovalRequest => ({
+export const exposureItem = ({ kind, file, path, describe, outside }: Exposure): PendingApproval => ({
   kind,
   file,
   path,
-  detail,
+  describe,
   ...(outside === undefined ? {} : { outside }),
 });
 
@@ -97,10 +96,10 @@ export const refused = (appRoot: string, items: HostApprovalRequiredError["items
   });
 
 /** A path can't be followed to its end, so nobody can say what it reaches. */
-const unfollowable = (appRoot: string, item: HostApprovalRequiredError["items"][number]) =>
+const unfollowable = (appRoot: string, items: HostApprovalRequiredError["items"]) =>
   new HostApprovalRequiredError({
     appRoot,
-    items: [item],
+    items,
     message: "Lando can't tell where the path in the listed setting leads.",
     remediation:
       "Fix the path if it goes through a broken link, a file, or a folder you can't read, then run the command again.",
@@ -111,7 +110,7 @@ const verifyLeadsTo = <E>(
   physical: Effect.Effect<string, E>,
   reviewed: string,
   appRoot: string,
-  item: HostApprovalRequiredError["items"][number],
+  items: () => HostApprovalRequiredError["items"],
 ) =>
   Effect.flatMap(physical, (current) =>
     current === reviewed
@@ -119,7 +118,7 @@ const verifyLeadsTo = <E>(
       : Effect.fail(
           new HostApprovalRequiredError({
             appRoot,
-            items: [item],
+            items: items(),
             message: "The path in the listed setting leads somewhere else than when Lando checked it.",
             remediation: "Check where the path leads now, then run the command again.",
           }),
@@ -177,31 +176,38 @@ const outsidePath = (root: string, source: string, target: string): OutsideAppro
 const bindExposure = Effect.fnUntraced(function* (
   roots: readonly string[],
   service: string,
-  mount: { readonly source: string; readonly target: string; readonly readOnly: boolean },
+  mount: MountFacts,
   declared: DeclaredAt,
+  report: ReportApprovals,
 ) {
   const [root = ""] = roots;
-  const item = {
+  const item: PendingApproval = {
     kind: "bind-mount",
     file: declared.file,
     path: declared.path,
-    detail: mountDetail(service, mount),
-  } as const;
+    describe: (text) => mountDetail(text, service, mount),
+  };
   const physical = Effect.tryPromise({
     try: () => physicalBind(mount.source),
-    catch: () => unfollowable(root, item),
+    catch: () => unfollowable(root, report([item])),
   });
   const source = yield* physical;
   if (roots.some((candidate) => isPathWithin(candidate, source))) return undefined;
   const outside = outsidePath(root, mount.source, source);
+  const isSocket = yield* Effect.promise(() =>
+    stat(source).then(
+      (found) => found.isSocket(),
+      () => false,
+    ),
+  );
   return {
     ...item,
     ...declared,
-    detail: mountDetail(service, mount, outside),
+    describe: (text) => mountDetail(text, service, mount, outside, isSocket),
     outside: [outside],
     scope: `bind:${service}:${mount.target}`,
     content: [mount.target, source, mount.readOnly],
-    verifyUnchanged: verifyLeadsTo(physical, source, root, item),
+    verifyUnchanged: verifyLeadsTo(physical, source, root, () => report([item])),
   } satisfies DeclaredExposure;
 });
 
@@ -238,6 +244,7 @@ export const collectSecretFileExposures = Effect.fnUntraced(function* (
   file: string,
 ) {
   const [root = ""] = roots;
+  const report = yield* reportApprovals;
   const exposures: DeclaredExposure[] = [];
   const paths = new Set<string>();
   const seen = new Set<string>();
@@ -256,15 +263,15 @@ export const collectSecretFileExposures = Effect.fnUntraced(function* (
     seen.add(key);
     const declared = declaredAt(input, file, ["secrets", name, "file"]);
     const grants = authored.filter(([, grant]) => grant.source.kind === "file" && grant.name === name);
-    const item = {
+    const item: PendingApproval = {
       kind: "secret-file",
       file: declared.file,
       path: declared.path,
-      detail: secretFileDetail(source.path, grants),
-    } as const;
+      describe: (text) => secretFileDetail(text, source.path, grants),
+    };
     const physical = Effect.tryPromise({
       try: () => physicalBind(source.path),
-      catch: () => unfollowable(root, item),
+      catch: () => unfollowable(root, report([item])),
     });
     const reviewed = yield* physical;
     paths.add(reviewed);
@@ -273,7 +280,7 @@ export const collectSecretFileExposures = Effect.fnUntraced(function* (
     exposures.push({
       ...item,
       ...declared,
-      detail: secretFileDetail(source.path, grants, outside),
+      describe: (text) => secretFileDetail(text, source.path, grants, outside),
       outside: [outside],
       scope: `secret-file:${name}`,
       content: [
@@ -286,7 +293,7 @@ export const collectSecretFileExposures = Effect.fnUntraced(function* (
           mode,
         ]),
       ],
-      verifyUnchanged: verifyLeadsTo(physical, reviewed, root, item),
+      verifyUnchanged: verifyLeadsTo(physical, reviewed, root, () => report([item])),
     });
   }
   return { exposures, paths };
@@ -365,7 +372,7 @@ export const effectiveComposeSecurity = (plan: AppPlanBase, file: string): reado
             coveredFile: file,
             scope: `effective-compose-security:${JSON.stringify(path)}`,
             content: [atPath(document, path)],
-            detail: containerSecurityDetail(path, atPath(document, path)),
+            describe: (text) => containerSecurityDetail(text, path, atPath(document, path), []),
             ...(status === "unresolved" ? { unresolved: true as const } : {}),
           },
         ]
@@ -412,7 +419,8 @@ export const projectInventory = (input: ExposureInput, file: string) => {
       },
     },
   });
-  return { items: inventory.items, provenance, document, ssh, gpg };
+  const sites = compileShownSites(provenance.environmentSites ?? [], {});
+  return { items: inventory.items, provenance, document, ssh, gpg, sites };
 };
 
 /**
@@ -439,21 +447,22 @@ const serviceNames = (services: readonly { readonly name: string }[] | undefined
 export const configurationDetail = (
   kind: "container-security" | "router-bind" | "agent-forwarding" | "readiness-command",
   path: ValidationIssuePath,
-  { document, ssh, gpg }: Pick<ReturnType<typeof projectInventory>, "document" | "ssh" | "gpg">,
+  { document, ssh, gpg, sites }: Omit<ReturnType<typeof projectInventory>, "items" | "provenance">,
   plan?: AppPlanBase,
-): string => {
+): PendingApproval["describe"] => {
   const value = atPath(document, path);
   switch (kind) {
     case "container-security":
-      return containerSecurityDetail(path, value);
+      return (text) => containerSecurityDetail(text, path, value, sites);
     case "readiness-command":
-      return readinessDetail(String(path[1]), value);
+      return (text) => readinessDetail(text, String(path[1]), value, path, sites);
     case "router-bind":
-      return routerBindDetail(value);
+      return (text) => routerBindDetail(text, value);
     case "agent-forwarding":
       return path[0] === "sshAgent"
-        ? agentDetail("ssh", serviceNames(plan && sshAgentEligibleServices(plan)), ssh.socket)
-        : agentDetail("gpg", serviceNames(plan && gpgAgentEligibleServices(plan)), gpg.socket);
+        ? (text) => agentDetail(text, "ssh", serviceNames(plan && sshAgentEligibleServices(plan)), ssh.socket)
+        : (text) =>
+            agentDetail(text, "gpg", serviceNames(plan && gpgAgentEligibleServices(plan)), gpg.socket);
     default:
       return kind satisfies never;
   }
@@ -490,7 +499,7 @@ export const collectConfigurationExposures = (input: ExposureInput, file: string
         kind,
         file: declaringFile,
         path: source.path,
-        detail: configurationDetail(kind, path, inventory, input.plan),
+        describe: configurationDetail(kind, path, inventory, input.plan),
         coveredFile: declaringFile,
         scope: `${kind}:${JSON.stringify(path)}`,
         ...(status === "unresolved" ? { unresolved: true as const } : {}),
@@ -545,7 +554,7 @@ export const collectConfigurationExposures = (input: ExposureInput, file: string
         scope: `readiness-command-effective:${JSON.stringify(path)}`,
         ...(!authoredHostProbe ? { unresolved: true as const } : {}),
         content: [probe.executionTarget, probe.command],
-        detail: readinessDetail(name, probe.command),
+        describe: (text: ApprovalText) => readinessDetail(text, name, probe.command),
       },
     ];
   });
@@ -620,7 +629,9 @@ const mountExposures = Effect.fnUntraced(function* (
     const composedPath = ["services", service, mount.role === "app" ? "appMount" : "mounts", ...nested];
     return { ...undeclared, path: composedPath, composedPath };
   };
-  const own = mount.origin === "authored" ? yield* bindExposure(roots, service, mount, at([])) : undefined;
+  const report = yield* reportApprovals;
+  const own =
+    mount.origin === "authored" ? yield* bindExposure(roots, service, mount, at([]), report) : undefined;
   const authored =
     "landofile" in input
       ? input.landofile.document.services?.[ServiceName.make(service)]?.appMount
@@ -639,6 +650,7 @@ const mountExposures = Effect.fnUntraced(function* (
         readOnly,
       },
       at(["includes", index]),
+      report,
     ),
   );
   return [own, ...includes].filter((exposure) => exposure !== undefined);

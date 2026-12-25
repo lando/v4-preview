@@ -1,12 +1,13 @@
 import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import { join, relative } from "node:path";
+import type { PendingApproval } from "@lando/landofile/approval-text";
 import { provenanceOf } from "@lando/landofile/provenance";
 import { isPathWithin } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
-import { type HostApprovalRequest, isErrnoCode } from "@lando/sdk/errors";
-import { hostApprovalItemLines } from "@lando/sdk/renderer";
+import { isErrnoCode } from "@lando/sdk/errors";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import type { LoadScopedLandofile } from "@lando/sdk/schema";
 import { StateStore } from "@lando/sdk/services";
 import { Effect } from "effect";
@@ -30,7 +31,6 @@ import {
   physicalBind,
   refused,
 } from "./exposure-facts.ts";
-import { itemsForReport } from "./masking.ts";
 import { coveredContentDigest, makeHostApprovalStore } from "./store.ts";
 
 type TemplateFinalFile = {
@@ -40,7 +40,8 @@ type TemplateFinalFile = {
 
 interface PreparedTemplateExposure {
   readonly fingerprint: string;
-  readonly items: readonly HostApprovalRequest[];
+  readonly items: readonly PendingApproval[];
+  /** Where each item is. A consent covers these, so they hold no wording and nothing masked. */
   readonly hostExposures: readonly string[];
 }
 
@@ -180,7 +181,7 @@ export const prepareTemplateProjectExposures = Effect.fnUntraced(function* (inpu
     grants,
   ]);
   const hostExposures = Object.freeze(
-    (yield* itemsForReport(items)).map((item) => hostApprovalItemLines(item, root).join("\n")),
+    items.map(({ kind, file, path }) => escapeDiagnosticText(`${kind}: ${file}#${JSON.stringify(path)}`)),
   );
   const review = Object.freeze({ fingerprint, items, hostExposures });
   templateExposureReviews.set(review, {

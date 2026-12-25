@@ -1,62 +1,88 @@
-import { approvalDetail, exactText, quoted } from "@lando/landofile/approval-text";
-import { commandLines } from "@lando/landofile/host-code-text";
+import { basename } from "node:path";
+import type { ApprovalDetail, ApprovalText } from "@lando/landofile/approval-text";
+import type { InvocationProgram } from "@lando/landofile/compiled-sites";
+import { commandText, filled, folderLine, written } from "@lando/landofile/host-code-text";
 import type { BuildSecretPlan, SecretFilePlan, ValidationIssuePath } from "@lando/sdk/schema";
 import type { OutsideApproval } from "./outside-files.ts";
 
-const serviceList = (names: readonly string[]) =>
-  `${names.length === 1 ? "service" : "services"} ${names.map(quoted).join(", ")}`;
-
-const writtenAs = ({ path, leadsTo }: OutsideApproval): readonly string[] =>
-  "target" in leadsTo && leadsTo.target !== path
-    ? [`  The project calls it ${quoted(path)}, which leads there.`]
-    : [];
+const serviceList = (text: ApprovalText, names: readonly string[]) =>
+  `${names.length === 1 ? "service" : "services"} ${names.map(text.quoted).join(", ")}`;
 
 /** `outside` is missing while nobody can tell where the path leads. */
-export const mountDetail = (
-  service: string,
-  {
-    source,
-    target,
-    readOnly,
-  }: { readonly source: string; readonly target: string; readonly readOnly: boolean },
-  outside?: OutsideApproval,
-): string => {
+const hostPlace = (text: ApprovalText, source: string, outside: OutsideApproval | undefined) => {
   const place = outside !== undefined && "target" in outside.leadsTo ? outside.leadsTo.target : source;
-  return approvalDetail(
-    `Let service ${quoted(service)} ${readOnly ? "read" : "read and change"} ${quoted(place)}`,
-    `  It is ${quoted(target)} in the container.`,
-    ...(outside === undefined ? [] : writtenAs(outside)),
-  );
+  return {
+    place,
+    writtenAs:
+      outside === undefined || outside.path === place
+        ? []
+        : [`  The project calls it ${text.quoted(outside.path)}, which leads there.`],
+  };
+};
+
+const ENGINE_SOCKET = /^(?:(?:docker|podman|containerd)[\w.-]*\.sock|docker_engine)$/u;
+
+const socketLines = (place: string, isSocket: boolean): readonly string[] =>
+  ENGINE_SOCKET.test(basename(place))
+    ? [
+        "  This socket controls a container engine. It gives the service almost full",
+        "  control of this computer, even when it is read-only.",
+      ]
+    : isSocket || place.endsWith(".sock")
+      ? ["  This is a socket, so the service can talk to the program behind it."]
+      : [];
+
+export interface MountFacts {
+  readonly source: string;
+  readonly target: string;
+  readonly readOnly: boolean;
+}
+
+export const mountDetail = (
+  text: ApprovalText,
+  service: string,
+  { source, target, readOnly }: MountFacts,
+  outside?: OutsideApproval,
+  isSocket = false,
+): ApprovalDetail => {
+  const { place, writtenAs } = hostPlace(text, source, outside);
+  return [
+    `Let service ${text.quoted(service)} ${readOnly ? "read" : "read and change"} ${text.quoted(place)}`,
+    `  The service sees it as ${text.quoted(target)}.`,
+    ...socketLines(place, isSocket),
+    ...writtenAs,
+  ];
 };
 
 type SecretGrant = readonly [service: string, grant: SecretFilePlan | BuildSecretPlan];
 
 /** Who may read it in the container is said only when it isn't the usual owner and mode. */
-const secretGrant = ([service, { uid, gid, mode, ...grant }]: SecretGrant): string => {
-  const where =
-    "target" in grant
-      ? `gets it as ${quoted(grant.target)}`
-      : `gets it as ${quoted(grant.id)} while its image is built`;
+const secretGrant = (text: ApprovalText, subject: string, { uid, gid, mode, ...grant }: SecretGrant[1]) => {
   const access = [
     ...(uid ? [`user ${uid}`] : []),
     ...(gid ? [`group ${gid}`] : []),
     ...(mode === undefined || mode === 0o444 ? [] : [`mode ${mode.toString(8).padStart(4, "0")}`]),
   ];
-  return `  ${quoted(service)} ${where}${access.length === 0 ? "" : ` (${access.join(", ")})`}.`;
+  return `  ${subject} sees it as ${
+    "target" in grant ? text.quoted(grant.target) : `${text.quoted(grant.id)} while its image is built`
+  }${access.length === 0 ? "" : ` (${access.join(", ")})`}.`;
 };
 
 export const secretFileDetail = (
+  text: ApprovalText,
   source: string,
   grants: readonly SecretGrant[],
   outside?: OutsideApproval,
-): string => {
+): ApprovalDetail => {
   const services = [...new Set(grants.map(([service]) => service))];
-  const place = outside !== undefined && "target" in outside.leadsTo ? outside.leadsTo.target : source;
-  return approvalDetail(
-    `Let ${services.length === 0 ? "the app" : serviceList(services)} read ${quoted(place)}`,
-    ...grants.map(secretGrant),
-    ...(outside === undefined ? [] : writtenAs(outside)),
-  );
+  const { place, writtenAs } = hostPlace(text, source, outside);
+  return [
+    `Let ${services.length === 0 ? "the app" : serviceList(text, services)} read ${text.quoted(place)}`,
+    ...grants.map(([service, grant]) =>
+      secretGrant(text, services.length === 1 ? "The service" : `Service ${text.quoted(service)}`, grant),
+    ),
+    ...writtenAs,
+  ];
 };
 
 const securityEffect = (service: string, setting: string): string => {
@@ -77,37 +103,53 @@ const securityEffect = (service: string, setting: string): string => {
 };
 
 /** `path` is `services.<name>.<setting>`. */
-export const containerSecurityDetail = (path: ValidationIssuePath, value: unknown): string => {
+export const containerSecurityDetail = (
+  text: ApprovalText,
+  path: ValidationIssuePath,
+  value: unknown,
+  sites: InvocationProgram,
+): ApprovalDetail => {
   const [, service, ...setting] = path;
-  return approvalDetail(
-    securityEffect(quoted(String(service)), String(setting[0])),
-    ...exactText(`${setting.join(".")}: ${typeof value === "string" ? value : JSON.stringify(value)}`),
-  );
+  return [
+    securityEffect(text.quoted(String(service)), String(setting[0])),
+    ...text.lines(`${setting.join(".")}: ${written(filled(value, path, sites))}`),
+  ];
 };
 
-export const readinessDetail = (service: string, command: unknown): string =>
-  approvalDetail(
-    `Run while service ${quoted(service)} starts, again and again, to see when it is ready`,
-    ...(command === undefined ? ["  Lando can't tell which command."] : commandLines(command)),
-  );
+/** `path` is where `sites` place the command. */
+export const readinessDetail = (
+  text: ApprovalText,
+  service: string,
+  command: unknown,
+  path: ValidationIssuePath = [],
+  sites: InvocationProgram = [],
+): ApprovalDetail => [
+  `Run while service ${text.quoted(service)} starts, again and again, to see when it is ready`,
+  ...(command === undefined
+    ? ["  Lando can't tell which command."]
+    : [...text.lines(commandText(command, path, sites)), folderLine(text, undefined, "app")]),
+];
 
 /** Without `services`, nobody has planned yet which ones use the agent. */
 export const agentDetail = (
+  text: ApprovalText,
   agent: "ssh" | "gpg",
   services: readonly string[] | undefined,
   socket: string | undefined,
-): string =>
-  approvalDetail(
-    `Let ${services === undefined ? "every service that uses it" : serviceList(services)} use your ${agent === "ssh" ? "SSH" : "GPG"} agent`,
+): ApprovalDetail => {
+  const who = services === undefined ? "the app's services" : serviceList(text, services);
+  const they = services?.length === 1 ? "It" : "They";
+  return [
+    `Let ${who} ${agent === "ssh" ? "sign in with your SSH keys" : "sign and decrypt with your GPG keys"}`,
     agent === "ssh"
-      ? "  It can sign in as you wherever your SSH keys work. It can't read the keys."
-      : "  It can sign and decrypt with your GPG keys. It can't read the keys.",
-    ...(socket === undefined ? [] : [`  Through the socket ${quoted(socket)}.`]),
-  );
+      ? `  ${they} can sign in as you, but can't copy the keys.`
+      : `  ${they} can sign as you and read what is encrypted for you, but can't copy the keys.`,
+    ...(socket === undefined ? [] : [`  This uses the agent at ${text.quoted(socket)}.`]),
+  ];
+};
 
-export const routerBindDetail = (address: unknown): string =>
-  approvalDetail(
-    "Ask to open the app's addresses to other machines",
-    ...exactText(`router.bindAddress: ${typeof address === "string" ? address : JSON.stringify(address)}`),
-    "  Lando takes this address only from your own config, so a yes opens nothing.",
-  );
+export const routerBindDetail = (text: ApprovalText, address: unknown): ApprovalDetail => [
+  "Open the app to other computers on your network",
+  ...text.lines(`router.bindAddress: ${written(address)}`),
+  "  This has no effect here: only your own Lando config can do it.",
+];

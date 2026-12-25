@@ -224,17 +224,22 @@ export const outsideApproval = (path: string, file: OutsideFile | undefined): re
 };
 
 /** What someone deciding on an approval needs to know about the path. */
-export const describeOutsideFile = (path: string, file: OutsideFile | OutsideApproval["leadsTo"]): string => {
+export const describeOutsideFile = (
+  named: string,
+  file: OutsideFile | OutsideApproval["leadsTo"],
+  show: (path: string) => string = (path) => path,
+): string => {
+  const path = show(named);
   switch (file.kind) {
     case "file":
     case "path":
-      return file.target === path
+      return file.target === named
         ? `${path} is outside the project`
-        : `${path} leads to ${file.target}, outside the project`;
+        : `${path} leads to ${show(file.target)}, outside the project`;
     case "inside":
-      return `${path} leads to ${file.target}, inside the project`;
+      return `${path} leads to ${show(file.target)}, inside the project`;
     case "dangling":
-      return `${path} is a link to ${file.target}, which does not exist`;
+      return `${path} is a link to ${show(file.target)}, which does not exist`;
     case "unreadable":
       return `Lando cannot tell where ${path} leads`;
     case "decided-at-run":

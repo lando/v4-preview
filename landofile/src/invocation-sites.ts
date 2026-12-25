@@ -70,6 +70,27 @@ export const compileInvocationSites = (
   );
 
 /**
+ * Sites that only show people where a value comes from: evaluated already, and never evaluated again. So
+ * they hold no value of the user's environment, and one that cannot be captured keeps its expression.
+ */
+export const compileShownSites = (
+  sites: readonly ParsedPendingSite[],
+  context: ExpressionContext,
+): InvocationProgram =>
+  sites.map((site) => {
+    const { template, captures } = Result.getOrElse(
+      Result.try(() => captureTemplate(site, context)),
+      () => ({ template: site.template, captures: {} }),
+    );
+    return InvocationSite.make({
+      ...site,
+      template,
+      expression: siteExpression(site),
+      captures: Object.fromEntries(Object.entries(captures).filter(([key]) => !key.startsWith('["env",'))),
+    });
+  });
+
+/**
  * Explicit authored boundary for standalone/host programs, never for compiled values. `pathPrefix`
  * places `value` in its document, so site and source paths name the authored location.
  */

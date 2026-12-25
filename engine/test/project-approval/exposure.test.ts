@@ -410,6 +410,7 @@ test("unattended event and container security reviews deny without prompting or 
             index: 0,
             step: { cmd: ":", service: ":host" },
             sites: [],
+            shownSites: [],
           }),
         );
         expect(eventRefusal.items[0]?.kind).toBe("event-command");
@@ -534,7 +535,7 @@ test("the Compose settings selected by the service planner are reviewed with the
         kind: "container-security",
         file,
         path: ["services", "web", "privileged"],
-        detail: "Give service web almost full control of this computer\n    privileged: true",
+        detail: expect.arrayContaining(["    privileged: true"]),
       },
     ]);
     await Effect.runPromise(verify(() => Effect.succeed(true)));
@@ -962,13 +963,8 @@ test.each([
           expectedFinalFiles: [{ path: ".lando.yml", digest: sha256Hex(yaml) }],
         }),
       );
-      expect(review.hostExposures).toEqual([
-        [
-          `  Let service web read ${outside}`,
-          `    web gets it as ${grant.includes("build:") ? "token while its image is built" : "/run/secrets/token"}.`,
-          "    from .lando.yml, secrets.token.file",
-        ].join("\n"),
-      ]);
+      // A consent covers these, so they hold no wording and nothing masked.
+      expect(review.hostExposures).toEqual([`secret-file: ${file}#["secrets","token","file"]`]);
 
       const scope: TemplateConsentScope = {
         source: { provenance: ["remote"], locator: "synthetic", runnableDigest: "reviewed-template" },

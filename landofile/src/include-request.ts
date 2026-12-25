@@ -8,7 +8,7 @@ import {
 } from "@lando/sdk/errors";
 import type { IncludeEntry } from "@lando/sdk/schema";
 import { Effect, Exit } from "effect";
-import { gitCredentialsApproval } from "./approval-text.ts";
+import { gitCredentialsApproval, writeApproval } from "./approval-text.ts";
 import { mountedEntry } from "./candidate-root.ts";
 import type { FragmentResult, ResolveContext } from "./include-context.ts";
 import { parseFragment } from "./include-fragment.ts";
@@ -84,7 +84,7 @@ export const acquireIncludeRequest = Effect.fnUntraced(
                   ? Effect.fail(
                       new HostApprovalRequiredError({
                         appRoot: ctx.appRoot,
-                        items: [gitCredentialsApproval(request.origin, credentials)],
+                        items: [writeApproval(gitCredentialsApproval(request.origin, credentials))],
                         message: "Lando cannot verify project approval for Git credentials.",
                         remediation: "Use a runtime with project host approval configured.",
                       }),

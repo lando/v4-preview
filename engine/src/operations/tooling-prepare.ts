@@ -1,4 +1,4 @@
-import { type InvocationProgram, dynamicToolingNames } from "@lando/landofile/compiled-sites";
+import { type InvocationProgram, dynamicToolingNames, sitesUnder } from "@lando/landofile/compiled-sites";
 import type { EventData } from "@lando/landofile/event-host-data";
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailureCause, projectToolingDiagnostic } from "@lando/sdk/command-result";
@@ -9,6 +9,7 @@ import { createRedactor, isSecretEnvName } from "@lando/sdk/secrets";
 import { numberText } from "@lando/sdk/yaml";
 import { Effect, Option } from "effect";
 import { toolingSourceResolverForPlan } from "../planner/effective-tooling.ts";
+import { shownSitesForPlan } from "../planner/invocation-authority.ts";
 import { denyProjectTooling, requireProjectTooling } from "../project-approval/tooling.ts";
 import { registerPlanRedaction } from "../services/plan-redaction.ts";
 import { preserveInvocationRefusal } from "../tooling/event-errors.ts";
@@ -29,6 +30,8 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
       readonly askMissingInput?: AskMissingToolingInput;
     };
   readonly sites: InvocationProgram;
+  /** Where the task holds a value from the user's environment, unless the plan's own copy says so. */
+  readonly environmentSites?: InvocationProgram;
   readonly context?: ExpressionContext;
   readonly eventData?: EventData | undefined;
 }) {
@@ -45,6 +48,11 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
     name: input.options.lookupKey,
     task: input.options.task,
     sites: input.sites,
+    shownSites: [
+      ...input.sites,
+      ...(input.environmentSites ??
+        sitesUnder(shownSitesForPlan(input.plan), ["tooling", input.options.lookupKey])),
+    ],
     locate: (path: import("@lando/sdk/schema").ValidationIssuePath) => {
       const origin = normalizationSource.locate?.(path);
       return {

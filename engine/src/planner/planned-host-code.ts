@@ -1,4 +1,5 @@
-import type { InvocationProgram } from "@lando/landofile/compiled-sites";
+import { type InvocationProgram, compileShownSites } from "@lando/landofile/compiled-sites";
+import { provenanceOf } from "@lando/landofile/provenance";
 import { normalizeHostPlatform } from "@lando/paths";
 import type { LoadScopedLandofile, ValidationIssuePath, ValidationIssueSource } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
@@ -8,6 +9,7 @@ import { readAppDataIdentity } from "./data-identity.ts";
 import { eventHostChoiceIssues } from "./event-host-choices.ts";
 import {
   type ResolvedLandofile,
+  environmentSitesOf,
   invocationSitesOf,
   plannerServices,
   resolveLandofileForLint,
@@ -20,8 +22,17 @@ export interface HostCodeDocument {
   readonly value: Readonly<Record<string, unknown>>;
   /** Compiled expression sites that wait for a run. A document that could not be planned has none. */
   readonly sites: InvocationProgram;
+  /** Where the value holds something from the user's environment: for text only, and never covered. */
+  readonly environmentSites: InvocationProgram;
   readonly originAt?: (path: ValidationIssuePath) => ValidationIssueSource | undefined;
 }
+
+/** The tooling and events of a project that could not be planned, as they were loaded. */
+export const loadedHostCode = (landofile: LoadScopedLandofile): HostCodeDocument => ({
+  value: landofile.document,
+  sites: [],
+  environmentSites: compileShownSites(provenanceOf(landofile)?.environmentSites ?? [], {}),
+});
 
 /**
  * A project's tooling and events as its plan holds them: planner-owned expressions evaluated, defaults
@@ -29,18 +40,19 @@ export interface HostCodeDocument {
  * approval or a finding must come from this document and not from the loaded one.
  */
 export const plannedHostCode = (
-  { toolingResolution, landofile }: Pick<ResolvedLandofile, "toolingResolution" | "landofile">,
+  resolution: ResolvedLandofile,
   sites: InvocationProgram,
 ): HostCodeDocument => ({
   sites,
+  environmentSites: environmentSitesOf(resolution),
   value: {
     // Every declared task is in `tasks` too, which is sorted; this keeps them in authored order.
-    tooling: { ...landofile.tooling, ...toolingResolution.tasks },
-    ...(landofile.events === undefined ? {} : { events: landofile.events }),
+    tooling: { ...resolution.landofile.tooling, ...resolution.toolingResolution.tasks },
+    ...(resolution.landofile.events === undefined ? {} : { events: resolution.landofile.events }),
   },
   originAt: ([section, name, ...rest]) =>
     section === "tooling" && typeof name === "string"
-      ? toolingIssueSource(toolingResolution.provenance, name, rest)
+      ? toolingIssueSource(resolution.toolingResolution.provenance, name, rest)
       : undefined,
 });
 
@@ -70,7 +82,7 @@ export const resolveHostCode = Effect.fnUntraced(function* (landofile: LoadScope
     services.pathsService?.platform ?? normalizeHostPlatform(),
   );
   const loaded = (messages: readonly string[]): ResolvedHostCode => ({
-    document: { value: landofile.document, sites: [] },
+    document: loadedHostCode(landofile),
     refused: [],
     unresolved: { paths: landofile.pendingSites.map(({ path }) => path), reason: sentences(messages) },
   });

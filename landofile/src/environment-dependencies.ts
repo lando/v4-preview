@@ -1,5 +1,6 @@
 import type { ExpressionNode, ExpressionTemplate } from "@lando/sdk/expressions";
-import { expressionScopeMembers } from "@lando/sdk/expressions";
+import { expressionScopeMembers, expressionScopeRoots } from "@lando/sdk/expressions";
+import type { ParsedPendingSite } from "@lando/sdk/schema";
 
 /** Names the load read, or the full environment when enumeration was required. */
 export type EnvironmentDependencies =
@@ -36,6 +37,8 @@ export interface EnvironmentRecorder {
   recordNames(names: Iterable<string>): void;
   /** Mark the dependency set as the complete environment. */
   recordComplete(): void;
+  /** Values that read the environment, as the project wrote them. Several loads can add to one list. */
+  readonly sites: ParsedPendingSite[];
 }
 
 /**
@@ -82,6 +85,7 @@ export const recordEnvironment = (env: Readonly<Record<string, string | undefine
 
   return {
     view,
+    sites: [],
     dependencies: () => (complete ? { _tag: "Complete" } : { _tag: "Names", names: [...names].sort() }),
     recordNames: (next) => {
       if (complete) return;
@@ -112,3 +116,8 @@ export const recordExpressionEnvironment = (
     for (const segment of ast.segments)
       if (segment.kind === "ShellParamSegment") recorder.recordNames([segment.name]);
 };
+
+/** Whether an expression shows the user's environment: `env`, or a `${NAME}` parameter. */
+export const readsEnvironment = (template: ExpressionTemplate): boolean =>
+  expressionScopeRoots(template).has("env") ||
+  template.segments.some(({ kind }) => kind === "ShellParamSegment");

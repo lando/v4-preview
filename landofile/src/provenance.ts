@@ -1,5 +1,5 @@
 import { type ValueOrigins, type ValueWithOrigins, withValueOrigins } from "@lando/sdk/landofile";
-import type { LandofileLayer, ValidationIssue } from "@lando/sdk/schema";
+import type { LandofileLayer, ParsedPendingSite, ValidationIssue } from "@lando/sdk/schema";
 import {
   type EnvironmentDependencies,
   emptyEnvironmentDependencies,
@@ -59,6 +59,8 @@ export interface LandofileProvenance {
   readonly includeSources: readonly LandofileIncludeSource[];
   readonly referencedFiles: readonly LandofileReferencedFile[];
   readonly environmentDependencies: EnvironmentDependencies;
+  /** Where the finished document holds a value from the user's environment, and the expression it came from. */
+  readonly environmentSites?: readonly ParsedPendingSite[];
   /** Tooling task ids Lando generated rather than the author declaring them. */
   readonly internalToolingTasks: readonly string[];
   readonly versionConstraints: readonly VersionConstraintEntry[];

@@ -1,10 +1,12 @@
 import type { InvocationProgram } from "@lando/landofile/compiled-sites";
+import type { ReachedText } from "@lando/landofile/host-code-text";
 import type { HostApprovalRequiredError } from "@lando/sdk/errors";
 import type { EventStep } from "@lando/sdk/schema";
 import { StateStore } from "@lando/sdk/services";
 import { Context, Effect, Layer } from "effect";
 import { type DecideProjectApproval, missingProjectApproval } from "./authorize.ts";
 import { type HostCodeGrant, eventGrant, requireHostCodeGrants } from "./host-code.ts";
+import { reportApprovals } from "./masking.ts";
 import { type CoveredFile, outsideApproval } from "./outside-files.ts";
 import { reviewProjectScript, scriptApproval } from "./scripts.ts";
 
@@ -12,8 +14,7 @@ import { reviewProjectScript, scriptApproval } from "./scripts.ts";
 export interface ReachedHostCode {
   /** The places the step's own approval covers. */
   readonly files: readonly CoveredFile[];
-  /** What the step makes run, in words. */
-  readonly runs: readonly string[];
+  readonly runs: ReachedText;
   readonly grants: readonly HostCodeGrant[];
   readonly scripts: readonly { readonly file: string; readonly relativePath: string }[];
 }
@@ -26,6 +27,7 @@ interface ProjectEvent {
   readonly step: EventStep;
   /** The step's own sites, relative to it. */
   readonly sites: InvocationProgram;
+  readonly shownSites: InvocationProgram;
   readonly reached?: ReachedHostCode;
 }
 
@@ -39,7 +41,7 @@ export const requireProjectEvent = Context.Reference<ProjectEventApproval | unde
 const stepGrant = ({ file, reached, ...step }: ProjectEvent) => {
   const files = reached?.files ?? [];
   return eventGrant(step, { file, path: ["events", step.event, step.index] }, files, {
-    runs: reached?.runs ?? [],
+    runs: reached?.runs,
     outside: files.flatMap(({ named, outside }) => outsideApproval(named.path, outside)),
   });
 };
@@ -49,13 +51,22 @@ export const missingEventApproval = ({
   step,
   ...input
 }: Omit<ProjectEvent, "step"> & { readonly step: EventStep | undefined }) =>
-  missingProjectApproval(input.appRoot, [
-    ...(step === undefined
-      ? ([{ kind: "plan-exposure", file: input.file, path: ["events", input.event, input.index] }] as const)
-      : stepGrant({ ...input, step }).items),
-    ...(input.reached?.grants ?? []).flatMap(({ items }) => items),
-    ...(input.reached?.scripts ?? []).map(({ file }) => scriptApproval(file)),
-  ]);
+  Effect.flatMap(reportApprovals, (report) =>
+    Effect.fail(
+      missingProjectApproval(
+        input.appRoot,
+        report([
+          ...(step === undefined
+            ? ([
+                { kind: "plan-exposure", file: input.file, path: ["events", input.event, input.index] },
+              ] as const)
+            : stepGrant({ ...input, step }).items),
+          ...(input.reached?.grants ?? []).flatMap(({ items }) => items),
+          ...(input.reached?.scripts ?? []).map(({ file }) => scriptApproval(file)),
+        ]),
+      ),
+    ),
+  );
 
 export const projectEventApprovalLayer = (explicitRoot?: string, decide?: DecideProjectApproval) =>
   Layer.effect(

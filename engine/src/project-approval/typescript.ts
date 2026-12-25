@@ -1,5 +1,5 @@
 import { relative } from "node:path";
-import { typeScriptApproval } from "@lando/landofile/approval-text";
+import { typeScriptApproval, writeApproval, writeApprovals } from "@lando/landofile/approval-text";
 import { readFileContent } from "@lando/landofile/source";
 import {
   AuthorizeProjectTypeScript,
@@ -35,7 +35,7 @@ export const projectTypeScriptApprovalLayer = (decide?: DecideProjectApproval) =
               source.expectedApprovalDigest !== undefined &&
               review.digest !== source.expectedApprovalDigest
             )
-              return yield* missingProjectApproval(appRoot, items);
+              return yield* missingProjectApproval(appRoot, writeApprovals(items));
             const store = yield* makeHostApprovalStore(stateStore);
             yield* requireProjectApproval(
               store,
@@ -59,7 +59,7 @@ export const projectTypeScriptApprovalLayer = (decide?: DecideProjectApproval) =
                 : undefined;
             return new HostApprovalRequiredError({
               appRoot,
-              items: [typeScriptApproval(source.filePath)],
+              items: [writeApproval(typeScriptApproval(source.filePath))],
               message: diagnostic?.message ?? "Lando could not verify the reviewed TypeScript configuration.",
               remediation:
                 diagnostic?.remediation ??
@@ -89,7 +89,7 @@ export const admitProjectTypeScript = Effect.fnUntraced(function* (
             (error) =>
               new HostApprovalRequiredError({
                 appRoot,
-                items: [typeScriptApproval(filePath)],
+                items: [writeApproval(typeScriptApproval(filePath))],
                 message: "Lando could not prepare a verified TypeScript snapshot.",
                 remediation:
                   error.remediation ?? "Use literal imports that can be resolved from the project.",
@@ -120,7 +120,7 @@ export const admitProjectTypeScript = Effect.fnUntraced(function* (
         (error) =>
           new HostApprovalRequiredError({
             appRoot,
-            items: locations,
+            items: writeApprovals(locations),
             message: "Lando could not prepare a verified TypeScript snapshot.",
             remediation: error.remediation ?? "Use literal imports that can be resolved from the project.",
           }),

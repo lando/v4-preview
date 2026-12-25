@@ -186,7 +186,7 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
     plan,
   );
   const landofile = serviceScoped.document;
-  const { tooling, sites, toolingSource } = yield* invocationToolingForPlan(
+  const { tooling, sites, environmentSites, toolingSource } = yield* invocationToolingForPlan(
     serviceScoped,
     plan,
     readProxyDefaultDomain(globalConfig),
@@ -247,7 +247,12 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
     source,
     agentEnvAllowlist,
   };
-  const compiled = yield* prepareToolingInvocation({ plan, options: compileOptions, sites: client.sites });
+  const compiled = yield* prepareToolingInvocation({
+    plan,
+    options: compileOptions,
+    sites: client.sites,
+    environmentSites: sitesUnder(environmentSites, ["tooling", toolingLookupKey]),
+  });
   const invocations = compiled.invocations;
   const planValues = yield* registerPlanRedaction(
     plan,

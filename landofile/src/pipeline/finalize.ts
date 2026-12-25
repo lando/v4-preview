@@ -273,16 +273,17 @@ export const finalizeLandofile = Effect.fn("Landofile.finalize")(function* (
         ),
       };
     } else document = { ...decoded, name: decoded.name };
+    const decodedSites = (sites: readonly ParsedPendingSite[]) => [
+      ...decodedPendingSites(extraHosts.value, decoded, {
+        sites: survivingSites(effectiveOrigins, sites),
+        extraHosts: extraHosts.prepared,
+      }),
+      ...survivingSites(defaults.addedOrigins, sites),
+    ];
     const compiled = LoadScopedLandofile.make({
       stage: "load-scoped",
       document,
-      pendingSites: [
-        ...decodedPendingSites(extraHosts.value, decoded, {
-          sites: effectiveSites,
-          extraHosts: extraHosts.prepared,
-        }),
-        ...survivingSites(defaults.addedOrigins, scope.pendingSites ?? []),
-      ],
+      pendingSites: decodedSites(scope.pendingSites ?? []),
       context: { appRoot: AbsolutePath.make(context.appRoot), env: scope.env },
       provenance: {
         ...assembled.provenance,
@@ -293,6 +294,7 @@ export const finalizeLandofile = Effect.fn("Landofile.finalize")(function* (
           assembled.provenance.environmentDependencies,
           ...(scope.environmentRecorder === undefined ? [] : [scope.environmentRecorder.dependencies()]),
         ),
+        environmentSites: decodedSites(scope.environmentRecorder?.sites ?? []),
       } satisfies LandofileProvenance,
     });
     return compiled;

@@ -1,52 +1,33 @@
 import { isAbsolute, relative, sep } from "node:path";
 import type { HostApprovalItem } from "../errors/landofile.ts";
 import { formatValidationIssuePath } from "../schema/validation-issue-path.ts";
+import { projectTextLine, quoteProjectText } from "./project-text.ts";
 import { escapeDiagnosticText } from "./validation-issue-text.ts";
 
 /** Where the project asks for it, from the project's root when the file is inside. */
-const location = ({ file, path }: HostApprovalItem, appRoot?: string): string => {
-  const inside = appRoot === undefined ? "" : relative(appRoot, file);
-  const shown =
-    inside === "" || inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside) ? file : inside;
-  return escapeDiagnosticText(
-    path.length === 0 ? shown : `${shown}, ${formatValidationIssuePath([...path])}`,
+const location = ({ file, path }: HostApprovalItem, appRoot: string): string => {
+  const inside = relative(appRoot, file);
+  const shown = quoteProjectText(
+    inside === "" || inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside) ? file : inside,
   );
+  return path.length === 0 ? shown : `${shown}, ${projectTextLine(formatValidationIssuePath([...path]))}`;
 };
 
 /** One item for people to read: what it does, the project's exact text, then where the project says so. */
 export const hostApprovalItemLines = (item: HostApprovalItem, appRoot: string): readonly string[] => [
-  ...(item.detail === undefined
-    ? []
-    : item.detail.split("\n").map((line) => `  ${escapeDiagnosticText(line)}`)),
+  ...(item.detail ?? []).map((line) => (line === "" ? "" : `  ${escapeDiagnosticText(line)}`)),
   `    from ${location(item, appRoot)}`,
 ];
 
-/**
- * Mask an item and say so in its `detail`, since what is hidden can change what the item does. Every
- * surface that masks goes through here.
- */
-export const maskHostApprovalItem = <Item extends HostApprovalItem>(
-  item: Item,
-  mask: (text: string) => string,
-): Item => {
-  const masked = {
-    ...item,
-    file: mask(item.file),
-    path: item.path.map((segment) => (typeof segment === "string" ? mask(segment) : segment)),
-    ...(item.outside === undefined
-      ? {}
-      : {
-          outside: item.outside.map(({ path, leadsTo }) => ({
-            path: mask(path),
-            leadsTo: "target" in leadsTo ? { ...leadsTo, target: mask(leadsTo.target) } : leadsTo,
-          })),
-        }),
-  };
-  const detail = item.detail === undefined ? undefined : mask(item.detail);
-  return detail === undefined || detail === item.detail
-    ? masked
-    : {
-        ...masked,
-        detail: `${detail}\n  Part of this is hidden here. Read all of it in\n    ${location(masked)}`,
-      };
-};
+const RUNS_A_COMMAND: ReadonlySet<HostApprovalItem["kind"]> = new Set([
+  "event-command",
+  "tooling-command",
+  "tooling-var",
+  "readiness-command",
+]);
+
+/** What an approval of these items leaves out, or undefined when none of them runs a command. */
+export const hostApprovalLimits = (items: readonly Pick<HostApprovalItem, "kind">[]): string | undefined =>
+  items.some(({ kind }) => RUNS_A_COMMAND.has(kind))
+    ? "Lando asks again if a command here changes, but not if a file it runs changes."
+    : undefined;

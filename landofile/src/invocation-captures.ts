@@ -15,7 +15,7 @@ import {
 } from "@lando/sdk/landofile/execution-sites";
 import { LandofileSourceValue, type ParsedPendingSite, SecretRef } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
-import { templateSource } from "./expression-source.ts";
+import { expressionSource, templateSource } from "./expression-source.ts";
 
 const STATIC_SCOPES = new Set([
   "env",
@@ -200,7 +200,8 @@ const literalNode = (value: LandofileSourceValue): ExpressionNode => {
 /**
  * A template as people read it: every value that `captureTemplate` froze is filled in, except the user's
  * own environment and secrets, and what only a run knows stays an expression. In a `command` a value that
- * is more than one plain word stays quoted, because a shell gets it as data and not as code.
+ * is more than one plain word stays quoted, because a shell gets it as data and not as code. The text
+ * around the expressions is what runs, so an escaped opener such as `{{{{` is shown without its escape.
  */
 export const knownTemplateSource = (
   {
@@ -249,23 +250,39 @@ export const knownTemplateSource = (
         return value satisfies never;
     }
   };
-  return template.segments
-    .map((segment) => {
-      if (segment.kind !== "InterpolationSegment")
-        return templateSource({ ...template, segments: [segment] });
-      const expression = node(segment.expression);
-      const [name, ...rest] = expression.kind === "Path" ? expression.segments : [];
-      if (
-        expression.kind === "Path" &&
-        expression.head === "secrets" &&
-        name?.type === "prop" &&
-        rest.length === 0
-      )
-        return `\${secret:${name.name}}`;
-      const text = expression.kind === "Literal" ? String(expression.value) : undefined;
-      return text !== undefined && (!command || /^[\w./:@%+=,~-]+$/u.test(text))
-        ? text
-        : templateSource({ ...template, segments: [{ ...segment, expression }] });
-    })
-    .join("");
+  let text = "";
+  let trimNext = false;
+  for (const segment of template.segments) {
+    switch (segment.kind) {
+      case "LiteralSegment":
+        text += trimNext ? segment.text.trimStart() : segment.text;
+        break;
+      case "CommentSegment":
+        break;
+      case "InterpolationSegment": {
+        const expression = node(segment.expression);
+        const known = expression.kind === "Literal" ? String(expression.value) : undefined;
+        if (segment.trimLeft) text = text.trimEnd();
+        const [name, ...rest] = expression.kind === "Path" ? expression.segments : [];
+        if (
+          expression.kind === "Path" &&
+          expression.head === "secrets" &&
+          name?.type === "prop" &&
+          rest.length === 0
+        )
+          text += `\${secret:${name.name}}`;
+        else if (known !== undefined && (!command || /^[\w./:@%+=,~-]+$/u.test(known))) text += known;
+        else text += `{{ ${expressionSource(expression)} }}`;
+        break;
+      }
+      case "SecretRefSegment":
+      case "ShellParamSegment":
+        text += templateSource({ ...template, segments: [segment] });
+        break;
+      default:
+        return segment satisfies never;
+    }
+    trimNext = segment.kind === "InterpolationSegment" && segment.trimRight;
+  }
+  return text;
 };

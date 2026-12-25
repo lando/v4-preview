@@ -328,9 +328,9 @@ export const HostApprovalRequest = Schema.Struct({
     "router-bind",
   ]),
   ...HostApprovalPlace,
-  detail: Schema.NonEmptyString.annotate({
+  detail: Schema.NonEmptyArray(Schema.String).annotate({
     description:
-      "What the item does on this computer, in full. Lines indented by four spaces or more are the project's own text; the others are Lando's.",
+      "What the item does on this computer, in full, one entry for each line. Lines indented by four spaces or more are the project's own text; the others are Lando's. A line says so when part of the text is hidden.",
   }),
   outside: Schema.optionalKey(Schema.NonEmptyArray(ApprovedPath)).annotate({
     description: "The paths outside the project that the item reaches, or may reach.",

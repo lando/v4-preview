@@ -14,11 +14,11 @@ import { itemsForReport } from "@lando/engine/project-approval/masking";
 import { admitProjectScripts } from "@lando/engine/project-approval/scripts";
 import { admitProjectTypeScript, revokeProjectHostApproval } from "@lando/engine/project-approval/typescript";
 import { layerDefault as landofileLayer, loadLandofileLayers } from "@lando/engine/services/landofile-live";
-import { typeScriptApproval } from "@lando/landofile/approval-text";
+import { type PendingApproval, typeScriptApproval } from "@lando/landofile/approval-text";
 import { presentLandofileLayers } from "@lando/landofile/layers";
 import { discoverForOperation } from "@lando/landofile/operation-discovery";
 import { HostApprovalRequest, LandofileNotFoundError } from "@lando/sdk/errors";
-import { escapeDiagnosticText, hostApprovalItemLines } from "@lando/sdk/renderer";
+import { hostApprovalItemLines, hostApprovalLimits, quoteProjectText } from "@lando/sdk/renderer";
 import { LandofileService, PathsService } from "@lando/sdk/services";
 import { uiCode, uiDocument, uiVerdict } from "@lando/sdk/ui";
 import { Effect, Schema } from "effect";
@@ -74,7 +74,7 @@ const run = Effect.fn("AppTrustCommand.run")(function* (input: unknown) {
       const files = layers.filter(({ filePath }) => filePath.endsWith(".ts")).map(({ filePath }) => filePath);
       yield* admitProjectTypeScript(root, files, () => Effect.succeed(true));
       const scriptItems = yield* admitProjectScripts(root, () => Effect.succeed(true));
-      const gitItems: HostApprovalRequest[] = [];
+      const gitItems: PendingApproval[] = [];
       const authored = yield* (
         managed
           ? loadLandofileLayers(root, join(root, ".lando.yml"), { name: "global" })
@@ -111,7 +111,7 @@ export const appTrustSpec = {
   resultSchema: AppTrustResult,
   run,
   render: ({ appRoot, action, items }) => {
-    const root = escapeDiagnosticText(appRoot);
+    const root = quoteProjectText(appRoot);
     if (action === "revoked") {
       return uiDocumentResult(
         uiVerdict({
@@ -133,13 +133,17 @@ export const appTrustSpec = {
         }),
         `No project host access to approve in ${root}.`,
       );
-    const blocks = items.map((item) => hostApprovalItemLines(item, appRoot).join("\n"));
+    const limits = hostApprovalLimits(items);
+    const blocks = [
+      ...items.map((item) => hostApprovalItemLines(item, appRoot).join("\n")),
+      ...(limits === undefined ? [] : [limits]),
+    ];
     return uiDocumentResult(
       uiDocument({
         title: "Project host access approved",
         tone: "ok",
         subtitle: root,
-        blocks: blocks.map((block) => uiCode(block)),
+        blocks: blocks.map((block) => uiCode(block, { language: "text" })),
       }),
       [`Approved for ${root}:`, ...blocks].join("\n\n"),
     );

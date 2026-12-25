@@ -25,7 +25,7 @@ import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-s
 import { Clock, type Context, Effect, Option, Result } from "effect";
 import { resolveConnectionClientTask } from "../planner/connection-client-task.ts";
 import { effectiveToolingForPlan, toolingSourcePathForPlan } from "../planner/effective-tooling.ts";
-import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
+import { eventStepSites, invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
 import { missingEventApproval } from "../project-approval/events.ts";
 import { inlineScratchInvocation } from "../services/event-command-executor.ts";
 import { type EventRuntimeError, isEventRuntimeError } from "../tooling/event-errors.ts";
@@ -286,23 +286,17 @@ const approveHostEvent =
   (options: EventRuntimeOptions): ApproveHostEvent =>
   (index, reached) =>
     options.approveHostEvent?.(index, reached) ??
-    Effect.fail(
-      missingEventApproval({
-        appRoot: options.plan.root,
-        file: options.plan.metadata.source,
-        event: options.event,
-        index,
-        step: options.plan.events?.[options.event]?.find(
-          ({ source, sourceIndex }) => source === "project" && sourceIndex === index,
-        )?.step,
-        sites: sitesUnder(invocationAuthorityForPlan(options.plan)?.sites ?? [], [
-          "events",
-          options.event,
-          index,
-        ]),
-        ...(reached === undefined ? {} : { reached }),
-      }),
-    );
+    missingEventApproval({
+      file: options.plan.metadata.source,
+      appRoot: options.plan.root,
+      event: options.event,
+      index,
+      step: options.plan.events?.[options.event]?.find(
+        ({ source, sourceIndex }) => source === "project" && sourceIndex === index,
+      )?.step,
+      ...eventStepSites(options.plan, options.event, index),
+      ...(reached === undefined ? {} : { reached }),
+    });
 
 const runCmd = Effect.fnUntraced(function* (options: EventRuntimeOptions, leaf: ResolvedToolingCmdStepLeaf) {
   const startedAt = yield* Clock.currentTimeMillis;

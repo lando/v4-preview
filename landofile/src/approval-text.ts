@@ -1,63 +1,117 @@
-import type { HostApprovalRequest } from "@lando/sdk/errors";
-import { escapeDiagnosticText } from "@lando/sdk/renderer";
-
-const LONG_BLANK_RUN = /[^\S\n]{20,}|\u2800{3,}/gu;
-const showBlankRuns = (text: string) => text.replace(LONG_BLANK_RUN, (run) => `[${run.length} spaces]`);
+import { redactStableString } from "@lando/sdk/command-result";
+import type { HostApprovalItem, HostApprovalRequest } from "@lando/sdk/errors";
+import { projectTextLines, quoteProjectText } from "@lando/sdk/renderer";
+import { REDACTED, type Redactor, createRedactor, isSecretFieldName } from "@lando/sdk/secrets";
+import { Array as Arr } from "effect";
 
 /**
- * A `detail` is a sentence, then lines whose indentation says whose words they are: four spaces or more
- * for the project's own text, two for what Lando says about it. So nothing the project writes can pass
- * for Lando's words, and `exactText` and `quoted` are the only ways to put its text in.
- *
- * `exactText` keeps every character that does something. A long run of blanks, which could push the
- * rest out of sight, is counted instead.
+ * The only ways to put a project's text in an item. Each one hides what the reader of the item must not
+ * see before it formats the text, so an item knows exactly whether something in it is hidden.
  */
-export const exactText = (text: string): readonly string[] => {
-  const lines: string[] = [];
-  let blank = 0;
-  const flush = () => {
-    if (blank > 2) lines.push(`    (${blank} blank lines)`);
-    else for (let count = 0; count < blank; count += 1) lines.push("");
-    blank = 0;
+export interface ApprovalText {
+  /** A value inside a sentence of Lando's, always on one line. */
+  readonly quoted: (text: string) => string;
+  /** `name=value` inside a sentence of Lando's. */
+  readonly assigned: (name: string, value: string) => string;
+  /** A block of the project's own lines, such as a command. */
+  readonly lines: (text: string) => readonly string[];
+}
+
+/** A headline, then lines whose indentation says whose words they are, as `projectTextLines` explains. */
+export type ApprovalDetail = HostApprovalRequest["detail"];
+
+/** An item whose text is built only when somebody gets to read it. */
+export interface PendingApproval extends Omit<HostApprovalRequest, "detail"> {
+  readonly describe: (text: ApprovalText) => ApprovalDetail;
+}
+
+type ReportedFailure = Extract<HostApprovalItem, { readonly detail?: never }>;
+
+/** `line` settles a finished line, so that masking it again later changes nothing. */
+export interface ApprovalMask {
+  readonly text: (text: string) => string;
+  readonly assigned: (name: string, value: string) => string;
+  readonly line: (line: string) => string;
+}
+
+/** A reference names a secret or a variable and holds no value. */
+const isReference = (value: string) => /^(?:\$\{[^}]*\}|\{\{[^"]*\}\})$/u.test(value);
+
+/** Hides known secret values and everything that looks like one, for text that leaves the terminal. */
+export const reportApprovalMask = ({ redactString }: Pick<Redactor, "redactString">): ApprovalMask => ({
+  text: redactString,
+  assigned: (name, value) => {
+    if (isSecretFieldName(name) && value !== "" && !isReference(value)) return REDACTED;
+    const masked = redactString(`${name}=${value}`);
+    return masked.startsWith(`${name}=`) ? masked.slice(name.length + 1) : REDACTED;
+  },
+  line: (line) => redactStableString(line, redactString),
+});
+
+const HIDDEN = "  Part of this is hidden. Read it in the file below.";
+
+/** Write an item out. Without a mask, only what looks like a secret is hidden. */
+export const writeApproval = (
+  { describe, ...item }: PendingApproval,
+  mask: ApprovalMask = reportApprovalMask(createRedactor("secrets")),
+): HostApprovalRequest => {
+  let hidden = false;
+  const hide = (text: string, shown: string) => {
+    if (shown !== text) hidden = true;
+    return shown;
   };
-  for (const line of text.replace(/\n$/u, "").split("\n")) {
-    if (line.trim() === "") {
-      blank += 1;
-      continue;
-    }
-    flush();
-    lines.push(`    ${showBlankRuns(line.replaceAll("\t", "    ").trimEnd())}`);
-  }
-  flush();
-  return lines;
+  const text = (value: string) => hide(value, mask.text(value));
+  const [headline, ...body] = describe({
+    quoted: (value) => quoteProjectText(text(value)),
+    assigned: (name, value) =>
+      `${quoteProjectText(text(name))}=${quoteProjectText(hide(value, mask.assigned(name, value)))}`,
+    lines: (value) => projectTextLines(text(value)),
+  });
+  const settled = (line: string) => hide(line, mask.line(line));
+  const detail: ApprovalDetail = [settled(headline), ...body.map(settled)];
+  return {
+    ...item,
+    file: mask.text(item.file),
+    path: item.path.map((segment) => (typeof segment === "string" ? mask.text(segment) : segment)),
+    ...(item.outside === undefined ? {} : { outside: Arr.map(item.outside, writeOutside(mask)) }),
+    detail: hidden ? [...detail, HIDDEN] : detail,
+  };
 };
 
-/** Text from the project inside a sentence of Lando's, always on one line. */
-export const quoted = (text: string): string =>
-  escapeDiagnosticText(showBlankRuns(text === text.trim() && text !== "" ? text : JSON.stringify(text)));
+type Outside = NonNullable<HostApprovalRequest["outside"]>[number];
+const writeOutside =
+  ({ text }: ApprovalMask) =>
+  ({ path, leadsTo }: Outside): Outside => ({
+    path: text(path),
+    leadsTo: "target" in leadsTo ? { ...leadsTo, target: text(leadsTo.target) } : leadsTo,
+  });
 
-export const approvalDetail = (headline: string, ...body: readonly string[]): string =>
-  [headline, ...body].join("\n");
+/** Write out the items of an error. A failed check has no text of its own. */
+export const writeApprovals = (
+  items: Arr.NonEmptyReadonlyArray<PendingApproval | ReportedFailure>,
+  mask?: ApprovalMask,
+): Arr.NonEmptyReadonlyArray<HostApprovalItem> =>
+  Arr.map(items, (item) => ("describe" in item ? writeApproval(item, mask) : item));
 
-export const typeScriptApproval = (file: string): HostApprovalRequest => ({
+export const typeScriptApproval = (file: string): PendingApproval => ({
   kind: "typescript",
   file,
   path: [],
-  detail: approvalDetail(
+  describe: () => [
     "Run this TypeScript Landofile whenever Lando reads the app",
     "  A change to it, or to a file it imports, asks again.",
-  ),
+  ],
 });
 
 export const gitCredentialsApproval = (
-  origin: Pick<HostApprovalRequest, "file" | "path">,
+  { file, path }: Pick<HostApprovalRequest, "file" | "path">,
   { url, authentication }: { readonly url: string; readonly authentication: "ssh" | "https-challenge" },
-): HostApprovalRequest => ({
+): PendingApproval => ({
   kind: "git-credentials",
-  file: origin.file,
-  path: origin.path,
-  detail: approvalDetail(
+  file,
+  path,
+  describe: (text) => [
     `Use your ${authentication === "ssh" ? "SSH keys" : "saved Git credentials"} to download this repository`,
-    ...exactText(url),
-  ),
+    ...text.lines(url),
+  ],
 });

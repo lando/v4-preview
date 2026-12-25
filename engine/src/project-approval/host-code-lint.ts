@@ -4,7 +4,7 @@ import { provenanceOf } from "@lando/landofile/provenance";
 import { valueOriginAt } from "@lando/sdk/landofile";
 import type { LoadScopedLandofile } from "@lando/sdk/schema";
 import { Effect } from "effect";
-import type { HostCodeDocument } from "../planner/planned-host-code.ts";
+import { type HostCodeDocument, loadedHostCode } from "../planner/planned-host-code.ts";
 import { installedPluginCommands } from "../plugins/contribution-graph.ts";
 import { projectHostCodeGrants } from "./host-code.ts";
 import { lintMessages } from "./masking.ts";
@@ -17,14 +17,17 @@ import { findOutsideFiles } from "./outside-files.ts";
 export const lintProjectHostCode = Effect.fnUntraced(function* (
   landofile: LoadScopedLandofile,
   file: string,
-  document: HostCodeDocument = { value: landofile.document, sites: [] },
+  document: HostCodeDocument = loadedHostCode(landofile),
 ) {
   const { appRoot } = landofile.context;
   // The script lint reports the scripts, and a directory it cannot read. Here they only name event targets.
   const scripts = yield* bunShellScriptPaths(appRoot).pipe(Effect.orElseSucceed(() => []));
   const grants = projectHostCodeGrants({
-    appRoot,
-    document: { value: document.value, sites: document.sites },
+    document: {
+      value: document.value,
+      sites: document.sites,
+      environmentSites: document.environmentSites,
+    },
     file,
     scripts: scripts.map(({ absolutePath }) => absolutePath),
     outsideFiles: yield* findOutsideFiles(appRoot, Object.values(document.value.events ?? {}).flat()),

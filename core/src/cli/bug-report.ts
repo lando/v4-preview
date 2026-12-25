@@ -7,6 +7,8 @@ import {
 import { type ColdConfigSnapshot, resolveLandoRoots } from "@lando/paths";
 import { InvalidConfigFile, InvalidConfigRoot, RejectedEnvRoot } from "@lando/paths/config-sources";
 import { createStandaloneRedactor } from "@lando/redaction/service";
+import { wrapIndentedToWidth } from "@lando/renderer/console-layout";
+import type { RendererIO } from "@lando/renderer/io";
 import { type ProjectedFailure, projectCommandDiagnostic } from "@lando/sdk/command-result";
 import {
   CommandConfirmationError,
@@ -76,6 +78,8 @@ export interface BugReportEnvelope {
 export interface PlainBugReportOptions {
   /** A CLI usage failure ran nothing, so the report omits the log and cache locations. */
   readonly usage?: boolean;
+  /** The width of a terminal, where long lines about what failed go on indented. */
+  readonly columns?: number | undefined;
 }
 
 const consumedFields = new Set([
@@ -257,11 +261,8 @@ const diagnosticFields = (
       Schema.is(HostApprovalRequiredError.fields.items)(value)
     ) {
       const root = asString(error.appRoot) ?? "";
-      // The projection has masked these. Masking the block again could hide the note that says so.
-      out.push([
-        key,
-        `\n${value.map((item) => hostApprovalItemLines(item, root).join("\n")).join("\n\n")}\n`,
-      ]);
+      const items = value.map((item) => hostApprovalItemLines(item, root).map(redact).join("\n"));
+      out.push([key, `\n${items.join("\n\n")}\n`]);
     } else if (key === "listener" && Schema.is(ListenerObservation)(value)) {
       const ports = [...new Set(value.listening.map((binding) => binding.port))];
       push(
@@ -304,8 +305,16 @@ export const renderPlainBugReport = (
     (item[plainRemediation] ?? item.remediation)
       .split("\n")
       .map((line) => `  ↳ ${escapeDiagnosticText(line)}`);
+  const { columns } = options;
+  const renderLeading = (value: string) =>
+    columns === undefined
+      ? renderText(value)
+      : renderText(value)
+          .split("\n")
+          .flatMap((line) => wrapIndentedToWidth(line, columns))
+          .join("\n");
   const lines = [renderText(envelope.body)];
-  for (const [key, value] of envelope.extra) if (LEADING_FIELDS.has(key)) lines.push(renderText(value));
+  for (const [key, value] of envelope.extra) if (LEADING_FIELDS.has(key)) lines.push(renderLeading(value));
   const steps = envelope[plainSteps] ?? [];
   if (steps.length > 0)
     lines.push("This would:", ...steps.map((step) => `  - ${escapeDiagnosticText(step)}`));
@@ -315,7 +324,7 @@ export const renderPlainBugReport = (
       error.role
     ];
     lines.push(`${label} (${renderText(error.code)}): ${renderText(error.body).replaceAll("\n", "\n  ")}`);
-    for (const [key, value] of error.extra) if (LEADING_FIELDS.has(key)) lines.push(renderText(value));
+    for (const [key, value] of error.extra) if (LEADING_FIELDS.has(key)) lines.push(renderLeading(value));
     lines.push(...renderAdvice(error));
     for (const [key, value] of error.extra)
       if (!LEADING_FIELDS.has(key))
@@ -625,10 +634,15 @@ export const formatBugReport = (
     readonly redactor?: Redactor;
     readonly sourceEnv?: Readonly<Record<string, string | undefined>>;
     readonly usage?: boolean;
+    /** Where the report goes, when that can be a terminal. */
+    readonly io?: Pick<RendererIO, "isTTY" | "terminalColumns"> | undefined;
   },
 ): string => {
   const envelope = buildBugReport(input, input.rendererMode !== "json");
   return input.rendererMode === "json"
     ? renderJsonBugReport(envelope)
-    : renderPlainBugReport(envelope, { usage: input.usage === true });
+    : renderPlainBugReport(envelope, {
+        usage: input.usage === true,
+        columns: input.io?.isTTY === true ? input.io.terminalColumns : undefined,
+      });
 };

@@ -1,12 +1,12 @@
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { approvalDetail, quoted } from "@lando/landofile/approval-text";
+import { type PendingApproval, writeApproval } from "@lando/landofile/approval-text";
 import { bunShellScriptPaths } from "@lando/landofile/bun-sh-discovery";
 import { projectScriptId } from "@lando/landofile/host-code";
 import { readFileContent } from "@lando/landofile/source";
 import { mapFailures } from "@lando/sdk/command-result";
-import { type HostApprovalRequest, HostApprovalRequiredError } from "@lando/sdk/errors";
+import { HostApprovalRequiredError } from "@lando/sdk/errors";
 import { StateStore } from "@lando/sdk/services";
 import { Context, Effect, Layer } from "effect";
 import { resolveScriptPath } from "../services/host-tooling-engine.ts";
@@ -14,16 +14,16 @@ import { type DecideProjectApproval, requireProjectApproval } from "./authorize.
 import { coveredContentDigest, makeHostApprovalStore } from "./store.ts";
 
 /** `file` is a script under a project's `.lando/scripts/`. */
-export const scriptApproval = (file: string): HostApprovalRequest => {
+export const scriptApproval = (file: string): PendingApproval => {
   const name = projectScriptId(file)?.replace(/^app:/u, "");
   return {
     kind: "script",
     file,
     path: [],
-    detail: approvalDetail(
-      name === undefined ? "Run this script" : `Run this script when you use \`lando ${quoted(name)}\``,
+    describe: (text) => [
+      name === undefined ? "Run this script" : `Run this script when you use \`lando ${text.quoted(name)}\``,
       "  A change to it asks again.",
-    ),
+    ],
   };
 };
 
@@ -52,7 +52,7 @@ const reviewScript = Effect.fnUntraced(function* (appRoot: string, file: string,
 const denied = (appRoot: string, file: string) =>
   new HostApprovalRequiredError({
     appRoot,
-    items: [scriptApproval(file)],
+    items: [writeApproval(scriptApproval(file))],
     message: "Lando could not verify the reviewed project script.",
     remediation: "Review the script and run `lando app:trust` again.",
   });

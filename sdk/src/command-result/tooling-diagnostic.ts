@@ -1,10 +1,4 @@
-import {
-  HostApprovalRequiredError,
-  LandofileEventStepFailedError,
-  ToolingCompileError,
-} from "@lando/sdk/errors";
-import { isPlainRecord } from "@lando/sdk/landofile";
-import { maskHostApprovalItem } from "@lando/sdk/renderer";
+import { LandofileEventStepFailedError, ToolingCompileError } from "@lando/sdk/errors";
 import {
   type FailureRole,
   TaggedErrorJson,
@@ -83,20 +77,6 @@ export const projectToolingDiagnostic = (
     { redactor, maxBytes },
   );
 };
-
-const isHostApprovalItems = Schema.is(HostApprovalRequiredError.fields.items);
-
-/** Mask the items of a refused approval, at any depth, so that each says when part of it is hidden. */
-const maskApprovals = <A extends Readonly<Record<string, unknown>>>(
-  diagnostic: A,
-  redactor: Pick<Redactor, "redactString">,
-): A => ({
-  ...diagnostic,
-  ...(diagnostic._tag === "HostApprovalRequiredError" && isHostApprovalItems(diagnostic.items)
-    ? { items: diagnostic.items.map((item) => maskHostApprovalItem(item, redactor.redactString)) }
-    : {}),
-  ...(isPlainRecord(diagnostic.cause) ? { cause: maskApprovals(diagnostic.cause, redactor) } : {}),
-});
 
 type RefusalDetails = {
   readonly issues?: readonly ValidationIssue[] | undefined;
@@ -187,11 +167,7 @@ const projectDetails = <A extends RefusalSummary>(
   }
   const { cause } = taggedErrorJson({ cause: diagnostic.cause });
   if (cause === undefined) return result;
-  const redactedCause = redactValueWithPolicy(
-    redactor,
-    diagnosticPolicy,
-    isPlainRecord(cause) ? maskApprovals(cause, redactor) : cause,
-  );
+  const redactedCause = redactValueWithPolicy(redactor, diagnosticPolicy, cause);
   const withCause = { ...result, cause: redactedCause };
   return serializedBytes(withCause, redactor) <= maxBytes ? withCause : result;
 };
@@ -247,5 +223,5 @@ export const projectCommandDiagnostic = (
   if (isToolingFailure(diagnostic)) return projectToolingDiagnostic(diagnostic, redactor, { maxBytes });
   if (isEventStepFailure(diagnostic) && diagnostic.exitCode === undefined && diagnostic.outputTail === "")
     return projectEventStepRefusal(diagnostic, redactor, maxBytes);
-  return maskApprovals(diagnostic, redactor);
+  return diagnostic;
 };

@@ -13,7 +13,11 @@ import type { HostApprovalRequiredError } from "@lando/sdk/errors";
 import type { AppPlan, LandofileEventName } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { effectiveToolingForPlan, toolingSourceResolverForPlan } from "../planner/effective-tooling.ts";
-import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
+import {
+  eventStepSites,
+  invocationAuthorityForPlan,
+  shownSitesForPlan,
+} from "../planner/invocation-authority.ts";
 import { installedPluginCommands } from "../plugins/contribution-graph.ts";
 import type { ReachedHostCode } from "../project-approval/events.ts";
 import {
@@ -38,30 +42,31 @@ const siteGrant = (
   site: EventHostSite,
 ): HostCodeGrant | undefined => {
   const { tasks, outsideFiles } = targets;
-  const appRoot = String(plan.root);
-  const own = site.kind === "event" ? sitesUnder(program, ["events", site.event, site.index]) : [];
-  if (site.kind === "event")
+  const shown = shownSitesForPlan(plan);
+  if (site.kind === "event") {
+    const own = eventStepSites(plan, site.event, site.index);
     return eventGrant(
-      { ...site, appRoot, sites: own },
+      { ...site, ...own },
       {
         file: eventStepFile("project", plan.metadata.source),
         path: ["events", site.event, site.index],
       },
       literalTargets(site.step, outsideFiles),
       {
-        runs: reachedHostCode(site.step, targets, { sites: program, appRoot }, own),
+        runs: reachedHostCode(site.step, targets, shown, own.sites),
         outside: stepOutsidePaths(site.step, outsideFiles),
       },
     );
+  }
   const task = site.kind === "task" ? tasks[site.name] : undefined;
   if (site.kind !== "task" || task === undefined) return undefined;
   const source = toolingSourceResolverForPlan(plan)(site.name);
   return toolingGrant(
     {
-      appRoot,
       name: site.name,
       task,
       sites: sitesUnder(program, ["tooling", site.name]),
+      shownSites: sitesUnder(shown, ["tooling", site.name]),
       locate: (path) => {
         const origin = source.locate?.(path);
         return {
@@ -167,7 +172,7 @@ export const withHostStepApproval = Effect.fnUntraced(function* <
   const scriptIds = new Set(sites.flatMap((site) => (site.kind === "script" ? [site.id] : [])));
   yield* approve(leaf.authoredIndex, {
     files,
-    runs: reachedHostCode(step, targets, { sites: program, appRoot: String(plan.root) }),
+    runs: reachedHostCode(step, targets, shownSitesForPlan(plan)),
     grants: [...grants.values()],
     scripts: [...scriptIds].flatMap((id) => scripts.get(id) ?? []),
   });
