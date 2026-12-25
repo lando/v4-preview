@@ -462,12 +462,13 @@ That finishes the attempt with its existing sync sessions and history. `lando re
 
 `lando stop` and `lando destroy` work from any phase, as long as Lando can verify the attempt's sessions and sync targets belong to this app and safely recover pending file changes. Stop pauses the sessions and keeps the attempt for the next start. Destroy syncs each session's pending changes back to the project, then discards the attempt's sync sessions and sync targets. **Destroy also deletes the app's named data volumes by default.** Use `lando destroy --keep-data` to keep them.
 
-Lando refuses to continue in four cases:
+Lando refuses to continue in five cases:
 
 | Refusal | What to do |
 | --- | --- |
 | The provider, file-sync engine, or mount settings changed since the attempt | Put the recorded provider, engine, and mount settings back, then run `lando start`. |
 | A sync session is missing after the app may have written to its target | Restore that session's synchronization history in the file-sync engine, then run `lando start`. `lando stop` still stops the app's writers. `lando destroy` refuses until the history is back, because the target may hold the only copy of what the app wrote. Lando leaves the target alone. |
+| A sync session stopped itself because the project folder or its copy in the volume was emptied, deleted, or replaced | Keep the app's volumes: they may hold the only copy of some files. Lando has deleted nothing, and can't restart such a session yet. See [When sync stops itself](../setup/file-sync-mutagen.mdx#when-sync-stops-itself). |
 | You named different services with `-s` while services in the attempt were waiting for a build | Finish the attempt with `lando start`, or run `lando destroy --keep-data` before changing the selection. |
 | The engine lists a session Lando didn't record for this app | Lando leaves that session untouched. Inspect it, and clear it only once you know what owns it. |
 

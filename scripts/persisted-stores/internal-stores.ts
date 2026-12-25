@@ -404,7 +404,7 @@ export const INTERNAL_PERSISTED_STORES = [
     },
     lifecycle: "none",
     appOwnership: {
-      retiredBy: "the next container published for that service; destroy leaves it",
+      retiredBy: "teardown, once the container is removed, or the next container published for that service",
       foundBy: { notNeeded: "it names an app id and address, not a folder" },
     },
   },
