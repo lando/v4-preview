@@ -3,6 +3,7 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
 import { ProviderId } from "@lando/sdk/schema";
 import { Effect } from "effect";
+import { BUILT_ARTIFACT_STORE_LABEL } from "../src/image-build.ts";
 import { removeContainerArtifact } from "../src/image-remove.ts";
 import { FakeEngine } from "./support/fake-engine.ts";
 
@@ -163,3 +164,90 @@ test("container lookup errors fail rather than reporting incomplete in-use evide
     failure: { _tag: "ProviderInternalError", operation: "removeArtifact" },
   });
 });
+
+/** A Docker engine holding one image whose last name is a build's temporary base name. */
+const temporaryBase = (inspection: { readonly status: number; readonly body: string }) => {
+  const temporary = `${ref}:base-1`;
+  const names = new Map([[temporary, "sha256:base"]]);
+  const images = new Set(["sha256:base"]);
+  const removal = removeContainerArtifact(
+    {
+      request: ({ method, path }) =>
+        Effect.sync(() => {
+          const url = new URL(path, "http://engine");
+          if (url.pathname === "/images/create") {
+            images.add("sha256:empty");
+            names.set(`${url.searchParams.get("repo")}:${url.searchParams.get("tag")}`, "sha256:empty");
+            return { status: 200, body: "" };
+          }
+          if (method === "GET") return inspection;
+          // An engine deletes an image with its last name.
+          images.delete(names.get(temporary) ?? "");
+          names.delete(temporary);
+          return { status: 200, body: "[]" };
+        }),
+    },
+    { providerId: ProviderId.make("docker"), ref: temporary, pruneParents: false },
+    ctx,
+  );
+  return { removal, names, images };
+};
+const inspected = (config: unknown) => ({ status: 200, body: JSON.stringify({ Config: config }) });
+const store = (key: string) => inspected({ Labels: { [BUILT_ARTIFACT_STORE_LABEL]: key } });
+
+test.each([
+  ["a pulled image outlives it", inspected({ Labels: null }), true],
+  [
+    "an image that only mentions the label outlives it",
+    inspected({ Cmd: [BUILT_ARTIFACT_STORE_LABEL] }),
+    true,
+  ],
+  ["an image made from another store's artifact outlives it", store("ffff0000"), true],
+  ["an image this store built goes with it", store("0123abcd"), false],
+])("removing a build's temporary base name: %s", async (_, inspection, survives) => {
+  const { removal, names, images } = temporaryBase(inspection);
+
+  expect(await Effect.runPromise(removal)).toEqual({ kind: "removed" });
+  expect([...names]).toEqual([]);
+  expect([...images]).toEqual(survives ? ["sha256:base"] : []);
+});
+
+test.each([
+  ["fails", { status: 500, body: '{"message":"database is locked"}' }],
+  ["does not decode", { status: 200, body: "not JSON" }],
+])("an inspection that %s removes nothing and fails the removal", async (_, inspection) => {
+  const { removal, names, images } = temporaryBase(inspection);
+
+  expect(await Effect.runPromise(Effect.result(removal))).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "ProviderInternalError", operation: "removeArtifact" },
+  });
+  expect(names.size).toBe(1);
+  expect([...images]).toEqual(["sha256:base"]);
+});
+
+test("a temporary base name that is already gone is absent", async () => {
+  const { removal } = temporaryBase({ status: 404, body: '{"message":"No such image"}' });
+
+  expect(await Effect.runPromise(removal)).toEqual({ kind: "absent" });
+});
+
+test.each(["acme/app:base-2", "lando-build-tools:base-2", "acme/lando-build-0123abcd-web:base-2"])(
+  "removing %s, which no build named, sends only the removal",
+  async (name) => {
+    const requests: string[] = [];
+    await Effect.runPromise(
+      removeContainerArtifact(
+        {
+          request: ({ method }) => {
+            requests.push(method);
+            return Effect.succeed({ status: 200, body: "[]" });
+          },
+        },
+        { providerId: ProviderId.make("docker"), ref: name },
+        ctx,
+      ),
+    );
+    expect(requests).toEqual(["DELETE"]);
+  },
+);

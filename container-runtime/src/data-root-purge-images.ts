@@ -4,7 +4,7 @@ import { Effect, Result, Schema } from "effect";
 import type { EngineHttpApi, EngineHttpRequest, ProviderErrorContext } from "./engine-api.ts";
 import { missingRequest } from "./engine-errors.ts";
 import { BUILT_ARTIFACT_PREFIX, BUILT_ARTIFACT_STORE_LABEL } from "./image-build.ts";
-import { listImageSummaries, normalizeImageRef } from "./image-list.ts";
+import { listBuildBaseNames, listImageSummaries, normalizeImageRef } from "./image-list.ts";
 import { removeContainerArtifact } from "./image-remove.ts";
 
 const Image = Schema.fromJsonString(
@@ -44,6 +44,7 @@ export const makeDataRootPurgeImages = (
   const images = listImageSummaries(api, { labels: { [BUILT_ARTIFACT_STORE_LABEL]: buildStore } }, ctx, {
     all: true,
   });
+  const buildBases = listBuildBaseNames(api, buildStore, ctx);
   const inspect = Effect.fnUntraced(function* (ref: string) {
     const response = yield* read({ method: "GET", path: `/images/${encodeURIComponent(ref)}/json` }, true);
     if (response.status === 404) return undefined;
@@ -60,6 +61,7 @@ export const makeDataRootPurgeImages = (
     const removed: string[] = [];
     const retained: string[] = [];
     const failed: string[] = [];
+    const temporaryNames = (yield* buildBases).flatMap(imageTags);
     const candidates = new Map((yield* images).map((image) => [bareImageId(image.Id), image]));
     const children = new Map<string, Set<string>>();
     // Some engines remove the parent image record even if a child still uses its layers.
@@ -148,6 +150,19 @@ export const makeDataRootPurgeImages = (
         retained.push(...blocked);
         break;
       }
+    }
+    for (const ref of temporaryNames) {
+      const result = yield* Effect.result(
+        removeContainerArtifact(
+          api,
+          { providerId: ProviderId.make(ctx.providerId), ref, pruneParents: false },
+          ctx,
+        ),
+      );
+      if (Result.isFailure(result)) failed.push(`temporary image name ${ref}: ${result.failure.message}`);
+      else if (result.success.kind === "removed") removed.push(`temporary image name ${ref}`);
+      else if (result.success.kind === "in-use")
+        retained.push(`temporary image name ${ref}: ${result.success.reason}`);
     }
     return { removed, retained, failed };
   });
