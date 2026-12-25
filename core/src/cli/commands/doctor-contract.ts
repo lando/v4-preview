@@ -7,7 +7,12 @@
  */
 
 import { ConfigError } from "@lando/sdk/errors";
-import { AgentSocketDelivery, ConfigLintViolation, TrustStoreStatus } from "@lando/sdk/schema";
+import {
+  AgentSocketDelivery,
+  ConfigLintViolation,
+  SchemaNotCredentialAnnotationId,
+  TrustStoreStatus,
+} from "@lando/sdk/schema";
 import { Schema } from "effect";
 
 /** Report section ids in display and collection order. */
@@ -206,7 +211,10 @@ export const DoctorProvider = Schema.Struct({
   version: Schema.optionalKey(Schema.String),
   runtimeStatus: Schema.optionalKey(Schema.String),
   runtime: Schema.optionalKey(DoctorRuntime),
-  capabilities: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  // Provider-declared facts such as `secretFiles`, whose names only look like credentials.
+  capabilities: Schema.optionalKey(
+    Schema.Record(Schema.String, Schema.Unknown.annotate({ [SchemaNotCredentialAnnotationId]: true })),
+  ),
 });
 export type DoctorProvider = typeof DoctorProvider.Type;
 

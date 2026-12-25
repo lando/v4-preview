@@ -1,6 +1,7 @@
 import { basename, dirname, join } from "node:path";
 import { AbsolutePath, type AppPlanBase, type LoadScopedLandofile } from "@lando/sdk/schema";
 import { Option, Schema } from "effect";
+import { DEFAULT_APP_NAME } from "../planner/naming.ts";
 
 export const SCRATCH_EXTENSION_KEY = "@lando/core/scratch";
 
@@ -46,6 +47,7 @@ export const scratchIdForInstanceRoot = (scratchDir: string, root: string): stri
 export const ScratchPlanExtension = Schema.Struct({
   id: Schema.optionalKey(Schema.String),
   projectRoot: Schema.optionalKey(AbsolutePath),
+  projectIdentity: Schema.optionalKey(Schema.String),
   shareGlobalStorage: Schema.optionalKey(Schema.Boolean),
 });
 export type ScratchPlanExtension = typeof ScratchPlanExtension.Type;
@@ -64,9 +66,21 @@ export const isManagedScratchPlan = (plan: Pick<AppPlanBase, "extensions">): boo
 export const scratchProjectRoot = (plan: Pick<AppPlanBase, "root" | "extensions">): string =>
   decodeScratchExtension(plan)?.projectRoot ?? String(plan.root);
 
+/** What two copies of one project share: its name, or its root when its Landofile gives it none. */
+export const projectIdentity = (name: string | undefined, root: string): string =>
+  name === undefined || name === DEFAULT_APP_NAME ? root : name;
+
+/** The identity of the project a plan runs; a scratch plan itself is named for the scratch id. */
+export const planProjectIdentity = (plan: Pick<AppPlanBase, "name" | "root" | "extensions">): string =>
+  decodeScratchExtension(plan)?.projectIdentity ?? projectIdentity(plan.name, plan.root);
+
 export const stampScratchExtension = <P extends AppPlanBase>(
   plan: P,
-  input: { readonly id: string; readonly projectRoot: AbsolutePath },
+  input: {
+    readonly id: string;
+    readonly projectRoot: AbsolutePath;
+    readonly projectIdentity: string;
+  },
 ): P => {
   const existing = decodeScratchExtension(plan);
   return {
@@ -77,6 +91,7 @@ export const stampScratchExtension = <P extends AppPlanBase>(
         ...(existing?.shareGlobalStorage === true ? { shareGlobalStorage: true } : {}),
         id: input.id,
         projectRoot: input.projectRoot,
+        projectIdentity: input.projectIdentity,
       },
     },
   };

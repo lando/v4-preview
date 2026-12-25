@@ -80,7 +80,7 @@ const applyPhpFeature = (ctx: ServiceFeatureContext): void => {
   }
   if (stock) {
     ctx.addBuildStep(phpBaselineBuildStep());
-    for (const step of phpPrerequisiteBuildSteps(service.composer)) ctx.addBuildStep(step);
+    for (const step of phpPrerequisiteBuildSteps(version, service.composer)) ctx.addBuildStep(step);
     if (service.framework === "wordpress") {
       ctx.addBuildStep(PHP_WP_CLI_STEP);
       addEnvRecord(ctx, { WP_CLI_ALLOW_ROOT: "1" });

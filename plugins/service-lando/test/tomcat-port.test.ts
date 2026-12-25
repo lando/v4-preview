@@ -116,7 +116,14 @@ describe("Tomcat authored HTTP port", () => {
   test.each([
     { type: "tomcat", image: "acme/tomcat:custom", port: 8005 },
     { type: "tomcat", build: { context: "." }, port: 8005 },
-  ])("allows reclaiming 8005 when image config is author-owned: %j", async (definition) => {
+    { type: "tomcat", port: 8005, volumes: ["./server.xml:/usr/local/tomcat/conf/server.xml"] },
+    { type: "tomcat", port: 8005, volumes: ["./conf:/usr/local/tomcat/conf"] },
+    {
+      type: "tomcat",
+      port: 8005,
+      mounts: [{ type: "bind", source: "./conf", target: "/usr/local/tomcat/conf" }],
+    },
+  ])("allows reclaiming 8005 when server.xml is author-owned: %j", async (definition) => {
     const plan = await planTomcat(definition);
     expect(serverXmlMount(plan)).toBeUndefined();
     expect(plan.endpoints).toContainEqual(expect.objectContaining({ port: 8005, primary: true }));
@@ -146,5 +153,30 @@ describe("Tomcat authored HTTP port", () => {
       file: "server.xml",
       port: 9090,
     });
+  });
+
+  test.each([
+    ["server.xml", "./server.xml:/usr/local/tomcat/conf/server.xml"],
+    ["its directory", "./conf:/usr/local/tomcat/conf"],
+  ])("hints an authored mount over %s about the HTTP connector", async (_label, volume) => {
+    const plan = await planTomcat({ type: "tomcat", port: 9090, volumes: [volume] });
+    expect(serverXmlMount(plan)).toBeUndefined();
+    expect(plan.listenerAuthority).toMatchObject({
+      owner: "image",
+      daemon: "Tomcat",
+      setting: '<Connector port="9090">',
+      file: "server.xml",
+      port: 9090,
+    });
+  });
+
+  test("claims no authority when an authored mount replaces only the ROOT context", async () => {
+    const plan = await planTomcat({
+      type: "tomcat",
+      port: 9090,
+      volumes: [`./ROOT.xml:${TOMCAT_ROOT_CONTEXT_PATH}`],
+    });
+    expect(serverXmlMount(plan)).toBeDefined();
+    expect(plan.listenerAuthority).toBeUndefined();
   });
 });

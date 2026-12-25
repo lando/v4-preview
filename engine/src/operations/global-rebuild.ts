@@ -23,8 +23,6 @@ import type {
   PluginManifestError,
   ProxyApplyError,
   ProxyError,
-  ProxySetupError,
-  RouterWatcherError,
   SecretNotFoundError,
   SecretReferenceInvalidError,
   SecretStoreUnavailableError,
@@ -48,6 +46,7 @@ import {
 import { DateTime, Effect, Schema } from "effect";
 import { withGlobalRoutePublication } from "../global-app/activation-scope.ts";
 import { StartAfterStop } from "../lifecycle/interrupted-restores.ts";
+import type { setupRouter } from "../lifecycle/routes.ts";
 import { requireOwningEngine } from "../providers/app-placement.ts";
 import { liveInventoryObservable, observeRuntime } from "../providers/runtime-observation.ts";
 import { withArtifactOutcomes } from "../services/build-artifact-outcomes.ts";
@@ -83,6 +82,7 @@ export type GlobalRebuildError =
   | import("@lando/sdk/services").FileSystemError
   | Effect.Error<ReturnType<typeof installAndLoadGlobalPlan>>
   | Effect.Error<ReturnType<typeof prepareGlobalReplacement>>
+  | Effect.Error<ReturnType<typeof setupRouter>>
   | ServiceNotReadyError
   | StateStoreError
   | GlobalAppError
@@ -96,8 +96,6 @@ export type GlobalRebuildError =
   | ProxyApplyError
   | ProviderError
   | ProxyError
-  | ProxySetupError
-  | RouterWatcherError
   | SecretNotFoundError
   | SecretStoreUnavailableError
   | SecretReferenceInvalidError;
@@ -250,7 +248,7 @@ export const globalRebuild = Effect.fn("GlobalRebuild.rebuild")(
         yield* revalidateRouter;
         const servicesRebuilt = startedServices(
           yield* collectObservedConnections(builtPlan, outcome.ready),
-          applied.changes,
+          outcome.changes,
           applied.artifacts,
         );
 

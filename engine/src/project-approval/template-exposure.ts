@@ -25,6 +25,7 @@ import {
   type Exposure,
   collectBindExposures,
   collectConfigurationExposures,
+  collectSecretFileExposures,
   exposureGrant,
   physicalBind,
   refused,
@@ -115,13 +116,16 @@ const projectTemplateFacts = Effect.fnUntraced(function* (
   const exposure = [
     ...collectConfigurationExposures(input, file),
     ...(yield* collectBindExposures(input, root, file)),
+    ...(yield* collectSecretFileExposures(input, [root], file)).exposures,
   ];
   if (
     exposure.some(
       ({ kind, unresolved }) =>
         unresolved === true ||
         kind === "readiness-command" ||
-        !["bind-mount", "container-security", "router-bind", "agent-forwarding"].includes(kind),
+        !["bind-mount", "secret-file", "container-security", "router-bind", "agent-forwarding"].includes(
+          kind,
+        ),
     )
   )
     return yield* refusal;

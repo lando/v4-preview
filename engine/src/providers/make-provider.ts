@@ -104,7 +104,7 @@ export const makeProviderFactory = (services: ProviderRuntimeContext) => {
         Effect.map((runtime) =>
           withProviderErrorRedaction(
             {
-              ...withOutputRegistration(runtime, (target) => {
+              ...withOutputRegistration(runtime, (target, origin) => {
                 if (redaction._tag === "None")
                   return Effect.fail(
                     new ProviderUnavailableError({
@@ -121,7 +121,12 @@ export const makeProviderFactory = (services: ProviderRuntimeContext) => {
                     : target;
                 return contribution.appliedStateInventory(context).pipe(
                   Effect.flatMap(({ plans }) =>
-                    registerProviderOutput({ target: selected, provider: runtime, appliedPlans: plans }),
+                    registerProviderOutput({
+                      target: selected,
+                      provider: runtime,
+                      appliedPlans: plans,
+                      origin,
+                    }),
                   ),
                   Effect.provideService(PathsService, paths),
                   Effect.provideService(PrivateFileAccessService, privateFileAccess),
