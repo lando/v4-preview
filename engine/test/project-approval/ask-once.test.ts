@@ -338,7 +338,7 @@ test("the question names the task that the user's own step picks from their envi
       app({}, { tooling: { leaf: { service: ":host", cmd: "echo leaf" } } }),
     );
     const { questions, decide } = person();
-    const hostEvents = { "pre-start": [{ task: "{{ env.LANDO_TEST_TASK }}" }] };
+    const hostEvents = { "pre-start": [{ command: "app:{{ env.LANDO_TEST_TASK }}" }] };
     const { host, refused } = await makeMachine(project, { decide, hostEvents }).start();
     expect({ host, refused }).toEqual({ host: ["echo leaf"], refused: [] });
     expect(questions.map(({ paths }) => paths)).toEqual([["tooling.leaf.cmd"]]);

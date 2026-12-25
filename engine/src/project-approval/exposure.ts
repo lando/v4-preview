@@ -1,6 +1,6 @@
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
-import { typeScriptApproval } from "@lando/landofile/approval-text";
+import { type PendingApproval, typeScriptApproval } from "@lando/landofile/approval-text";
 import { attributeLintIssue } from "@lando/landofile/lint";
 import { provenanceOf } from "@lando/landofile/provenance";
 import { HostApprovalRequiredError, type LandofileValidationError } from "@lando/sdk/errors";
@@ -11,7 +11,7 @@ import {
   effectiveReadiness,
 } from "@lando/sdk/schema";
 import { ConfigService, StateStore } from "@lando/sdk/services";
-import { Effect, Option } from "effect";
+import { Array as Arr, Effect, Option } from "effect";
 import {
   type ApprovalGrant,
   type ApprovalRequest,
@@ -184,31 +184,28 @@ export const recheckProjectExposure = Effect.fnUntraced(function* (
     );
     return;
   }
-  const services = Object.entries(plan.services);
-  const [security, ...otherSecurity] = effectiveComposeSecurity(plan, file);
   const report = yield* reportApprovals;
-  if (security !== undefined)
-    return yield* refused(plan.root, report([exposureItem(security), ...otherSecurity.map(exposureItem)]));
-  for (const [name, service] of services) {
-    const probe = effectiveReadiness(service);
-    if (
-      probe?.kind === "command" &&
-      probe.executionTarget === "host" &&
-      (service.readiness === undefined || service.readinessSource !== "contributed")
-    ) {
-      return yield* refused(
-        plan.root,
-        report([
-          {
-            kind: "readiness-command",
-            file,
-            path: ["services", name, service.readiness === undefined ? "healthcheck" : "readiness"],
-            describe: (text) => readinessDetail(text, name, probe.command),
-          },
-        ]),
-      );
-    }
-  }
+  const refuse = (root: string, items: readonly PendingApproval[]) =>
+    Arr.isReadonlyArrayNonEmpty(items) ? Effect.fail(refused(root, report(items))) : Effect.void;
+  const services = Object.entries(plan.services);
+  yield* refuse(plan.root, [
+    ...effectiveComposeSecurity(plan, file).map(exposureItem),
+    ...services.flatMap(([name, service]): PendingApproval[] => {
+      const probe = effectiveReadiness(service);
+      return probe?.kind === "command" &&
+        probe.executionTarget === "host" &&
+        (service.readiness === undefined || service.readinessSource !== "contributed")
+        ? [
+            {
+              kind: "readiness-command",
+              file,
+              path: ["services", name, service.readiness === undefined ? "healthcheck" : "readiness"],
+              describe: (text) => readinessDetail(text, name, probe.command),
+            },
+          ]
+        : [];
+    }),
+  ]);
   const hasReviewedSources = services.some(
     ([, service]) =>
       service.mounts.some(
@@ -225,15 +222,11 @@ export const recheckProjectExposure = Effect.fnUntraced(function* (
     try: () => realpath(plan.root),
     catch: () => projectRootChanged(plan.root, [{ kind: "project-root", file, path: [] }]),
   });
-  const [first, ...rest] = yield* collectBindExposures({ plan }, [root], file).pipe(
+  const binds = yield* collectBindExposures({ plan }, [root], file).pipe(
     Effect.catchTag("LandofileValidationError", (error) => Effect.fail(landofileInvalid(root, file, error))),
   );
-  if (first !== undefined)
-    return yield* refused(root, report([exposureItem(first), ...rest.map(exposureItem)]));
   const secretFiles = yield* collectSecretFileExposures({ plan }, [root], file);
-  const [secret, ...otherSecrets] = secretFiles.exposures;
-  if (secret !== undefined)
-    return yield* refused(root, report([exposureItem(secret), ...otherSecrets.map(exposureItem)]));
+  yield* refuse(root, [...binds, ...secretFiles.exposures].map(exposureItem));
   rememberReviewedSecretFiles(plan, secretFiles.paths);
 });
 
