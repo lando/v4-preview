@@ -923,6 +923,13 @@ listing every remaining issue and its fix in that warning's `issues` array.
 set/unset use the same rule. `telemetry off` applies it to `telemetry.enabled`.
 `config edit` still validates the whole edited file.
 
+After `app:config` `set`, `unset`, or `edit` saves a change, Lando lints the app.
+Findings arrive as `LANDO_CONFIG_LINT_FINDINGS` warnings, one for errors and one
+for warnings, while the command still exits 0. `context.severity` tells them
+apart, `context.total` counts every finding, and `issues` lists up to five with
+their paths and fixes. Treat `error` as a change the app can't fully run with,
+unless your script's next command finishes the edit.
+
 A problem in another layer does not block the write. Once the candidate file
 is valid, the successful envelope carries a warning
 with code `LANDO_CONFIG_OTHER_SOURCE_INVALID`, whose `message`,

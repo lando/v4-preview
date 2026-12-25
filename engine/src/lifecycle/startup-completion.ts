@@ -1,6 +1,12 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { AppPlacementError, type GlobalAppError, ScratchAppError } from "@lando/sdk/errors";
-import { type AppPlanBase, type RouterConfig, type ServicePlan, isDownRunStatus } from "@lando/sdk/schema";
+import {
+  type AppPlanBase,
+  type RouterConfig,
+  type ServiceContainerChange,
+  type ServicePlan,
+  isDownRunStatus,
+} from "@lando/sdk/schema";
 import type { BuildOrchestrator, RouterServiceShape } from "@lando/sdk/services";
 import type { ProgressEmitter } from "@lando/sdk/task-progress";
 import { Effect } from "effect";
@@ -59,6 +65,7 @@ export type GlobalGroups<E> = {
   readonly outcome: {
     readonly builtPlan: AppPlanBase;
     readonly services: ReadonlyArray<ServicePlan>;
+    readonly changes: Readonly<Record<string, ServiceContainerChange>>;
     readonly credentialUnready?: Readiness["credentialUnready"];
     readonly failures: ReadonlyArray<{ readonly names: ReadonlyArray<string>; readonly error: E }>;
   };

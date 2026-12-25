@@ -104,8 +104,8 @@ When Lando records that your application, command, or custom image configures a
 typed service's listener, `lando info` adds a `listener` row. Application-owned
 listeners list the port variables Lando sets, such as `PORT` and
 `FLASK_RUN_PORT`. A replacement command gets the argument it must pass, such as
-`--port 27018`; a custom image gets the setting it must supply and its file when
-known. The row is configuration advice from the plan, not a socket observation
+`--port 27018`; a custom image, or a configuration file you mount over Lando's,
+gets the setting it must supply and its file when known. The row is configuration advice from the plan, not a socket observation
 or a readiness result. It is absent when no ownership advice was recorded.
 
 For the structured fields, run:

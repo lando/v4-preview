@@ -177,7 +177,9 @@ const harness = (input: {
     execStream: (_target: ExecTarget, spec: CommandSpec) =>
       Stream.make({ exitCode: record(executedLabel(spec.command, "exec")) }),
     readAppEnvironment: () =>
-      Effect.sync(() => (input.appSecrets?.(executed) ?? []).map((value) => Redacted.make(value))),
+      Effect.sync(() =>
+        (input.appSecrets?.(executed) ?? []).map((value) => ({ value: Redacted.make(value) })),
+      ),
     exec: (_target: ExecTarget, spec: CommandSpec) =>
       Effect.sync(() => {
         const exitCode = record(executedLabel(spec.command, "exec"));

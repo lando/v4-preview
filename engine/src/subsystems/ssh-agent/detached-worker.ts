@@ -182,7 +182,7 @@ export const startDetachedAgentRelayWorker = Effect.fn("AgentRelay.startDetached
                       if (!(yield* isOwnerOnlyRecordFile(closing.path, options.privateFileAccess)))
                         return yield* Effect.fail(workerError("Worker record is not private."));
                       yield* Effect.promise(() => worker.terminate());
-                      yield* disposeAgentRelayWorker(closing, options.app, options);
+                      yield* disposeAgentRelayWorker(closing, options.app, options, "stop");
                     }),
                   ),
                 ),

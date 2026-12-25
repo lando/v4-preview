@@ -144,12 +144,27 @@ test.each([
   expect(encode).toThrow(expect.objectContaining({ field }));
 });
 
+test.each([
+  [2_097_151, [0x37, 0x37, 0x37, 0x37, 0x37, 0x37, 0x37, 0]],
+  // The GNU format: 0x80, then the id as a big-endian number. 1126400123 is 0x4323807b.
+  [2_097_152, [0x80, 0, 0, 0, 0, 0x20, 0, 0]],
+  [1_126_400_123, [0x80, 0, 0, 0, 0x43, 0x23, 0x80, 0x7b]],
+  [4_294_967_294, [0x80, 0, 0, 0, 0xff, 0xff, 0xff, 0xfe]],
+])("writes owner id %d in the form its size needs", (id, bytes) => {
+  const owned = encodeUstarHeader({ ...file, uid: id, gid: id });
+  expect([...owned.subarray(108, 116)]).toEqual(bytes);
+  expect([...owned.subarray(116, 124)]).toEqual(bytes);
+  const sum = owned.reduce((total, byte, index) => total + (index >= 148 && index < 156 ? 32 : byte), 0);
+  expect(Number.parseInt(decoder.decode(owned.subarray(148, 154)), 8)).toBe(sum);
+});
+
 test.each(["mode", "uid", "gid", "size", "mtime"] as const)(
   "rejects invalid octal values when encoding %s",
   (field) => {
     // Given
-    const width = field === "size" || field === "mtime" ? 12 : 8;
-    for (const value of [-1, 0.5, Number.NaN, Number.POSITIVE_INFINITY, 8 ** (width - 1)]) {
+    const tooLarge =
+      field === "size" || field === "mtime" ? 8 ** 11 : field === "mode" ? 8 ** 7 : 2 ** 32 - 1;
+    for (const value of [-1, 0.5, Number.NaN, Number.POSITIVE_INFINITY, tooLarge]) {
       const input = { ...file, [field]: value };
       // When
       const encode = () => encodeUstarHeader(input);
