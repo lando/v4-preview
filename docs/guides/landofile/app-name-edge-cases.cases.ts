@@ -1,4 +1,5 @@
 import { expect } from "bun:test";
+import { mkdir, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { Effect } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
@@ -42,7 +43,166 @@ writeFileSync(file, readFileSync(file, "utf8").replace(/^name: .*/m, "name: ${na
   };
 };
 
+type Context = Parameters<GuideCase["run"]>[0];
+
+/** Creates an app folder with no `name:` and returns a runner for JSON commands in it. */
+const folderApp = Effect.fnUntraced(function* (context: Context, relative: string, landofile = services) {
+  const root = join(context.testDir, relative);
+  yield* Effect.promise(async () => {
+    await mkdir(root, { recursive: true });
+    await Bun.write(join(root, ".lando.yml"), landofile);
+  });
+  return {
+    root,
+    write: (file: string, content: string) => Effect.promise(() => Bun.write(join(root, file), content)),
+    read: (file: string) => Effect.promise(() => Bun.file(join(root, file)).text()),
+    remove: (file: string) => Effect.promise(() => rm(join(root, file))),
+    /** The command's result envelope; streamed commands print it in their last frame. */
+    run: Effect.fnUntraced(function* (exitCode: number, command: string, env?: Record<string, string>) {
+      const result = yield* context.runCli(`lando ${command} --format=json`, {
+        cwd: root,
+        ...(env === undefined ? {} : { env }),
+      });
+      expect(result.exitCode, result.stdout + result.stderr).toBe(exitCode);
+      const last = JSON.parse(result.stdout.trim().split("\n").at(-1) ?? "");
+      return last.envelope ?? last;
+    }),
+  };
+});
+
+const database = "services:\n  db:\n    type: postgres\n";
+
 export const cases: readonly GuideCase[] = [
+  {
+    id: "taken-name-is-refused-until-the-app-gets-its-own",
+    reason: "A second folder with a name in use changes nothing until it takes the suggested name.",
+    tags: ["naming"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const first = yield* folderApp(context, "a/shop");
+        const second = yield* folderApp(context, "b/shop");
+        yield* first.run(0, "start");
+        const collision = {
+          _tag: "AppIdCollisionError",
+          appId: "shop",
+          appRoot: second.root,
+          ownerRoot: first.root,
+          resource: "container",
+          suggested: "b-shop",
+          message: expect.stringContaining("This app has no `name:`, so it uses its folder's name."),
+          remediation: expect.stringContaining("add this line to .lando.local.yml"),
+        };
+        for (const command of ["start", "restart", "rebuild --yes"])
+          expect((yield* second.run(1, command)).error).toMatchObject(collision);
+        expect((yield* second.run(1, "start")).error.remediation).toEndWith("\nname: b-shop");
+        expect((yield* first.run(0, "info")).result.services[0]).toMatchObject({
+          app: "shop",
+          status: "running",
+        });
+        // A stopped app still holds its name.
+        yield* first.run(0, "stop");
+        expect((yield* second.run(1, "start")).error).toMatchObject(collision);
+        yield* second.write(".lando.local.yml", "name: b-shop\n");
+        yield* second.run(0, "start");
+        expect((yield* second.run(0, "info")).result.app).toBe("b-shop");
+        // Destroying the first app frees its name for another folder.
+        yield* first.run(0, "destroy --yes");
+        yield* second.remove(".lando.local.yml");
+        yield* second.run(0, "destroy --yes");
+        yield* second.run(0, "start");
+        expect((yield* second.run(0, "info")).result.app).toBe("shop");
+      }),
+  },
+  {
+    id: "taken-name-of-a-deleted-folder",
+    reason: "A name held by a folder that no longer exists is freed by destroying that root.",
+    tags: ["naming"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const first = yield* folderApp(context, "a/shop", database);
+        const second = yield* folderApp(context, "b/shop", database);
+        yield* first.run(0, "start");
+        yield* Effect.promise(() => rm(first.root, { recursive: true }));
+        const refused = yield* second.run(1, "start");
+        expect(refused.error).toMatchObject({ _tag: "AppIdCollisionError", ownerRoot: first.root });
+        expect(refused.error.remediation).toContain("That folder no longer exists.");
+        expect(refused.error.remediation).toContain(`lando destroy --root ${first.root} --volumes`);
+        yield* second.run(0, `destroy --root ${first.root} --volumes --yes`);
+        yield* second.run(0, "start");
+      }),
+  },
+  {
+    id: "kept-data-holds-the-name",
+    reason: "Data kept by a destroyed app still holds the app's name against another folder.",
+    tags: ["naming"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const first = yield* folderApp(context, "a/shop", database);
+        const second = yield* folderApp(context, "b/shop", database);
+        yield* first.run(0, "start");
+        yield* first.run(0, "destroy --keep-data --yes");
+        expect((yield* second.run(1, "start")).error).toMatchObject({
+          _tag: "AppIdCollisionError",
+          resource: "volume",
+          ownerRoot: first.root,
+          suggested: "b-shop",
+          message: expect.stringContaining('already keeps its data under the name "shop"'),
+        });
+      }),
+  },
+  {
+    id: "folder-name-details",
+    reason:
+      "The folder's name is the real folder's, is never written to a file, and yields to a name you set.",
+    tags: ["naming"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const app = yield* folderApp(context, "real/shop", database);
+        const link = join(context.testDir, "link");
+        yield* Effect.promise(() => symlink(app.root, link, "dir"));
+        const linked = yield* context.runCli("lando app:config --format=json", { cwd: link });
+        expect(JSON.parse(linked.stdout).result).toMatchObject({ app: "shop", landofile: { name: "shop" } });
+        expect(yield* app.read(".lando.yml")).toBe(database);
+
+        yield* app.write(".lando.local.yml", 'name: ""\n');
+        expect((yield* app.run(1, "app:config")).error).toMatchObject({
+          _tag: "LandofileValidationError",
+          issues: [
+            expect.objectContaining({
+              path: ["name"],
+              suggestion: expect.stringContaining("remove `name:`"),
+            }),
+          ],
+        });
+        yield* app.write(".lando.local.yml", 'name: "shop-{{ env.CI_JOB_ID }}"\n');
+        expect((yield* app.run(0, "app:config", { CI_JOB_ID: "4711" })).result.app).toBe("shop-4711");
+        yield* app.remove(".lando.local.yml");
+
+        const spaced = yield* folderApp(context, "My Client Site");
+        expect((yield* spaced.run(0, "app:config")).result.app).toBe("My Client Site");
+        yield* spaced.run(0, "start");
+        expect((yield* spaced.run(0, "info")).result).toMatchObject({
+          app: "My Client Site",
+          services: [
+            expect.objectContaining({
+              app: "my-client-site",
+              url: expect.stringContaining("//web.my-client-site.lndo.site"),
+            }),
+          ],
+        });
+
+        // Naming an app that had no name is a rename: its data keeps the folder's name.
+        yield* app.run(0, "start");
+        yield* app.run(0, "app:config set name storefront");
+        expect(yield* app.read(".lando.yml")).toContain("name: storefront");
+        yield* app.run(0, "start");
+        expect((yield* app.run(0, "info")).result).toMatchObject({ app: "storefront", dataName: "shop" });
+      }),
+  },
   {
     id: "config-write-refuses-reserved-names",
     reason: "A config write that would give the app a reserved name leaves the file alone.",

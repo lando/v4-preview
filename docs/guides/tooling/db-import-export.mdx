@@ -379,7 +379,7 @@ Restore replaces the whole volume, so it refuses when another service in your ap
 
 Reset does not request rebuild refresh. Normal pull policy still applies; snapshot seed requires the exact observed server version and immutable image, and a fresh eligible store. If the server version or image no longer matches, load a `db:export` dump with `lando db:seed <file> --service <service>` instead.
 
-`db:seed` also copies straight from another running Lando app of the same database type on the selected provider. The apps can have different owners. `--from-app` takes the source app's id (its Landofile `name`), `--from-path` takes its folder (relative to the calling directory or absolute), and `--from-service` picks the source's database service when it has more than one. Lando streams the dump between the two containers through a checked temp file in its own scratch space; nothing lands in your checkout and credentials stay off the command line:
+`db:seed` also copies straight from another running Lando app of the same database type on the selected provider. The apps can have different owners. `--from-app` takes the source app's id (the [machine name](../landofile/app-name-edge-cases.mdx#read-the-planner-naming-rules) of its Landofile `name`, or of its folder's name when the Landofile sets none), `--from-path` takes its folder (relative to the calling directory or absolute), and `--from-service` picks the source's database service when it has more than one. Lando streams the dump between the two containers through a checked temp file in its own scratch space; nothing lands in your checkout and credentials stay off the command line:
 
 ```sh
 lando db:seed --from-app shop

@@ -1,0 +1,10 @@
+name: shop
+primary: web
+services:
+  web:
+    type: php:8.4
+    environment:
+      DB_HOST: database
+      DB_NAME: "{{ services.database.creds.database }}"
+  database:
+    type: postgres

@@ -65,12 +65,28 @@
       "digest": "ad739f781388a4ff44597147334d145ffdd688f782a2dae653bb0d5617265f22"
     },
     {
+      "fixture": "docs/guides/app-name-edge-cases/fixtures/client-site",
+      "digest": "84b41d3081bdea1e117eea534d63291697a2fe7d52ad64c16734b5bbeb7eeede"
+    },
+    {
+      "fixture": "docs/guides/app-name-edge-cases/fixtures/global",
+      "digest": "3b59a3766aea3c37d0049a2848d03b3b779ba3dffb12f329ed105cc9439a049f"
+    },
+    {
       "fixture": "docs/guides/app-name-edge-cases/fixtures/non-kebab-landofile",
       "digest": "a405b1cb3fd658d7c4e931719704002bdd2a02e25741f3ff034ec708a67e2358"
     },
     {
       "fixture": "docs/guides/app-name-edge-cases/fixtures/scratch-id-name",
       "digest": "3ba8427c557763ca5607a0284b30e9fab903dd4f074f183733e986a986cbb6e0"
+    },
+    {
+      "fixture": "docs/guides/app-name-edge-cases/fixtures/shop-checkout",
+      "digest": "da997fcaec95a5c389b5cfc53985394397289cd02edf3354ed59cf429f12dfad"
+    },
+    {
+      "fixture": "docs/guides/app-name-edge-cases/fixtures/shop",
+      "digest": "da997fcaec95a5c389b5cfc53985394397289cd02edf3354ed59cf429f12dfad"
     },
     {
       "fixture": "docs/guides/backdrop-workflow/fixtures/backdrop-dev",
@@ -1137,6 +1153,10 @@
     {
       "fixture": "docs/guides/frankenphp/fixtures/frankenphp-demo",
       "digest": "48ba233142c110c21d155b435db71d62a3bc55c6132ade9ff75e9115544f3b60"
+    },
+    {
+      "fixture": "docs/guides/git-worktrees/fixtures/shop-feature-named",
+      "digest": "f790a3452fd1d0aa50917b6931e93cb23e5d1b85b14506c5ee116b65be321623"
     },
     {
       "fixture": "docs/guides/git-worktrees/fixtures/shop-feature",

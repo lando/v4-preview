@@ -374,7 +374,7 @@ lando list
 lando poweroff -y
 ```
 
-`lando list` keeps known apps in the inventory after they stop. It does not use another installation's containers to report an app as active, even when both installations use the same engine. `--all` includes more app kinds, not more installations. Names are not unique: two apps with the same name at different roots are separate rows, and status matches the provider, root, and name together. Status comes from runtime discovery, not the saved plan:
+`lando list` keeps known apps in the inventory after they stop. It does not use another installation's containers to report an app as active, even when both installations use the same engine. `--all` includes more app kinds, not more installations. Names are not unique in the inventory: two apps with the same name at different roots are separate rows, and status matches the provider, root, and name together. Only one of them can hold the name on an engine at a time, and that includes apps from another installation on the same engine. Starting the other fails with `AppIdCollisionError`; see [Fix a name that's already in use](../landofile/app-name-edge-cases.mdx#fix-a-name-thats-already-in-use). Status comes from runtime discovery, not the saved plan:
 
 | Status | Meaning |
 | --- | --- |
