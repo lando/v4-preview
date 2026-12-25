@@ -99,12 +99,16 @@ const isNotCredentialAst = (ast: AST.AST, value: unknown): boolean =>
 const ownValue = (value: object, key: PropertyKey): unknown =>
   Object.getOwnPropertyDescriptor(value, key)?.value;
 
-/** A merge directive, encoded or native. Encoding escapes a mapping that only looks like one as `LandofileLiteral`. */
-const isDirective = (value: unknown, kind: "override" | "reset"): value is object =>
-  typeof value === "object" &&
-  value !== null &&
-  (ownValue(value, "_tag") === (kind === "override" ? "LandofileOverride" : "LandofileReset") ||
-    ownValue(value, LANDOFILE_MERGE_DIRECTIVE) === kind);
+/** A merge directive, encoded or native. A mapping with any other key only looks like one. */
+const isDirective = (value: unknown, kind: "override" | "reset"): value is object => {
+  if (typeof value !== "object" || value === null) return false;
+  const native = ownValue(value, LANDOFILE_MERGE_DIRECTIVE) === kind;
+  if (!native && ownValue(value, "_tag") !== (kind === "override" ? "LandofileOverride" : "LandofileReset"))
+    return false;
+  return Object.keys(value).every(
+    (key) => (key === "_tag" && !native) || (key === "value" && kind === "override"),
+  );
+};
 
 /** What an `!override` carries. The schema has none inside another, so an inner one stands for the same position. */
 const carriedValue = (value: unknown): unknown => {

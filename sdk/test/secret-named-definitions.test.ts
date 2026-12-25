@@ -27,7 +27,7 @@ import { normalizeCandidates } from "../src/command-result/structural-redaction-
 import { VARIANT_EXCLUDED_FIELDS } from "../src/landofile/variant-path.ts";
 import { deriveAuthoringAst } from "../src/schema/landofile-authoring-ast.ts";
 import { authoringExpressionSlot } from "../src/schema/landofile-authoring-expression.ts";
-import { isMergeDirectiveMemberAst } from "../src/schema/landofile-directive.ts";
+import { LANDOFILE_MERGE_DIRECTIVE, isMergeDirectiveMemberAst } from "../src/schema/landofile-directive.ts";
 import { SchemaUserNamedKeysAnnotationId } from "../src/schema/user-named-keys.ts";
 
 const redactor = createRedactor("secrets", { values: ["registered-value"] });
@@ -842,6 +842,10 @@ describe.each(schemas)("renaming a definition in $name ($side)", (entry) => {
       { note: "hunter2" },
       { _tag: "Other", note: "hunter2" },
       { value: "a", note: "hunter2" },
+      { _tag: "LandofileReset", note: "hunter2" },
+      { _tag: "LandofileOverride", value: "a", note: "hunter2" },
+      { [LANDOFILE_MERGE_DIRECTIVE]: "reset", note: "hunter2" },
+      { [LANDOFILE_MERGE_DIRECTIVE]: "override", value: "a", note: "hunter2" },
     ];
     for (const { path, fields } of found.values()) {
       if (fields.length > 0) continue;
