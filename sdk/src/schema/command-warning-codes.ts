@@ -609,6 +609,13 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_PROVIDER_NOT_OBSERVED: {
+    summary:
+      "Lando could not ask a provider which apps are running, so `lando list` shows them as `unknown`.",
+    remediation: "Run `lando doctor` to check the provider, then rerun `lando list`.",
+    context: { providerId: "Provider that could not be asked." },
+    owner: "@lando/engine",
+  },
   LANDO_RAILS_DATABASE_CONFIG: {
     summary:
       "A Rails service's container environment or config/database.yml can send tests to the development database or disconnect Lando database commands from the Rails development database.",

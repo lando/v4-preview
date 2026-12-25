@@ -4,6 +4,7 @@ import {
   type AppPlanBase,
   type ContainerDisposition,
   LANDO_DATA_ROOT_LABEL,
+  ProviderId,
   type ServicePlan,
 } from "@lando/sdk/schema";
 import type {
@@ -16,13 +17,15 @@ import type {
 } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { type AdoptionReceipt, dataRootRefusal, decideDataRootOwnership } from "./data-root-ownership.ts";
-import type { EngineHttpApi, ProviderErrorContext } from "./engine-api.ts";
+import type { EngineHttpApi, EngineHttpResponse, ProviderErrorContext } from "./engine-api.ts";
 import { missingApi, missingService } from "./engine-errors.ts";
+import { isEngineSilent } from "./engine-liveness.ts";
 import { decodeNativeObservation, serviceContainerOwnershipProblem } from "./native-ownership.ts";
 import { serviceContainerName } from "./plan.ts";
+import { stopGraceFromInspectBody } from "./podman/inspect-stop.ts";
 import { redactDetails, redactorFor, withApiReason } from "./redact.ts";
-import { absentShutdown } from "./shutdown-observation.ts";
-import { bringDownContainer } from "./stop-container.ts";
+import { absentShutdown, observeShutdown } from "./shutdown-observation.ts";
+import { bringDownContainer, orPlannedStopGrace, withinStopDeadline } from "./stop-container.ts";
 
 export type ServiceLifecycleAction = "start" | "stop" | "restart";
 
@@ -36,50 +39,82 @@ export type ExactServiceLifecycleAction = "start" | "stop";
 const containerName = (plan: AppPlanBase, service: ServicePlan): string =>
   serviceContainerName(plan, service.name);
 
-const lifecycleRequest = (
-  response: ReturnType<NonNullable<EngineHttpApi["request"]>>,
+const lifecycleRequest = Effect.fnUntraced(function* (
+  request: NonNullable<EngineHttpApi["request"]>,
   ctx: ProviderErrorContext,
+  target: ServiceSelector,
   input: {
-    readonly operation: string;
+    readonly container: string;
+    readonly operation: ServiceLifecycleAction;
     readonly requestAction: string;
     readonly failureAction: string;
     readonly details: {
       readonly service: ServiceSelector["service"];
       readonly containerId?: string;
     };
-    readonly accepted: ReadonlyArray<number>;
-    readonly missing: Effect.Effect<boolean, ServiceNotFoundError>;
+    readonly missing: ServiceNotFoundError;
+    readonly planned?: ServicePlan;
   },
-): Effect.Effect<boolean, ProviderError> =>
-  response.pipe(
-    mapFailures(
-      (cause) =>
-        new ProviderUnavailableError({
-          providerId: ctx.providerId,
-          operation: input.operation,
-          message: `provider-${ctx.providerId} ${input.requestAction} request failed.`,
-          remediation: ctx.remediation,
-          cause,
-        }),
-    ),
-    Effect.flatMap((response): Effect.Effect<boolean, ProviderError> => {
-      if (response.status === 404) return input.missing;
-      if (input.accepted.includes(response.status)) return Effect.succeed(true);
-      return Effect.fail(
-        new ProviderUnavailableError({
-          providerId: ctx.providerId,
-          operation: input.operation,
-          message: withApiReason(
-            `${input.failureAction} failed with HTTP ${response.status}.`,
-            response,
-            redactorFor(ctx),
-          ),
-          details: redactDetails({ ...input.details, body: response.body }, redactorFor(ctx)),
-          remediation: ctx.remediation,
-        }),
-      );
+): Effect.fn.Return<void, ProviderError> {
+  const attempt = Effect.suspend(() =>
+    request({
+      method: "POST",
+      path: `/containers/${encodeURIComponent(input.container)}/${input.operation}`,
     }),
+  ).pipe(
+    mapFailures((cause) =>
+      isEngineSilent(cause)
+        ? cause
+        : new ProviderUnavailableError({
+            providerId: ctx.providerId,
+            operation: input.operation,
+            message: `provider-${ctx.providerId} ${input.requestAction} request failed.`,
+            remediation: ctx.remediation,
+            cause,
+          }),
+    ),
   );
+  let response: EngineHttpResponse;
+  if (input.operation === "start") response = yield* attempt;
+  else {
+    const { stopGrace } = yield* observeShutdown(
+      {
+        appId: target.app,
+        providerId: ProviderId.make(ctx.providerId),
+        service: target.service,
+        containerId: input.container,
+      },
+      { api: { request }, ctx, patient: true },
+    );
+    const outcome = yield* withinStopDeadline(
+      attempt,
+      orPlannedStopGrace(stopGrace, input.planned),
+      input.operation,
+    );
+    if (outcome._tag === "TimedOut")
+      return yield* new ProviderUnavailableError({
+        providerId: ctx.providerId,
+        operation: input.operation,
+        message: outcome.message,
+        details: { ...input.details, stopDeadlineSeconds: outcome.seconds },
+        remediation: ctx.remediation,
+      });
+    response = outcome.value;
+  }
+  if (response.status === 404) return yield* input.missing;
+  if (response.status === 204 || response.status === 304) return;
+  return yield* new ProviderUnavailableError({
+    providerId: ctx.providerId,
+    operation: input.operation,
+    message: withApiReason(
+      `${input.failureAction} failed with HTTP ${response.status}.`,
+      response,
+      redactorFor(ctx),
+    ),
+    details: redactDetails({ ...input.details, body: response.body }, redactorFor(ctx)),
+    remediation: ctx.remediation,
+  });
+});
 
 export const postServiceLifecycle = (
   plan: AppPlanBase,
@@ -103,29 +138,26 @@ export const postServiceLifecycle = (
   }
 
   return lifecycleRequest(
-    request({
-      method: "POST",
-      path: `/containers/${encodeURIComponent(containerName(plan, service))}/${action}`,
-    }),
+    request,
     options.ctx,
+    { app: plan.id, service: service.name },
     {
+      container: containerName(plan, service),
       operation: action,
       requestAction: action,
       failureAction: `Container ${action}`,
       details: { service: service.name },
-      accepted: [204, 304],
-      missing: Effect.fail(
-        new ServiceNotFoundError({
-          providerId: options.ctx.providerId,
-          operation: action,
-          service: target.service,
-          message: `Service ${target.service} was not found.`,
-          remediation:
-            "Add the missing service to the Landofile or correct the service name, then re-run the command.",
-        }),
-      ),
+      planned: service,
+      missing: new ServiceNotFoundError({
+        providerId: options.ctx.providerId,
+        operation: action,
+        service: target.service,
+        message: `Service ${target.service} was not found.`,
+        remediation:
+          "Add the missing service to the Landofile or correct the service name, then re-run the command.",
+      }),
     },
-  ).pipe(Effect.asVoid);
+  );
 };
 
 export const postExactServiceLifecycle = (
@@ -144,27 +176,21 @@ export const postExactServiceLifecycle = (
       ),
     );
   }
-  return lifecycleRequest(
-    request({ method: "POST", path: `/containers/${encodeURIComponent(identity.containerId)}/${action}` }),
-    options.ctx,
-    {
+  return lifecycleRequest(request, options.ctx, target, {
+    container: identity.containerId,
+    operation: action,
+    requestAction: `exact ${action}`,
+    failureAction: `Exact container ${action}`,
+    details: { service: target.service, containerId: identity.containerId },
+    missing: new ServiceNotFoundError({
+      providerId: options.ctx.providerId,
       operation: action,
-      requestAction: `exact ${action}`,
-      failureAction: `Exact container ${action}`,
-      details: { service: target.service, containerId: identity.containerId },
-      accepted: [204, 304],
-      missing: Effect.fail(
-        new ServiceNotFoundError({
-          providerId: options.ctx.providerId,
-          operation: action,
-          service: target.service,
-          message: `The inspected runtime for ${target.service} was not found.`,
-          remediation:
-            "Add the missing service to the Landofile or correct the service name, then re-run the command.",
-        }),
-      ),
-    },
-  ).pipe(Effect.asVoid);
+      service: target.service,
+      message: `The inspected runtime for ${target.service} was not found.`,
+      remediation:
+        "Add the missing service to the Landofile or correct the service name, then re-run the command.",
+    }),
+  });
 };
 
 const OBSERVED_OPERATION = "bringDownObserved";
@@ -200,6 +226,7 @@ const liveContainer = Effect.fnUntraced(function* (
   return {
     nativeName: name === undefined ? undefined : name.replace(/^\//u, ""),
     labels: live.Config?.Labels ?? live.Labels ?? live.labels ?? undefined,
+    stopGrace: stopGraceFromInspectBody(response.body),
   };
 });
 
@@ -282,7 +309,11 @@ export const bringDownObservedContainer = Effect.fnUntraced(function* (
       details: { service, containerId, label: ownershipProblem },
       remediation: `Inspect container ${containerId} with your container runtime and ${verb} it there, or restore its ${ownershipProblem} label so it matches the observed app, root, and service.`,
     });
-  const result = yield* bringDownContainer(identity, containers, { api: { request }, ctx: options.ctx });
+  const result = yield* bringDownContainer({ ...identity, containerId }, containers, {
+    api: { request },
+    ctx: options.ctx,
+    grace: live.stopGrace,
+  });
   const { changed: _, ...receipt } = result;
   return { service, containerId, ...receipt };
 });

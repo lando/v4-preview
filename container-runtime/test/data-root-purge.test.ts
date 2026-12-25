@@ -16,7 +16,8 @@ import {
 import { assertDestroyCommandsPairProviders } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeStateStore } from "@lando/state-store/service";
-import { Effect } from "effect";
+import { Effect, Fiber } from "effect";
+import { TestClock } from "effect/testing";
 import { makeAppliedPlanStore } from "../src/applied-state.ts";
 import { type DataRootPurgeOptions, preflightDataRootPurge } from "../src/data-root-purge.ts";
 import type { EngineHttpApi, EngineHttpResponse } from "../src/engine-api.ts";
@@ -206,6 +207,94 @@ test("deletes only this root's objects in dependency order, with owned images re
     ...tags.map((tag) => `images:${tag}`),
   ]);
   expect([...containers.keys()]).toEqual(["peer"]);
+});
+
+/** Runs a sweep over containers with their own `StopTimeout`, answering each stop as `stop` says. */
+const sweepStops = (
+  timeouts: Readonly<Record<string, number>>,
+  stop: (ref: string) => Effect.Effect<EngineHttpResponse>,
+  wait: "89 seconds" | "2 hours",
+) => {
+  const { api, actions, containers } = fixture();
+  const inner = api.request;
+  if (inner === undefined) throw new Error("Missing fixture request");
+  const stops: string[] = [];
+  for (const ref of Object.keys(timeouts)) containers.set(ref, containers.get("owned") ?? {});
+  const engine: EngineHttpApi = {
+    request: (input) => {
+      const [, kind, ref = "", verb] = input.path.split("/");
+      if (kind === "containers" && input.method === "POST") {
+        stops.push(input.path);
+        return stop(ref);
+      }
+      if (kind !== "containers" || verb !== "json" || timeouts[ref] === undefined) return inner(input);
+      return inner(input).pipe(
+        Effect.map((response) => {
+          const body = JSON.parse(response.body);
+          return response.status === 200
+            ? {
+                ...response,
+                body: JSON.stringify({ ...body, Config: { ...body.Config, StopTimeout: timeouts[ref] } }),
+              }
+            : response;
+        }),
+      );
+    },
+  };
+  return Effect.runPromise(
+    Effect.gen(function* () {
+      const prepared = yield* preflightDataRootPurge(engine, ctx, options);
+      if (prepared.kind !== "reachable") throw new Error("Expected a reachable engine");
+      const child = yield* Effect.forkChild(prepared.sweep());
+      yield* TestClock.adjust(wait);
+      const early = child.pollUnsafe();
+      yield* TestClock.adjust("1 second");
+      return { early, result: yield* Fiber.join(child), actions, stops, containers };
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+};
+
+test("keeps a container that outlasts its own stop deadline, reports it, and sweeps the rest", async () => {
+  const swept = await sweepStops(
+    { owned: 60, next: 0 },
+    (ref) => (ref === "owned" ? Effect.never : Effect.succeed({ status: 204, body: "" })),
+    "89 seconds",
+  );
+
+  expect(swept.early).toBeUndefined();
+  expect(swept.stops).toEqual(["/containers/owned/stop", "/containers/next/stop"]);
+  expect(swept.result.failed).toEqual([
+    "container owned: The container did not stop within 90 seconds: its stop grace period plus 30 seconds for the runtime to answer. It was not removed.",
+  ]);
+  expect(swept.actions).not.toContain("containers:owned");
+  expect(swept.containers.has("owned")).toBe(true);
+  expect(swept.result.removed).toContain("container next");
+  expect(swept.result.removed).toContain("volume db");
+});
+
+test.each([
+  ["a grace longer than the flat request limit", 7200],
+  ["an unlimited grace", -1],
+])("waits out %s", async (_name, timeout) => {
+  const swept = await sweepStops(
+    { owned: timeout },
+    () => Effect.sleep("7201 seconds").pipe(Effect.as({ status: 204, body: "" })),
+    "2 hours",
+  );
+
+  expect(swept.early).toBeUndefined();
+  expect(swept.result).toMatchObject({ failed: [], retained: [] });
+  expect(swept.result.removed).toContain("container owned");
+});
+
+test.each([
+  ["already gone", 404, false],
+  ["already stopped", 304, true],
+])("treats a container %s as no failure", async (_name, status, removed) => {
+  const swept = await sweepStops({ owned: 10 }, () => Effect.succeed({ status, body: "" }), "89 seconds");
+
+  expect(swept.result.failed).toEqual([]);
+  expect(swept.actions.includes("containers:owned")).toBe(removed);
 });
 
 test("removes a shared bridge the Windows machine renamed, and retains one under a name nobody planned", async () => {

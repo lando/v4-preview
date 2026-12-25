@@ -50,7 +50,10 @@ export interface HostInventory {
   readonly newerVersionIssues: ReadonlyArray<AppliedStateNewerVersionRecord>;
   readonly appliedStateErrors: ReadonlyArray<ProviderAppliedStateReadError>;
   readonly ownershipErrors: ReadonlyMap<ProviderId, unknown>;
+  /** Providers with recorded holdings whose runtime could not be observed. */
   readonly unobservedHoldingsFailures: ReadonlyArray<InventoryIssueRecord>;
+  /** Providers that could not say whether they hold recorded resources. */
+  readonly recordedOwnershipFailures: ReadonlyArray<InventoryIssueRecord>;
   readonly dataRootError: unknown | undefined;
   readonly listError: unknown | undefined;
 }
@@ -107,6 +110,7 @@ export const observeHostInventory = Effect.fnUntraced(function* (
   const newerVersionIssues: AppliedStateNewerVersionRecord[] = [];
   const appliedStateErrors: ProviderAppliedStateReadError[] = [];
   const unobservedHoldingsFailures: InventoryIssueRecord[] = [];
+  const recordedOwnershipFailures: InventoryIssueRecord[] = [];
 
   const providerObservations = yield* Effect.forEach(
     providerIds,
@@ -135,9 +139,10 @@ export const observeHostInventory = Effect.fnUntraced(function* (
         registry.hasRecordedOwnership === undefined
           ? undefined
           : yield* registry.hasRecordedOwnership(id).pipe(Effect.result);
-      if (ownership !== undefined && Result.isFailure(ownership)) {
-        providerUnobservedFailures.push(providerInventoryFailure(String(id), ownership.failure));
-      }
+      const ownershipFailure =
+        ownership !== undefined && Result.isFailure(ownership)
+          ? providerInventoryFailure(String(id), ownership.failure)
+          : undefined;
 
       const hasRecordedHoldings =
         (journalProviders?.has(String(id)) ?? false) ||
@@ -155,6 +160,7 @@ export const observeHostInventory = Effect.fnUntraced(function* (
         newerVersionIssues: providerNewerVersionIssues,
         persistedPlans: providerPersistedPlans,
         unobservedHoldingsFailures: providerUnobservedFailures,
+        ownershipFailure,
         snapshots: overrides?.snapshots ?? ([] as ReadonlyArray<ProviderRuntimeSnapshot>),
         observedRuntime: overrides?.observedRuntime ?? false,
         idleRuntime: overrides?.idleRuntime ?? false,
@@ -236,6 +242,8 @@ export const observeHostInventory = Effect.fnUntraced(function* (
     persistedPlans.push(...observation.persistedPlans);
     rawSnapshots.push(...observation.snapshots);
     unobservedHoldingsFailures.push(...observation.unobservedHoldingsFailures);
+    if (observation.ownershipFailure !== undefined)
+      recordedOwnershipFailures.push(observation.ownershipFailure);
     if (observation.observedRuntime) observedProviders.add(id);
     if (observation.idleRuntime) idleProviders.add(id);
   }
@@ -303,6 +311,7 @@ export const observeHostInventory = Effect.fnUntraced(function* (
     appliedStateErrors,
     ownershipErrors,
     unobservedHoldingsFailures,
+    recordedOwnershipFailures,
     dataRootError: Result.isFailure(scope) ? scope.failure : undefined,
     listError,
   };
