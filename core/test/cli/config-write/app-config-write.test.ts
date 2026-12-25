@@ -112,23 +112,25 @@ describe("app config set", () => {
 
   test("a refusal names its reason, where it stopped, and a verified whole-value replacement", async () => {
     // Given
-    const source = "name: myapp\nruntime: 4\nx-command: [[one], two] # keep\n";
+    const source = "name: myapp\nruntime: 4\nx-command: [[{ run: one }], two] # keep\n";
     await seed(source);
     // When
-    const error = await run(Effect.flip(appConfigSet({ key: "x-command[0]", value: "three", cwd: dir })));
+    const error = await run(
+      Effect.flip(appConfigSet({ key: "x-command[0][0].run", value: "three", cwd: dir })),
+    );
     // Then
-    const command = `lando app:config set 'x-command' "<value>" --type yaml`;
+    const command = `lando app:config set 'x-command[0]' "<value>" --type yaml`;
     expect(error).toMatchObject({
       _tag: "LandofileWriteValidationError",
-      path: "x-command[0]",
+      path: "x-command[0][0].run",
       issues: [
         {
           reason: "flow-collection",
-          path: ["x-command"],
+          path: ["x-command", 0],
           suggestion: expect.stringContaining(`\`${command}\``),
         },
       ],
-      remediation: expect.stringMatching(/^Replace `x-command` as a whole: .*lando app:config edit/u),
+      remediation: expect.stringMatching(/^Replace `x-command\[0\]` as a whole: .*lando app:config edit/u),
     });
     expect(await readLandofile()).toBe(source);
   });

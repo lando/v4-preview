@@ -618,7 +618,7 @@ services:
         run: "echo cleanup"
 ```
 
-An index equal to the list's length appends too, so `schedule[3]` on this three-entry list adds a fourth job. An index past the end, such as `schedule[5]`, fails with `LandofileWriteValidationError` before anything is written; its issue carries `reason: index-past-end` and names the list's length, so a list never gets a gap. When the list doesn't exist yet, `[+]` creates it. A one-line flow list such as `[web, worker]` stays a flow list when you append text or a number; appending a mapping rewrites it as a block list, because `.lando.yml` rejects flow mappings. Appending to an empty `[]` always writes a block list.
+An index equal to the list's length appends too, so `schedule[3]` on this three-entry list adds a fourth job. An index past the end, such as `schedule[5]`, fails with `LandofileWriteValidationError` before anything is written; its issue carries `reason: index-past-end` and names the list's length, so a list never gets a gap. When the list doesn't exist yet, `[+]` creates it. A one-line list such as `[web, worker]` stays on one line when you append text or a number. Appending a mapping rewrites it as an indented list. Appending to an empty `[]` always writes a block list.
 
 `[+]` works only with `set`, and only as the last segment. `unset`, `describe`, and a `set` with `[+]` anywhere else fail as malformed selectors, and `get` finds nothing there. Each run adds one entry, so running the same command twice adds two. If a script retries after an error, check the list with `lando app:config get 'services.web.schedule' --format=json` first.
 
@@ -659,9 +659,11 @@ lando app:config get 'x-items["display.name"=Report]'
 
 #### When Lando refuses an edit
 
-In a one-line list such as `[web, worker]`, `set` changes a scalar at its index and `unset` removes it along with its separator. Quotes, spacing and comments around the edit stay in place. Setting an item to a mapping or list turns the outer list into a block list. Lando refuses to expand a list if that would discard an anchor or alias, or to edit a map or list nested inside it.
+In a one-line list such as `[web, worker]`, `set` changes a scalar at its index and `unset` removes it along with its separator. Quotes, spacing and comments around the edit stay in place. Setting an item to a map or list, or changing a key inside an item such as `routes[0].hostname`, rewrites the outer list as an indented one. The other items keep the text you wrote, including anchors and aliases.
 
 In a one-line map such as `{ cert: false }`, setting or removing one key rewrites that map as an indented block. Its comment and the rest of the file stay as they were.
+
+Lando refuses with `flow-collection` when a list directly inside another list, such as the inner one in `[[{ a: 1 }], b]`, would have to be indented.
 
 If a mapping uses `<<: *base`, `set` edits its own key or adds a local override for an inherited key. Setting the current value leaves the file alone: the key still inherits future changes. `unset` refuses with `merged-key` if the merge source would still supply the key. If `environment` is inherited, Lando also refuses to set `environment.X` alone: YAML would replace the whole inherited mapping, not just `X`. Set `environment` to the complete mapping you want, or edit the merge source.
 
@@ -1130,12 +1132,14 @@ for (const { lines, line, column, remediation, message } of cases) {
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DEMO\":\\s*\"echo # hi\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"hostname\":\\s*\"web\\.one-line-maps\\.lndo\\.site\"" } }} />
     </Step>
-    <Hidden reason="Editing one key expands only that map and keeps every other byte">
+    <Hidden reason="Editing one key expands only the maps and lists around it and keeps every other byte">
       <Step name="edit-inside-a-one-line-map">
         <Run command="lando app:config set services.web.environment.APP_HOST web.test --format=json" />
         <Verify file="one-line-maps/.lando.yml" expect={{ regex: "    environment: # shared\\n      DEMO: \"echo # hi\"\\n      APP_HOST: web\\.test\\n    routes: \\[\\{ hostname: web\\.one-line-maps\\.lndo\\.site, scheme: both \\}\\]\\n$" }} />
         <Run command="lando app:config unset services.web.environment.DEMO --format=json" />
         <Verify file="one-line-maps/.lando.yml" expect={{ regex: "    environment: # shared\\n      APP_HOST: web\\.test\\n    routes: " }} />
+        <Run command="lando app:config set 'services.web.routes[0].hostname' app.one-line-maps.lndo.site --format=json" />
+        <Verify file="one-line-maps/.lando.yml" expect={{ regex: "    routes:\\n      - hostname: app\\.one-line-maps\\.lndo\\.site\\n        scheme: both\\n$" }} />
       </Step>
     </Hidden>
     <Step name="cleanup-one-line-maps">
@@ -1820,13 +1824,8 @@ for (const first of ["*word","one"]) {
   yield* Effect.promise(() => Bun.write(file, source));
   const set = yield* context.runCli(["lando","app:config","set","x-items[1]","[two, three]","--type","yaml","--format=json"]);
   const final = yield* Effect.promise(() => Bun.file(file).text());
-  if (first === "*word") {
-    expect(JSON.parse(set.stdout).error.issues[0].reason).toBe("anchor-or-alias");
-    expect(final).toBe(source);
-  } else {
-    expect(JSON.parse(set.stdout)).toMatchObject({ok:true,result:{changed:true}});
-    expect(final).toBe(header + "x-items: # items\n  - one\n  - [two, three]\n");
-  }
+  expect(JSON.parse(set.stdout)).toMatchObject({ok:true,result:{changed:true}});
+  expect(final).toBe(header + "x-items: # items\n  - " + first + "\n  - [two, three]\n");
 }`} />
     </Step>
   </Scenario>
