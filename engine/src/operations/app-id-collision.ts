@@ -1,5 +1,5 @@
 import { basename, dirname, join } from "node:path";
-import { APP_ROOT_LABEL } from "@lando/container-runtime/labels";
+import { APP_LABEL, APP_ROOT_LABEL, VOLUME_OWNER_LABEL } from "@lando/container-runtime/labels";
 import { landofileNameSource } from "@lando/landofile/app-name";
 import { reservedAppNameError } from "@lando/landofile/app-resolution";
 import { provenanceOf } from "@lando/landofile/provenance";
@@ -54,15 +54,29 @@ interface CollisionFacts extends CollisionEvidence {
 const appIsUnnamed = (target: DesiredAppTarget): boolean =>
   target.landofile !== undefined && landofileNameSource(target.landofile).kind === "folder";
 
-/** A name for the app at `plan`'s root that is a valid app id and differs from the taken one. */
-const suggestedAppName = (taken: string, plan: AppPlanBase): string => {
+type EngineInventory = Pick<RuntimeProviderShape, "list" | "listVolumes">;
+
+/** The app ids that apps in other folders hold on this engine, as far as it answers. */
+const idsInUse = Effect.fnUntraced(function* (provider: EngineInventory, appRoot: string) {
+  const containers = yield* provider
+    .list({ includeUnplanned: true })
+    .pipe(Effect.catch(() => Effect.succeed([])));
+  const volumes = yield* provider.listVolumes({}).pipe(Effect.catch(() => Effect.succeed([])));
+  return [
+    ...containers.map(({ app, labels }) => ({ id: String(app), root: labels?.[APP_ROOT_LABEL] })),
+    ...volumes.map(({ labels }) => ({ id: labels?.[APP_LABEL], root: labels?.[VOLUME_OWNER_LABEL] })),
+  ].flatMap(({ id, root }) => (id === undefined || root === appRoot ? [] : [id]));
+});
+
+/** A name for the app at `plan`'s root that is a valid app id and is not one of the taken ones. */
+const suggestedAppName = (taken: ReadonlySet<string>, plan: AppPlanBase): string => {
   const { appRoot, ownerKey } = planAppIdentity(plan);
   const folder = basename(appRoot);
   const own = normalizeAppSlug(folder, appRoot);
-  const name = own === taken ? normalizeAppSlug(`${basename(dirname(appRoot))}-${folder}`, appRoot) : own;
+  const name = taken.has(own) ? normalizeAppSlug(`${basename(dirname(appRoot))}-${folder}`, appRoot) : own;
   // A cut name can end one character short, because a slug never ends in a hyphen.
   const cut = name.length >= APP_SLUG_MAX_LENGTH - 1;
-  if (name !== taken && !cut && reservedAppNameError(name) === undefined) return name;
+  if (!taken.has(name) && !cut && reservedAppNameError(name) === undefined) return name;
   const suffix = `-${ownerKey.slice(0, 8)}`;
   return `${name.slice(0, APP_SLUG_MAX_LENGTH - suffix.length).replace(/-+$/u, "")}${suffix}`;
 };
@@ -143,12 +157,20 @@ const collisionRemediation = (facts: CollisionFacts): string => {
   return `${giveName}\n${sameFolder ? "To use that installation instead, run `lando start`" : "To manage the other app, run Lando in its folder"} ${otherInstallation}.`;
 };
 
-const explainCollision = Effect.fnUntraced(function* (target: DesiredAppTarget, evidence: CollisionEvidence) {
+const explainCollision = Effect.fnUntraced(function* (
+  target: DesiredAppTarget,
+  provider: EngineInventory,
+  evidence: CollisionEvidence,
+) {
   const { plan } = target;
-  const name = String(plan.id) === evidence.appId ? suggestedAppName(evidence.appId, plan) : undefined;
+  const { appRoot } = planAppIdentity(plan);
+  const name =
+    String(plan.id) === evidence.appId
+      ? suggestedAppName(new Set([evidence.appId, ...(yield* idsInUse(provider, appRoot))]), plan)
+      : undefined;
   const facts: CollisionFacts = {
     ...evidence,
-    appRoot: planAppIdentity(plan).appRoot,
+    appRoot,
     unnamed: appIsUnnamed(target),
     // An unreadable folder may still hold the app, and an unreadable data root is not worth naming.
     ownerFolderExists: yield* pathExists(evidence.ownerRoot, true),
@@ -178,7 +200,7 @@ const explainCollision = Effect.fnUntraced(function* (target: DesiredAppTarget, 
  */
 export const refuseForeignContainers = Effect.fn("AppIdCollision.refuseForeignContainers")(function* (
   target: DesiredAppTarget,
-  provider: Pick<RuntimeProviderShape, "list">,
+  provider: EngineInventory,
 ) {
   if (target.app.kind !== "user") return;
   const { plan } = target;
@@ -190,7 +212,7 @@ export const refuseForeignContainers = Effect.fn("AppIdCollision.refuseForeignCo
     const label = row.labels?.[LANDO_DATA_ROOT_LABEL];
     const ownerDataRoot = dataRoot !== undefined && label !== dataRoot ? label : undefined;
     if (ownerRoot === appRoot && ownerDataRoot === undefined) continue;
-    return yield* yield* explainCollision(target, {
+    return yield* yield* explainCollision(target, provider, {
       appId: plan.id,
       resource: "container",
       nativeName: row.nativeName ?? row.containerId,
@@ -205,7 +227,7 @@ export const refuseForeignContainers = Effect.fn("AppIdCollision.refuseForeignCo
  * one name; any other was reached through an explicit `store:`, so a new app name cannot help.
  */
 export const withIdCollisionAdvice =
-  (target: DesiredAppTarget) =>
+  (target: DesiredAppTarget, provider: EngineInventory) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
       Effect.catchCause(
@@ -225,7 +247,7 @@ export const withIdCollisionAdvice =
           const { owner } = refused;
           const explained =
             owner.dataId === String(planDataId(target.plan))
-              ? yield* explainCollision(target, {
+              ? yield* explainCollision(target, provider, {
                   appId: owner.dataId,
                   resource: "volume",
                   nativeName: owner.nativeName,

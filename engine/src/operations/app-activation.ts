@@ -319,7 +319,7 @@ function activate<A, E, R, TE, TR>(
           if (placement.plan === undefined) yield* refuseForeignContainers(target, provider);
           if (!scoped)
             yield* claimDataIdentityBeforeRetirement(target, placement.superseded, provider).pipe(
-              withIdCollisionAdvice(target),
+              withIdCollisionAdvice(target, provider),
             );
           const secrets = yield* makeRelaunchSecrets({
             plan: selectedPlan,
@@ -357,7 +357,7 @@ function activate<A, E, R, TE, TR>(
           const capture = (hasAppliedState && offlineChecks.length > 0) || dataUpgrades.length > 0;
           const retiredBeforeCapture = capture
             ? undefined
-            : yield* prepareTransitions(Effect.void).pipe(withIdCollisionAdvice(target));
+            : yield* prepareTransitions(Effect.void).pipe(withIdCollisionAdvice(target, provider));
           const stateStore = yield* StateStore;
           const withRestorePoints = withUpgradeRestorePoints({
             plan: selectedPlan,
@@ -498,7 +498,7 @@ function activate<A, E, R, TE, TR>(
                   (request.operation !== "start" || resetSelection !== undefined) &&
                   offlineChecks.length === 0,
               }).pipe(Effect.andThen(launch())),
-          }).pipe(withIdCollisionAdvice(target));
+          }).pipe(withIdCollisionAdvice(target, provider));
         }),
       ),
     ),

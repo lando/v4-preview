@@ -22,6 +22,8 @@ import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import type { DesiredAppTarget } from "../../src/landofile/app-resolution.ts";
+import { ForeignVolumeError } from "../../src/lifecycle/volume-location.ts";
+import { withIdCollisionAdvice } from "../../src/operations/app-id-collision.ts";
 import { destroyAppForTarget } from "../../src/operations/destroy.ts";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
@@ -621,6 +623,33 @@ test.each([
   expect(suggested.length).toBeLessThanOrEqual(57);
 });
 
+test.each(["containers", "volumes"] as const)(
+  "the suggested name is not one that a third app's %s hold",
+  async (evidence) => {
+    const parent = workspace();
+    const provider = resetProvider();
+    const third = appPlan({ root: directory(parent, "other", "feature"), name: "feature" });
+    await seedApp(provider, third);
+    if (evidence === "volumes")
+      await Effect.runPromise(
+        Effect.scoped(
+          provider.bringDown(
+            { app: third.id, plan: appliedPlanRecord(third) },
+            { containers: "remove", volumes: false, purgeCaches: false, removeState: false },
+          ),
+        ),
+      );
+    const app = await collide({
+      provider,
+      owner: appPlan({ root: directory(parent, "shop") }),
+      mine: appPlan({ root: directory(parent, "mine", "feature") }),
+      named: { name: "shop" },
+    });
+
+    expect((await app.refuse()).suggested).toBe("mine-feature");
+  },
+);
+
 test.each(["start", "restart", "rebuild"] as const)(
   "%s under a new name that is taken keeps this app's old containers",
   async (operation) => {
@@ -709,4 +738,30 @@ test.each(["stop", "destroy"] as const)("%s keeps its own volume refusal", async
   });
   expect(Object.keys(error)).not.toContain("owner");
   expect(await app.engineState()).toEqual(app.before);
+});
+
+test("a refused volume of the global services a start brings up keeps its own error", async () => {
+  const mine = appPlan({ root: directory(workspace(), "shop") });
+  const refused = new ForeignVolumeError(
+    { providerId: "test", operation: "coordinateVolume", message: "refused", remediation: "advice" },
+    {
+      refusedRoot: directory("global"),
+      nativeName: "lando-shop_data",
+      dataId: "shop",
+      root: directory("elsewhere"),
+    },
+  );
+  const target: DesiredAppTarget = {
+    plan: mine,
+    root: mine.root,
+    app: { kind: "user", id: mine.id, root: mine.root },
+  };
+
+  const error = await Effect.runPromise(
+    Effect.flip(Effect.fail(refused).pipe(withIdCollisionAdvice(target, resetProvider()))).pipe(
+      Effect.provide(makeHarness({ plannedApp: mine }).layer),
+    ),
+  );
+
+  expect(error).toBe(refused);
 });
