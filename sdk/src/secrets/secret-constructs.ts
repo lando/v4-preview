@@ -421,7 +421,8 @@ export const matchAssignment = (
     // A quote opened before the name could close inside the call.
     const call =
       isSpaced && !enclosingQuoteAt(context, runStart) ? quotedCallEnd(text, valueStart) : undefined;
-    return maskedSpan(runStart, valueStart, call ?? value.end, REDACTED);
+    const rest = call === undefined ? undefined : readUnquoted(text, call, isAssignmentStop);
+    return maskedSpan(runStart, valueStart, rest?.end ?? call ?? value.end, REDACTED);
   }
   if (separatorCode !== COLON || !isStructuralRun(name)) return undefined;
   let valueStart = separator + 1;

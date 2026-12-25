@@ -85,13 +85,17 @@ export const isCodeValue = (text: string, start: number, end: number): boolean =
   return isCall(text.slice(start, start + MAX_CALL));
 };
 
-const QUOTED_ARGUMENTS =
-  /(?:[^"'`\r\n)\]]*(?:"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|`[^`\r\n]*`))+[^"'`\r\n)\]]*[)\]}]+/u;
-const QUOTED_CALL = new RegExp(PATH.source + QUOTED_ARGUMENTS.source, "uy");
+const QUOTED = /"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|`[^`\r\n]*`/u;
+const PLAIN = /[^"'`\r\n()[\]{}]/u;
+const NESTED = `[([{](?:${QUOTED.source}|${PLAIN.source})*[)\\]}]`;
+const ARGUMENTS = `[([](?:${QUOTED.source}|${PLAIN.source}|${NESTED})*[)\\]]`;
+const CALLS = new RegExp(`^${PATH.source}(?:${ARGUMENTS}${MEMBERS.source})+`, "u");
 
 /** The end of a call that holds its secret in quotes: `SecretStr("…")`. */
-export const quotedCallEnd = (text: string, start: number): number | undefined =>
-  matchesAt(QUOTED_CALL, text.slice(start, start + MAX_CALL), 0) ? start + QUOTED_CALL.lastIndex : undefined;
+export const quotedCallEnd = (text: string, start: number): number | undefined => {
+  const call = CALLS.exec(text.slice(start, start + MAX_CALL))?.[0] ?? "";
+  return QUOTED.test(call) ? start + call.length : undefined;
+};
 
 const NULL_LIKE = /^(?:null|undefined|None|nil|true|false|NaN)\)*$/u;
 const TYPE_NAME =
