@@ -134,8 +134,8 @@ const retireWorkersForRemaining = Effect.fnUntraced(function* (
     ...plan,
     services: Object.fromEntries(Object.entries(plan.services).filter(([name]) => remaining.has(name))),
   };
-  yield* retireUnusedSshAgentWorker(remainingPlan, app);
-  yield* retireUnusedGpgAgentWorker(remainingPlan, app, { forward: true });
+  yield* retireUnusedSshAgentWorker(remainingPlan, app, "stop");
+  yield* retireUnusedGpgAgentWorker(remainingPlan, app, { forward: true }, "stop");
   yield* retireUnusedHostProxyWorker(remainingPlan, app, provider.capabilities, "stop");
 });
 

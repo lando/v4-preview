@@ -44,6 +44,7 @@ test("omits MySQL-only GTID flags when building a MariaDB export", () => {
       "--default-character-set=utf8mb4",
       "--single-transaction",
       "--quick",
+      "--max-allowed-packet=1G",
       "--no-tablespaces",
       "--",
       "appdb",

@@ -1,0 +1,20 @@
+name: events-ephemeral-first-start
+primary: web
+services:
+  web:
+    type: "node:22"
+    endpoints: []
+    storage:
+      - /data
+events:
+  pre-start:
+    - cmd: echo from-step > ~/from-step && echo from-step > /data/from-step
+      service: web
+      ephemeral: true
+    - cmd: cat ~/from-step /data/from-step
+      service: web
+      ephemeral: true
+  post-start:
+    - cmd: test -f ~/from-step && test -f /data/from-step
+      service: web
+      ephemeral: true

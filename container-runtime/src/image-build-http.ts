@@ -33,6 +33,8 @@ export interface ContainerBuildOptions {
   readonly api: ContainerBuildHttpApi;
   /** Explicit host env snapshot for heuristic secret collection. Never process.env. */
   readonly sourceEnv: Readonly<Record<string, string | undefined>>;
+  /** Whether this engine's build API reads secrets; an engine that ignores them would leave the files in the context. */
+  readonly buildSecrets?: boolean;
 }
 
 type BuildRequestInput = {
@@ -43,6 +45,8 @@ type BuildRequestInput = {
   readonly tag?: string;
   readonly stdin: AsyncIterable<Uint8Array>;
   readonly secretValues: ReadonlyArray<string>;
+  /** Secrets too short to mask inside other words. */
+  readonly wholeTokenValues?: ReadonlyArray<string>;
   /** Proxy URLs whose own userinfo must be redacted alongside the host's proxy variables. */
   readonly proxyUrls?: ReadonlyArray<string>;
   readonly onOutput?: (text: string) => Effect.Effect<void, ProviderInternalError>;
@@ -60,14 +64,14 @@ const redactBuildQuery = (value: string): string =>
 
 /** Build once per request; never construct a redactor per log/error line. */
 const buildSecretsRedactor = Effect.fnUntraced(function* (
-  secretValues: ReadonlyArray<string>,
+  input: Pick<BuildRequestInput, "secretValues" | "wholeTokenValues" | "proxyUrls">,
   sourceEnv: Readonly<Record<string, string | undefined>>,
-  proxyUrls: ReadonlyArray<string> = [],
 ) {
   const redactionOptions = {
     sourceEnv,
-    authoritativeTokens: secretValues.flatMap((secret) => [secret, encodeURIComponent(secret)]),
-    proxyUrls: [...collectProxyUrls(sourceEnv), ...proxyUrls],
+    authoritativeTokens: input.secretValues.flatMap((secret) => [secret, encodeURIComponent(secret)]),
+    wholeTokenValues: input.wholeTokenValues ?? [],
+    proxyUrls: [...collectProxyUrls(sourceEnv), ...(input.proxyUrls ?? [])],
   };
   const service = yield* Effect.serviceOption(RedactionService);
   return Option.isSome(service)
@@ -272,11 +276,7 @@ export const requestContainerBuild = (
   input: BuildRequestInput,
 ): Effect.Effect<{ readonly id?: string; readonly digest?: string }, BuildRequestError> =>
   Effect.gen(function* () {
-    const redactor = yield* buildSecretsRedactor(
-      input.secretValues,
-      input.options.sourceEnv,
-      input.proxyUrls ?? [],
-    );
+    const redactor = yield* buildSecretsRedactor(input, input.options.sourceEnv);
     const state: BuildFrameState = { error: undefined, id: undefined, digest: undefined, sinkFailed: false };
     const headers = { "Content-Type": "application/x-tar" };
 

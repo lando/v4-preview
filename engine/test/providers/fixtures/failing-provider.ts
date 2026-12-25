@@ -55,6 +55,7 @@ export const failingProvider = (): Required<RuntimeProviderShape> => {
     bringDownObserved: fail,
     quiesceForFileSync: fail,
     readAppEnvironment: fail,
+    readSecretFiles: fail,
     exec: fail,
     execStream: stream,
     run: fail,

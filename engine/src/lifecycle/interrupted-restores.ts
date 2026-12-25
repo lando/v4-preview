@@ -24,7 +24,7 @@ import { ownedContainers } from "../operations/owned-containers.ts";
 import { markStartMutation } from "../operations/start-incomplete-notice.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
 import { buildAppKind } from "../services/build-app-kind.ts";
-import { ActiveLocatedVolumes } from "./volume-coordination.ts";
+import { activeLocatedVolumes } from "./volume-coordination.ts";
 
 /**
  * The command that brings back what this operation stopped. Set from its stop until its create, so
@@ -240,7 +240,7 @@ export const finishInterruptedRestores = Effect.fn("Lifecycle.finishInterruptedR
   },
 ) {
   const settling: SettleScope = { ...scope, startAgain: yield* commandAfterStop };
-  for (const { ref, locator } of yield* ActiveLocatedVolumes) {
+  for (const { ref, locator } of yield* activeLocatedVolumes) {
     const plan = scope.plans.find(
       (candidate) =>
         planDataId(candidate) === ref.app &&

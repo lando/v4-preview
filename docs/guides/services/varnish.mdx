@@ -45,6 +45,15 @@ services:
       <Cleanup />
     </Step>
   </Scenario>
+  <Scenario id="inline-vcl" render={false} reason="VCL written in the Landofile replaces Lando's generated VCL">
+    <Step name="plan">
+      <UseFixture name="varnish-demo" />
+      <Run command={`lando app:config:set services.cache.mounts '[{"type":"inline","target":"/etc/varnish/default.vcl","content":"vcl 4.1; backend default none;"}]' --type json`} />
+      <Verify command={`lando info --create-config --jq '.result.services[] | select(.service == "cache") | .createConfig.command | join(" ")'`} expect={{ stdout: { regex: "varnishd -F -f /etc/varnish/default\\.vcl" } }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
+
   <Scenario id="reject-management-port" render={false} reason="Lando-owned Varnish launcher reserves 6082 for the management interface">
     <Step name="reject-6082">
       <UseFixture name="varnish-reserved-admin" />
@@ -86,6 +95,8 @@ services:
       - source: ./default.vcl
         target: /etc/varnish/default.vcl
 ```
+
+For a few lines of VCL, you can [write the text in the Landofile](../config/compose-service-block.mdx#write-a-small-file-in-the-landofile) instead, with an inline mount or a `configs:` grant at the same target. Keep longer VCL in its own file, where your editor can check it.
 
 ## Change the port
 

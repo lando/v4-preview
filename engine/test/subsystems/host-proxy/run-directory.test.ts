@@ -1,5 +1,16 @@
 import { expect, spyOn, test } from "bun:test";
-import { chmod, lstat, mkdtemp, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
@@ -12,11 +23,12 @@ import {
   removeHostProxyRunDirectory,
   resetHostProxyRunDirectory,
 } from "../../../src/subsystems/host-proxy/run-directory.ts";
+import { installHostProxyShim } from "../../../src/subsystems/host-proxy/transport-shim.ts";
 
 const access: PrivateFileAccess = { enforce: async () => undefined, verify: async () => undefined };
 
 test.skipIf(process.platform === "win32")(
-  "replacing a worker keeps the container-facing directory running containers bind, and its generation",
+  "clearing a run directory keeps what containers bind and removes the socket and credentials",
   async () => {
     // Given a run directory holding worker state and a dead session's container-facing files.
     const root = await mkdtemp(join(tmpdir(), "lando-host-proxy-run-"));
@@ -31,8 +43,10 @@ test.skipIf(process.platform === "win32")(
       await writeFile(join(containerDir, "credentials"), "{}");
       // When the successor clears the run directory.
       await resetHostProxyRunDirectory(runDir, access);
-      // Then only the same container-facing directory survives, holding only its unchanged generation.
-      expect(await readdir(runDir)).toEqual(["container"]);
+      // Then only what a stopped container binds survives: the shim, and the same container-facing
+      // directory holding only its unchanged generation.
+      expect((await readdir(runDir)).sort()).toEqual(["container", "lando"]);
+      expect(await readFile(join(runDir, "lando"), "utf8")).toBe("shim");
       expect((await lstat(containerDir)).ino).toBe(before.ino);
       expect(await readdir(containerDir)).toEqual([".generation"]);
       expect(await ensureHostProxyContainerDirectory(runDir)).toBe(containerDir);
@@ -101,6 +115,19 @@ for (const damage of ["permissive directory", "tampered generation"] as const) {
     },
   );
 }
+
+test("the shim replaces a directory an engine made in its place", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-host-proxy-run-"));
+  try {
+    const shim = join(root, "run/lando");
+    await mkdir(shim, { recursive: true });
+    await writeFile(join(root, "helper"), "helper");
+    await Effect.runPromise(installHostProxyShim(join(root, "helper"), shim));
+    expect(await readFile(shim, "utf8")).toBe("helper");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 /** What re-applying the directory rule does on Windows to a container-facing directory left without access. */
 const restoringAccess = (runDir: string): PrivateFileAccess => ({
