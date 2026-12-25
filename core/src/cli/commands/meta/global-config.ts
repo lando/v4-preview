@@ -8,7 +8,7 @@ import { readGlobalLandofile } from "@lando/engine/global-app/catalog";
 import type { GlobalMutationServices } from "@lando/engine/global-app/placement";
 import { registerResolvedLandofileRedaction } from "@lando/engine/services/app-plan-redaction";
 import { LandofileWriteValidationError } from "@lando/sdk/errors";
-import { type LandofileShape, validationIssue } from "@lando/sdk/schema";
+import { type NamedLandofile, validationIssue } from "@lando/sdk/schema";
 import { GlobalAppService } from "@lando/sdk/services";
 import { type UiKvItem, type UiSection, uiCode, uiDocument, uiKv, uiSection } from "@lando/sdk/ui";
 import { Effect } from "effect";
@@ -82,7 +82,7 @@ type GlobalConfigMutationReturn = Effect.fn.Return<
   Effect.Services<ReturnType<typeof compileGlobalConfigDocument>> | GlobalMutationServices
 >;
 
-const emptyGlobalLandofile: LandofileShape = { name: "global", services: {} };
+const emptyGlobalLandofile: NamedLandofile = { name: "global", services: {} };
 
 export const globalConfigSet = Effect.fn("GlobalConfig.set")(function* (
   options: GlobalConfigOptions,
@@ -276,7 +276,7 @@ const globalConfigView = Effect.fnUntraced(function* (): Effect.fn.Return<
   const landofile = loaded.materialized ? loaded.landofile.document : emptyGlobalLandofile;
 
   return {
-    app: landofile.name ?? "global",
+    app: landofile.name,
     source: "global",
     materialized: loaded.materialized,
     distLandofile: paths.distLandofile,

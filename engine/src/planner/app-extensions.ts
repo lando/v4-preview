@@ -6,6 +6,7 @@ import {
   hostProxyExtensionForCapabilities,
 } from "../subsystems/host-proxy/plan-extension.ts";
 import { SSH_AGENT_PLAN_EXTENSION_KEY, type SshAgentPlanExtension } from "../subsystems/ssh/intent.ts";
+import { FOLDER_NAMED_PLAN_EXTENSION_KEY } from "./naming.ts";
 
 /** A config's text belongs only to the inline mounts its grants plan, where redaction masks it. */
 const withoutContent = (configs: NonNullable<LandofileShape["configs"]>) =>
@@ -17,6 +18,7 @@ export const appPlanExtensions = (input: {
   readonly sshAgent: SshAgentPlanExtension;
   readonly gpgForward: boolean;
   readonly capabilities: ProviderCapabilities;
+  readonly folderNamed: boolean;
 }) => {
   const { landofile } = input;
   const hostProxy = hostProxyExtensionForCapabilities(input.capabilities);
@@ -28,6 +30,7 @@ export const appPlanExtensions = (input: {
     [SSH_AGENT_PLAN_EXTENSION_KEY]: input.sshAgent,
     [GPG_AGENT_PLAN_EXTENSION_KEY]: { forward: input.gpgForward },
     ...agentEnvPlanExtension(landofile.agentEnv),
+    ...(input.folderNamed ? { [FOLDER_NAMED_PLAN_EXTENSION_KEY]: true } : {}),
     ...(hostProxy === undefined ? {} : { [HOST_PROXY_PLAN_EXTENSION_KEY]: hostProxy }),
     ...(Object.keys(compose).length === 0 ? {} : { compose }),
   };

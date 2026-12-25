@@ -35,6 +35,8 @@ lando info
 
 `lando info` prints URLs and connection details for the configured services. This example supplies a Node environment and Postgres; add your application code and startup command to make Node serve your application.
 
+`name:` is optional. Leave it out and Lando names the app after the folder that holds the Landofile. [Name an app](./app-name-edge-cases.mdx) covers when to set one.
+
 A task that only needs a command can be a non-empty string. It uses your tooling defaults and the same service selection as an object task with only `cmd:`:
 
 ```yaml

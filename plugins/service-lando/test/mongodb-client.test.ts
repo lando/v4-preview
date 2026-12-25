@@ -9,6 +9,7 @@ import { mongodbServiceType } from "../src/services/mongodb.ts";
 const resolve = () =>
   Effect.runPromise(
     mongodbServiceType.resolve({
+      appName: "myapp",
       name: "db",
       appRoot: "/srv/myapp",
       metadata: { resolvedAt: "2026-10-23T00:00:00Z", source: "/srv/myapp/.lando.yml", runtime: 4 },

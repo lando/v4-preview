@@ -67,6 +67,7 @@ test.each([true, false])("authored init %s wins over an opposing service feature
   // When
   const result = await Effect.runPromise(
     composeService({
+      appName: "myapp",
       base: { name, type: "node", provider: ProviderId.make("test"), primary: true, defaultFeatures: [] },
       baseKind: "lando",
       appRoot: "/tmp/init",

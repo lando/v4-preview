@@ -15,6 +15,7 @@ test("MSSQL healthcheck reads SQLCMDPASSWORD internally without a password argv"
   // Given
   const resolution = await Effect.runPromise(
     mssqlServiceType.resolve({
+      appName: "myapp",
       name: "db",
       appRoot: "/srv/app",
       metadata: { resolvedAt: "2026-10-23T00:00:00Z", source: "/srv/app/.lando.yml", runtime: 4 },
@@ -77,6 +78,7 @@ test("RabbitMQ rejects unresolved bindings rather than serializing a password on
   await expect(
     Effect.runPromise(
       rabbitmqServiceType.resolve({
+        appName: "myapp",
         name: "queue",
         appRoot: "/srv/app",
         metadata: { resolvedAt: "2026-10-23T00:00:00Z", source: "/srv/app/.lando.yml", runtime: 4 },

@@ -13,6 +13,7 @@ test("direct composition projects resolution facts into declarations, applicatio
   const metadata = Object.freeze({ "@test/runtime-policy": Object.freeze({ mode: "resolved" }) });
   const resolution: ServiceTypeResolution = { base: "l337", normalizedConfig: {}, features: [], metadata };
   const input = {
+    appName: "myapp",
     base: {
       name: ServiceName.make("web"),
       type: "custom",
@@ -56,6 +57,7 @@ test("direct composition projects resolution facts into declarations, applicatio
   if (draft instanceof ServiceFeatureError) throw draft;
   await Effect.runPromise(
     composeAppFeatures({
+      appName: "myapp",
       appRoot: input.appRoot,
       services: [draft],
       features: [{ id: definition.id, definition }],

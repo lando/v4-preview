@@ -154,6 +154,7 @@ describe("canonical typed connection projections", () => {
       const result = await Effect.runPromise(
         family.type
           .resolve({
+            appName: "myapp",
             name: "db",
             appRoot: "/srv/myapp",
             metadata,

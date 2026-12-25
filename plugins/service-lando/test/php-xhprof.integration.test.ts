@@ -142,6 +142,7 @@ describe.skipIf(socket === undefined)("PHP profiling — live provider", () => {
         name: service,
         service: Schema.decodeUnknownSync(ServiceConfig)(config),
         appRoot: "/srv/apps/xhprof",
+        appName: "xhprof",
         metadata: { resolvedAt: "2026-12-24T00:00:00Z", source: "php-xhprof.integration.test", runtime: 4 },
       }),
     );

@@ -20,8 +20,9 @@ import {
   type CompilationContext,
   type GlobalConfig,
   IdentityScopedLandofile,
-  LandofileShape,
+  type LandofileShape,
   type LoadScopedLandofile,
+  NamedLandofile,
   type ParsedPendingSite,
   type PortNumber,
   ServiceName,
@@ -59,7 +60,7 @@ export const pathIsBlocked = (
 export const configExpressionIssuePath = (error: ConfigExpressionError): ValidationIssuePath => error.path;
 
 const decodeDocument = (document: unknown, filePath: string, pendingSites: readonly ParsedPendingSite[]) =>
-  Schema.decodeUnknownEffect(Schema.toType(LandofileShape))(document, { onExcessProperty: "error" }).pipe(
+  Schema.decodeUnknownEffect(NamedLandofile)(document, { onExcessProperty: "error" }).pipe(
     mapFailures((cause) => compiledValueError(cause, { filePath, value: document, pendingSites })),
   );
 
@@ -67,7 +68,7 @@ export const materializeLandofileScopes = Effect.fn("Landofile.identityScope")(f
   input: MaterializeLandofileScopesInput,
 ) {
   const compiled = input.landofile;
-  const appSlug = normalizeAppSlug(compiled.document.name ?? "app", compiled.context.appRoot);
+  const appSlug = normalizeAppSlug(compiled.document.name, compiled.context.appRoot);
   const defaultDomain = readRouterDefaultDomain(input.globalConfig ?? {});
   const { deferredEvents } = input;
   // Wait for service-contributed task names before evaluating any candidate step in the planner.

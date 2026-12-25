@@ -61,6 +61,7 @@ test("prepared app selection and decoded declaration config survive changed sele
       }),
   };
   const input = {
+    appName: "myapp",
     appRoot: "/srv/app",
     services,
     features: [{ id: definition.id, definition }],
@@ -104,6 +105,7 @@ test("direct app composer uses declarations and reuses their decoded config", as
   };
   await Effect.runPromise(
     composeAppFeatures({
+      appName: "myapp",
       appRoot: "/srv/app",
       services: [service],
       features: [{ id: definition.id, definition }],
@@ -132,6 +134,7 @@ test("prepared app features preserve startup readiness independently of ongoing 
   // When
   await Effect.runPromise(
     composeAppFeatures({
+      appName: "myapp",
       appRoot: "/srv/app",
       services: [service],
       features: [{ id: definition.id, definition }],
@@ -145,6 +148,7 @@ test("prepared app features preserve startup readiness independently of ongoing 
 test("prepared selected service disappearing fails instead of silently applying to a subset", async () => {
   const definition: AppFeatureDefinition = { id: "test.invariant", priority: 100, apply: () => Effect.void };
   const input = {
+    appName: "myapp",
     appRoot: "/srv/app",
     services: [draft("web")],
     features: [{ id: definition.id, definition }],
@@ -182,6 +186,7 @@ test("inactive and nondeclaring app schemas are not decoded during preparation",
     { id: "application-only", priority: 200, schema, apply: () => Effect.void },
   ];
   const input = {
+    appName: "myapp",
     appRoot: "/srv/app",
     services: [draft("web")],
     features: features.map((definition) => ({ id: definition.id, definition })),
