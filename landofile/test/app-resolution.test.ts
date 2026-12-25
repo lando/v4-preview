@@ -32,6 +32,9 @@ describe("user app resolution seam", () => {
     ["global!", "global"],
     ["--GLOBAL--", "global"],
     ["Global ABCDEF0123456789", "global-abcdef0123456789"],
+    ["scratch-shop-a1b2c3", "scratch-shop-a1b2c3"],
+    ["Scratch Old Facade", "scratch-old-facade"],
+    [`scratch-${"x".repeat(42)}-a1b2c3-cut-at-57`, `scratch-${"x".repeat(42)}-a1b2c3`],
   ])("refuses the reserved normalized app slug for %s", async (name, reserved) => {
     await expect(
       Effect.runPromise(makeResolution().loadUserLandofile(serviceFor({ name }))),
@@ -39,6 +42,42 @@ describe("user app resolution seam", () => {
       _tag: "AppIdReservedError",
       reserved,
     });
+  });
+
+  test.each([
+    ["scratch-old-facade", "old-facade"],
+    ["scratch-scratch-shop-a1b2c3", "shop-a1b2c3"],
+    ["scratch-7-a1b2c3", "app-7-a1b2c3"],
+  ])("suggests a usable name instead of %s", async (name, suggested) => {
+    const load = (candidate: string) =>
+      Effect.runPromise(makeResolution().loadUserLandofile(serviceFor({ name: candidate })));
+
+    await expect(load(name)).rejects.toMatchObject({
+      suggested,
+      remediation: expect.stringContaining(`name: ${suggested}`),
+    });
+    expect((await load(suggested)).document.name).toBe(suggested);
+  });
+
+  test.each(["scratch", "scratch-a1b2c3", "scratch-shop", "scratch-shop-a1b2c", "my-scratch-shop-a1b2c3"])(
+    "allows %s, which no scratch id can match",
+    async (name) => {
+      const result = await Effect.runPromise(makeResolution().loadUserLandofile(serviceFor({ name })));
+      expect(result.document.name).toBe(name);
+    },
+  );
+
+  test("a scratch app's rendered file may carry only that scratch app's id", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lando-resolution-scratch-"));
+    const filePath = join(root, ".lando.yml");
+    try {
+      await writeFile(filePath, "name: scratch-shop-a1b2c3\n");
+      const load = (id: string) => Effect.runPromise(makeResolution().loadScratchLandofileFile(filePath, id));
+      expect((await load("scratch-shop-a1b2c3")).document.name).toBe("scratch-shop-a1b2c3");
+      await expect(load("scratch-other-a1b2c3")).rejects.toMatchObject({ _tag: "AppIdReservedError" });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   test("materializes recipe expressions when loading a non-layer file", async () => {

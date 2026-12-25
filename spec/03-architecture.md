@@ -170,7 +170,7 @@ Events are typed, schema-validated, and drawn from a closed registry. Plugin sub
 | Config refresh | `pre-config-refresh`, `post-config-refresh`, `config-source-drift` |
 | Init source | `pre-init-source-auth`, `post-init-source-auth`, `pre-init-source-acquire`, `post-init-source-acquire` |
 | Execution | `execution-session-opened`, `execution-session-closing`, `execution-session-closed`, `execution-operation-started`, `execution-operation-finished` |
-| Template | `pre-template-acquire`, `post-template-acquire`, `pre-template-run`, `post-template-run`, `template-step-start`, `template-step-complete`, `template-step-fail`, `template-step-rollback`, `pre-template-rollback`, `post-template-rollback` |
+| Template | `pre-template-acquire`, `post-template-acquire`, `pre-template-run`, `post-template-run`, `template-step-start`, `template-step-complete`, `template-step-fail` |
 | Cross-cutting | `deprecation-used` |
 
 Service events bracket one service's lifecycle action. `pre-service-stop` fires before an ownership-authorized stop or removal is attempted and `post-service-stop` only after that attempt succeeds, including when the container was already gone; a failed attempt publishes no `post-service-stop`, and one action never publishes two pairs. The operation that performs the action publishes them, including a whole-app user start that removes the containers of services its desired plan no longer names (§5.3.1). That removal runs no authored `pre-stop` or `post-stop` steps (§8.5.7).

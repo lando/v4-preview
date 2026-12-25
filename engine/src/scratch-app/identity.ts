@@ -1,13 +1,14 @@
 import { basename, dirname, join } from "node:path";
-import { AbsolutePath, type AppPlanBase, type LoadScopedLandofile } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  type AppPlanBase,
+  type LoadScopedLandofile,
+  isLandoScratchSlug,
+} from "@lando/sdk/schema";
 import { Option, Schema } from "effect";
 import { DEFAULT_APP_NAME } from "../planner/naming.ts";
 
 export const SCRATCH_EXTENSION_KEY = "@lando/core/scratch";
-
-const CANONICAL_SCRATCH_ID = /^scratch-[a-z0-9]+(?:-[a-z0-9]+)*-[0-9a-f]{6}$/u;
-
-export const isCanonicalScratchId = (id: string): boolean => CANONICAL_SCRATCH_ID.test(id);
 
 /** Reject ids that `join` could use to escape `<userDataRoot>/scratch/<id>/`. */
 export const isUnsafeScratchId = (id: string): boolean =>
@@ -41,7 +42,7 @@ export const scratchPathsFor = (scratchDir: string, id: string): ScratchPaths =>
  */
 export const scratchIdForInstanceRoot = (scratchDir: string, root: string): string | undefined => {
   const id = basename(dirname(root));
-  return isCanonicalScratchId(id) && scratchPathsFor(scratchDir, id).root === root ? id : undefined;
+  return isLandoScratchSlug(id) && scratchPathsFor(scratchDir, id).root === root ? id : undefined;
 };
 
 export const ScratchPlanExtension = Schema.Struct({

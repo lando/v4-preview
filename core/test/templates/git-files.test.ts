@@ -93,7 +93,7 @@ test("blocks traversal and links in the subdir, template tree, and destination",
         fallback: "site",
         picking: false,
         policy: "strict",
-        onOccupied: "refuse",
+        resumeBundledPlugin: false,
       }),
     ).pipe(
       Effect.provideService(PathsService, paths),

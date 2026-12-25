@@ -1,7 +1,6 @@
 import { lstat, readdir, realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
 import { canonicalMissingAppRoot } from "@lando/engine/operations/app-mutation-lock";
-import { assertNoTemplateRun } from "@lando/engine/template-run/journal";
 import { discoverForOperation } from "@lando/landofile/operation-discovery";
 import { isPathWithin } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
@@ -16,9 +15,6 @@ import {
   templateBatches,
 } from "./files";
 import { hasPendingPluginPublication } from "./plugin";
-
-/** How an occupied destination is treated. Only `export-checkpoint` skips the private state check. */
-export type OccupiedDestinationPolicy = "refuse" | "resume-bundled-plugin" | "export-checkpoint";
 
 export interface DestinationTarget {
   readonly policy: "canonical" | "strict";
@@ -159,7 +155,8 @@ interface ResolveDestinationOptions {
   readonly fallback: string;
   readonly picking: boolean;
   readonly policy: DestinationTarget["policy"];
-  readonly onOccupied: OccupiedDestinationPolicy;
+  /** Accept a folder that holds an interrupted bundled `plugin` publication. */
+  readonly resumeBundledPlugin: boolean;
 }
 
 export const requireMcpDestination = Effect.fnUntraced(function* (
@@ -190,7 +187,7 @@ export const requireMcpDestination = Effect.fnUntraced(function* (
 export const resolveDestination = Effect.fnUntraced(function* (
   cwd: string,
   supplied: string | undefined,
-  { fallback, picking, policy, onOccupied }: ResolveDestinationOptions,
+  { fallback, picking, policy, resumeBundledPlugin }: ResolveDestinationOptions,
 ) {
   const attempt = Effect.fnUntraced(function* (input: string) {
     const requested = resolve(cwd, input);
@@ -198,16 +195,14 @@ export const resolveDestination = Effect.fnUntraced(function* (
     if (admitted._tag === "Failure") return refused(admitted.failure, { retry: true, occupied: false });
     const target = admitted.success;
     if (target.occupancy !== "occupied") return accepted(target, false);
-    if (onOccupied === "export-checkpoint") return accepted(target, false);
     // Private state decides first: a folder Lando is still writing must never be offered for retry.
-    yield* assertNoTemplateRun(target.root);
     const batches = yield* templateBatches();
     const journalResult = yield* Effect.result(batches.readJournal(target.root));
     if (journalResult._tag === "Failure")
       return refused(targetError(requested, true), { retry: false, occupied: true });
     const journal = journalResult.success;
     if (journal?.state === "committing" && journal.root === target.root) {
-      if (onOccupied === "resume-bundled-plugin" && (yield* hasPendingPluginPublication(target.root)))
+      if (resumeBundledPlugin && (yield* hasPendingPluginPublication(target.root)))
         return accepted({ ...target, identity: undefined }, true);
       return yield* Effect.fail(
         new TemplateConflictError({
