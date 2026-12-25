@@ -147,7 +147,7 @@ const redactForHistory = Effect.fnUntraced(function* (
   const host = yield* HostExecutionDefaults;
   const redactionTokens = yield* EventRedactionTokens;
   const options: RedactionForProfileOptions = {
-    hostEnv: host?.env ?? process.env,
+    sourceEnv: host?.env ?? process.env,
     ...(redactionTokens.length === 0 ? {} : { redactionTokens }),
   };
   const redactor = Option.isSome(redaction)

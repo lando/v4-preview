@@ -116,14 +116,14 @@ for (const surface of [
   "fallback envelope",
   "fallback result frame",
 ] as const) {
-  test(`the ${surface} fits redaction-expanded warnings and leaves the omission count readable`, () => {
+  test(`the ${surface} fits escape-expanded warnings and leaves the omission count readable`, () => {
     const fallback = surface.startsWith("fallback");
-    const unit = "QxtZ";
+    const unit = String.raw`Q\\tZ`;
     const input = {
       ...options,
       resultSchema: fallback ? Schema.Number : Schema.Unknown,
       redactor: createRedactor("secrets", {
-        values: ["Qx", "tZ", "1", "LANDO_WARNINGS_OMITTED"],
+        values: [`Q${"\\".repeat(3)}`, "\tZ", "Ax", "1", "LANDO_WARNINGS_OMITTED"],
       }),
     };
     const emit = (warnings: ReadonlyArray<CommandWarning>) => {
@@ -134,7 +134,7 @@ for (const surface of [
       }
       return envelope({ ...input, warnings, format: surface === "yaml" ? "yaml" : "json" });
     };
-    const result = emit([warning(unit), warning(unit.repeat(10))]);
+    const result = emit([warning(String.raw`Q\\u0041x`), warning(unit.repeat(10))]);
     expect(result.ok).toBe(!fallback);
     if (fallback) expect(result.error?._tag).toBe("CommandResultEncodeError");
     expect(result.warnings).toEqual([

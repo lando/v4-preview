@@ -106,7 +106,7 @@ export const writeRecipeMigration = Effect.fnUntraced(function* ({
     ),
   );
   const { env, coldConfig } = yield* CliInvocation;
-  const { redactor } = yield* resolveSecretsRedactor({ hostEnv: env });
+  const { redactor } = yield* resolveSecretsRedactor({ sourceEnv: env });
   const roots = yield* withConfigRootResolution(() => resolveLandoRoots({ env, coldConfig }));
   yield* publishSingleFile({
     appRoot,

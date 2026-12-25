@@ -66,7 +66,7 @@ test.each([
           labels: { "dev.lando.test": "boundary" },
           ref: "lando-build-docker-web-stream-error",
         },
-        { providerId, api, hostEnv: {} },
+        { providerId, api, sourceEnv: {} },
       ),
     ),
   );
@@ -99,7 +99,7 @@ test("finds a valid error frame among malformed and partial JSON lines", async (
           labels: { "dev.lando.test": "boundary" },
           ref: "lando-build-docker-web-malformed-stream",
         },
-        { providerId, api, hostEnv: {} },
+        { providerId, api, sourceEnv: {} },
       ),
     ),
   );
@@ -129,7 +129,7 @@ test("returns an artifact without a digest when exact-tag image inspect succeeds
         labels: { "dev.lando.test": "boundary" },
         ref: "lando-build-docker-web-inspect-success",
       },
-      { providerId, api, hostEnv: {} },
+      { providerId, api, sourceEnv: {} },
     ),
   );
 
@@ -161,7 +161,7 @@ test("fails buildArtifact when exact-tag image inspect returns 404", async () =>
           labels: { "dev.lando.test": "boundary" },
           ref: "lando-build-docker-web-inspect-missing",
         },
-        { providerId, api, hostEnv: {} },
+        { providerId, api, sourceEnv: {} },
       ),
     ),
   );
@@ -203,7 +203,7 @@ test("verifies an untagged base by ID and the final build by tag", async () => {
           buildKey: "two-builds",
           ref: "lando-build-docker-web-two-builds",
         },
-        { providerId, api, hostEnv: {} },
+        { providerId, api, sourceEnv: {} },
       ),
     );
 
@@ -245,7 +245,7 @@ test("redacts build arguments from surfaced stream errors", async () => {
             buildKey: "secret-stream",
             ref: "lando-build-docker-web-secret-stream",
           },
-          { providerId, api, hostEnv: {} },
+          { providerId, api, sourceEnv: {} },
         ),
       ),
     );

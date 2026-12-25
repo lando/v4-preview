@@ -16,7 +16,7 @@ export const networkTrustDoctorStatus = Effect.fnUntraced(function* (
     config.network?.proxy?.https ?? undefined,
   ];
   const redactionOptions = {
-    hostEnv: env,
+    sourceEnv: env,
     proxyUrls,
   };
   const { redactor } = yield* resolveSecretsRedactor(redactionOptions);

@@ -1,14 +1,7 @@
-import { createStandaloneRedactor } from "@lando/redaction/service";
-import {
-  type StructuralRedactionNode,
-  redactValueWithPolicy,
-  structuralRedaction,
-} from "@lando/sdk/command-result";
-import { isPlainRecord } from "@lando/sdk/landofile";
+import { emitLandofileYaml, isPlainRecord } from "@lando/sdk/landofile";
 import { LandofileShape } from "@lando/sdk/schema";
 import { emitYamlDocument } from "@lando/sdk/yaml";
 import { Result, Schema } from "effect";
-import type { RenderContext } from "../renderer-boundary";
 
 /** Recursively strip `undefined` properties (replacing array holes with `null`) with cycle protection. */
 export const pruneConfigValue = (value: unknown, seen = new WeakSet<object>()): unknown => {
@@ -32,35 +25,40 @@ export const pruneConfigValue = (value: unknown, seen = new WeakSet<object>()): 
   }
 };
 
-const jsonFallback = (value: unknown): string =>
-  JSON.stringify(value, (_key, item) => (typeof item === "bigint" ? String(item) : item), 2) ?? String(value);
-
-type PanelRedact = NonNullable<RenderContext["redact"]>;
-
-/** The render boundary's redactor. A host that renders without one still gets pattern masking. */
-export const panelRedactor = (ctx: RenderContext | undefined): PanelRedact =>
-  ctx?.redact ?? createStandaloneRedactor("secrets").redactString;
-
-/**
- * YAML text for a panel. Each value is masked as complete text first: a panel's code block is scanned again as
- * one text, where a quote one value leaves open would pair with a quote in the next value and expose what follows.
- */
-const panelYaml = (value: unknown, policy: StructuralRedactionNode, redact: PanelRedact): string => {
-  const masked = redactValueWithPolicy({ redactString: redact }, policy, pruneConfigValue(value));
+const safeStringifyFallback = (value: unknown): string => {
   try {
-    return emitYamlDocument(masked, { blockText: true }).slice(0, -1);
+    return JSON.stringify(value, null, 2) ?? String(value);
   } catch {
-    return jsonFallback(masked);
+    return String(value);
   }
 };
 
-/** Format any decoded config/layer value as panel YAML with safe JSON/string fallback. */
-export const formatConfigValueYaml = (value: unknown, schema: Schema.Top, redact: PanelRedact): string =>
-  panelYaml(value, structuralRedaction(schema, "type"), redact);
+/** Format any config/layer value as YAML with safe JSON/string fallback. */
+export const formatConfigValueYaml = (value: unknown): string => {
+  try {
+    const clean = pruneConfigValue(value);
+    try {
+      return emitYamlDocument(clean).trimEnd();
+    } catch {
+      return safeStringifyFallback(clean);
+    }
+  } catch {
+    return safeStringifyFallback(value);
+  }
+};
 
-/** Format a resolved Landofile as panel YAML. An empty Landofile has no text. */
-export const formatResolvedLandofileYaml = (landofile: LandofileShape, redact: PanelRedact): string => {
+/** Format a resolved/merged Landofile shape as canonical Landofile YAML with safe fallback. */
+export const formatResolvedLandofileYaml = (landofile: LandofileShape): string => {
   const encoded = Schema.encodeUnknownResult(LandofileShape)(landofile);
-  const model = Result.isSuccess(encoded) ? encoded.success : landofile;
-  return Object.keys(model).length === 0 ? "" : panelYaml(model, structuralRedaction(LandofileShape), redact);
+  const record =
+    Result.isSuccess(encoded) && isPlainRecord(encoded.success)
+      ? { ...encoded.success }
+      : isPlainRecord(landofile)
+        ? { ...landofile }
+        : {};
+  try {
+    return emitLandofileYaml(record).trimEnd();
+  } catch {
+    return formatConfigValueYaml(record);
+  }
 };

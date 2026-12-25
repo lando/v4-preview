@@ -7,10 +7,7 @@ export {
   LandofileOverride,
   LandofileReset,
 } from "../schema/landofile-directive.ts";
-export {
-  decodeLandofileSourceValue,
-  encodeLandofileSourceValue,
-} from "../schema/landofile-directive-codec.ts";
+export { encodeLandofileSourceValue } from "../schema/landofile-directive-codec.ts";
 export type { LandofileDecodedOverlay, LandofileOverlayInput } from "../schema/landofile-overlay.ts";
 export type { ImportRefValue as ImportRef } from "../schema/landofile-reference.ts";
 export { decodeLandofileAuthoringLayer } from "./authoring-layer-decode.ts";
@@ -38,6 +35,11 @@ export {
   emitLandofileYamlEither,
 } from "./emit.ts";
 export { LandofileEmitError } from "./errors.ts";
+export {
+  type FlowMappingRemediationOptions,
+  GENERIC_FLOW_MAPPING_REMEDIATION,
+  flowMappingRemediation,
+} from "./flow-mapping-remediation.ts";
 export { inertLandofilePath } from "./inert-paths.ts";
 export { keyValueEntryPath } from "./key-value-entries.ts";
 export { type LandofileLayerValidator, decodeLandofileLayer } from "./layer-decode.ts";

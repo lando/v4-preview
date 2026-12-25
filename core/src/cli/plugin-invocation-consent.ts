@@ -56,7 +56,7 @@ export const withPluginInvocationConsent = <A, E, R>(
     const answered = invocation.flags[flag] === true;
     const redaction = yield* Effect.serviceOption(RedactionService);
     const options = {
-      hostEnv: (yield* CliInvocation).env,
+      sourceEnv: (yield* CliInvocation).env,
       redactionTokens: invocation.redactionTokens ?? [],
     };
     const redactor = Option.isSome(redaction)

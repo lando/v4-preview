@@ -8,7 +8,7 @@ import {
 import type { ExpressionContext } from "@lando/sdk/expressions";
 import type { AppPlan, LandofileEventName, ToolingTaskShape } from "@lando/sdk/schema";
 import { LANDO_HOST_EVENT_ENV } from "@lando/sdk/schema";
-import type { Redactor, TieredRedactionValues } from "@lando/sdk/secrets";
+import type { TieredRedactionValues } from "@lando/sdk/secrets";
 // allow: SIZE_OK - leaf adapters share one private request-scoped redaction, output-tail, and failure context.
 import {
   type BuildOrchestrator,
@@ -59,10 +59,13 @@ import { admitToolingTask } from "./tooling-input-admission.ts";
 import { prepareToolingInvocation } from "./tooling-prepare.ts";
 import { beginLiveToolingTree } from "./tooling-progress.ts";
 
-type EventRedactor = Pick<Redactor, "redactString" | "redactPrefix">;
+interface Redactor {
+  readonly redactString: (value: string) => string;
+  readonly redactPrefix: (value: string) => string;
+}
 
 interface EventRedactionScope {
-  readonly redactor: EventRedactor;
+  readonly redactor: Redactor;
   readonly redactionTokens: ReadonlyArray<string>;
   /** The scope's exact values, for the value layer that must run before output is framed. */
   readonly payloadValues: () => TieredRedactionValues;
@@ -93,7 +96,7 @@ interface EventRuntimeOptions {
   readonly environmentResolver: Option.Option<Context.Service.Shape<typeof EnvironmentValueResolver>>;
   readonly hostRunner?: Context.Service.Shape<typeof ShellRunner>;
   readonly processRunner?: ProcessRunner["Service"];
-  readonly redactor: EventRedactor;
+  readonly redactor: Redactor;
   /** `env` maps hold env-style names; `input` holds command flags and args, named like config fields. */
   readonly redactorFor: (sources: EventRedactionSources) => Effect.Effect<EventRedactionScope>;
   readonly approveHostEvent?: ApproveHostEvent;
@@ -107,7 +110,7 @@ interface EventLeafResult {
   readonly leaf: ResolvedToolingStepLeaf;
   readonly startedAt: number;
   readonly result: ToolingEngineResult;
-  readonly redactor: EventRedactor;
+  readonly redactor: Redactor;
   readonly payloadValues: () => TieredRedactionValues;
   /** Bounded copy of output that a live sink already delivered; the result holds none of it. */
   readonly streamedTail?: EventStepOutputTail;

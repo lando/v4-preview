@@ -194,7 +194,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
   const apiOptions = api === undefined ? {} : { api };
   const logSourceBinding = makeProviderLogSourceBinding({
     ...(ctx.redactor === undefined ? {} : { redactor: ctx.redactor }),
-    hostEnv: ctx.env,
+    sourceEnv: ctx.env,
     providerId: ctx.providerId,
     logFileAccess: options.logFileAccess,
     helperTarget: options.capabilities.hostProxy?.containerTargets[0],
@@ -389,7 +389,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
                 providerId: ctx.providerId,
                 engine: (dialect.lifecycle ?? libpodLifecycleDialect).engine,
                 api,
-                hostEnv: ctx.env,
+                sourceEnv: ctx.env,
                 buildSecrets: options.capabilities.buildSecrets,
               }),
             ),

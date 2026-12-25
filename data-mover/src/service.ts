@@ -169,7 +169,7 @@ const makeEvents = (
     ? (event) => eventService.value.publish(event).pipe(Effect.catchCause(() => Effect.void))
     : () => Effect.void;
 
-  const options = { hostEnv: { ...process.env } };
+  const options = { sourceEnv: { ...process.env } };
   const redactor = Option.isSome(redaction)
     ? redaction.value.forProfile("secrets", options)
     : Effect.succeed(createStandaloneRedactor("secrets", options));

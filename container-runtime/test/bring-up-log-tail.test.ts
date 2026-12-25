@@ -1029,11 +1029,7 @@ describe("bringUp start-failure log tail", () => {
         },
         { holds: "the container's secret", operation: "alpha-walnut-omega-7731", own: "walnut" },
         { holds: "userinfo and a signed query", operation: signedUrl, own: "walnut-harp" },
-        {
-          holds: "only part of the container's secret",
-          operation: "walnut7",
-          own: "alpha-walnut7-omega-7731",
-        },
+        { holds: "only part of the container's secret", operation: "walnut", own: "alpha-walnut-omega-7731" },
       ].map((secrets) => ({ source, start, ...secrets })),
     ),
   )(

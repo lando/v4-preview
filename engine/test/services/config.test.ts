@@ -251,7 +251,7 @@ describe("LandoConfigService.layer", () => {
         if (failure._tag === "Some") {
           expect(failure.value).toBeInstanceOf(ConfigError);
           expect(failure.value.path).toBe(filePath);
-          expect(failure.value.remediation).toContain(filePath);
+          expect(failure.value.remediation).toContain("lando config edit");
         }
       }
     });

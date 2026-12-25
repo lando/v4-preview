@@ -1,5 +1,5 @@
 import { classifyLoweredEnvRedaction } from "@lando/redaction/plan-values";
-import { collectHostSecretEnvValues } from "@lando/redaction/service";
+import { collectSecretEnvValues } from "@lando/redaction/service";
 import { Effect } from "effect";
 import type { CapturedHostExecutionContext } from "./host-execution-context.ts";
 import { environmentForRedaction } from "./tooling-input-environment.ts";
@@ -23,7 +23,7 @@ export const runnerEnvRedaction = Effect.fnUntraced(function* (
   }
   const classified = classifyLoweredEnvRedaction(callerEnv, carrier);
   return {
-    substring: [...collectHostSecretEnvValues(hostEnv), ...classified.substring],
+    substring: [...collectSecretEnvValues(hostEnv), ...classified.substring],
     wholeToken: classified.wholeToken,
   };
 });

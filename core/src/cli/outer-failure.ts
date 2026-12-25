@@ -11,9 +11,9 @@ const describe = (error: unknown): string => {
 export const safeOuterFailure = async (
   error: unknown,
   loadRedaction = () => import("@lando/redaction/service"),
-  hostEnv: Readonly<Record<string, string | undefined>> = process.env,
+  sourceEnv: Readonly<Record<string, string | undefined>> = process.env,
 ): Promise<string> => {
-  const environment = { ...hostEnv };
+  const environment = { ...sourceEnv };
   let redaction: Awaited<ReturnType<typeof loadRedaction>>;
   try {
     redaction = await loadRedaction();
@@ -22,7 +22,7 @@ export const safeOuterFailure = async (
   }
   try {
     return redaction
-      .createStandaloneRedactor("secrets", { hostEnv: environment })
+      .createStandaloneRedactor("secrets", { sourceEnv: environment })
       .redactString(describe(error));
   } catch {
     return UNREDACTABLE;

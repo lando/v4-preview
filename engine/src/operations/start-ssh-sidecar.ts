@@ -50,8 +50,8 @@ export const startSshSidecar = Effect.fnUntraced(function* (
             Effect.gen(function* () {
               const redaction = yield* Effect.serviceOption(RedactionService);
               const redactor = Option.isSome(redaction)
-                ? yield* redaction.value.forProfile("secrets", { hostEnv: process.env })
-                : createStandaloneRedactor("secrets", { hostEnv: process.env });
+                ? yield* redaction.value.forProfile("secrets", { sourceEnv: process.env })
+                : createStandaloneRedactor("secrets", { sourceEnv: process.env });
               return yield* Effect.fail(
                 new SshAgentUnavailableError({
                   mode: "sidecar",

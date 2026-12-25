@@ -133,7 +133,7 @@ export const prepareLandofileEventPlan = Effect.fnUntraced(function* (
       ? ""
       : `. ${(
           yield* redaction.value.forProfile("secrets", {
-            hostEnv: process.env,
+            sourceEnv: process.env,
             redactionTokens: values.substring,
             wholeTokenValues: values.wholeToken,
           })

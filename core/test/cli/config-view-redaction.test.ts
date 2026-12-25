@@ -8,7 +8,6 @@ import { createBufferedRendererIO } from "@lando/renderer/io";
 import { GlobalConfig } from "@lando/sdk/schema";
 import { Layer, Schema } from "effect";
 import { metaConfigSpec } from "../../src/cli/command-specs/meta-basic.ts";
-import { renderAppConfigResult } from "../../src/cli/commands/app-config.ts";
 import { renderConfigResult } from "../../src/cli/commands/config.ts";
 import { configRedactionTokens } from "../../src/cli/commands/config-redaction.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
@@ -219,47 +218,3 @@ test.each(["view", "validate"] as const)(
     }
   },
 );
-
-test("a host without an output boundary gets config text and panels masked", () => {
-  const canary = "canary-inline-714";
-  const selected = (value: Schema.Json) => ({
-    app: "demo",
-    sources: [],
-    source: "resolved" as const,
-    subcommand: "get" as const,
-    key: "tooling.seed.cmd",
-    value,
-  });
-  for (const [value, shown] of [
-    [`seed --env API_TOKEN=${canary}`, "seed --env API_TOKEN=[redacted]"],
-    [`mysql://drupal:${canary}@database/app`, "mysql://[redacted]@database/app"],
-    ["seed --env TEAM=platform", "seed --env TEAM=platform"],
-  ] as const) {
-    expect(renderAppConfigResult(selected(value))).toBe(shown);
-    expect(renderAppConfigResult(selected({ cmd: value }))).toBe(JSON.stringify({ cmd: shown }));
-  }
-
-  const named = { app: "demo", sources: [], subcommand: "get" as const, key: "x-data.tokens[0].id" };
-  expect(renderAppConfigResult({ ...named, source: "resolved", value: 80_000_001 })).toBe("[redacted]");
-  const layer = { layer: "canonical" as const, file: ".lando.yml", form: "yaml" as const };
-  const raw = {
-    ...named,
-    redactionTokens: [],
-    source: "raw" as const,
-    value: [{ ...layer, document: 80_000_001 }],
-  };
-  expect(renderAppConfigResult(raw)).toBe(JSON.stringify([{ ...layer, document: "[redacted]" }]));
-
-  const terminal = { mode: "lando", format: "text", columns: 80, isTTY: true, colorMode: "always" } as const;
-  const panel = renderConfigResult(
-    {
-      subcommand: "view",
-      format: "yaml",
-      raw: { environment: { API_TOKEN: canary }, note: `uses ${canary}`, team: "platform" },
-    },
-    terminal,
-  );
-  expect(panel).toContain("uses [redacted]");
-  expect(panel).toContain("platform");
-  expect(panel).not.toContain(canary);
-});

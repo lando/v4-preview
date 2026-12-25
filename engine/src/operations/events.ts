@@ -269,7 +269,7 @@ const inspectRedactorFor = Effect.fnUntraced(function* (plan: AppPlan) {
   const planValues = yield* registerPlanRedaction(plan);
   return Option.isSome(redaction)
     ? yield* redaction.value.forProfile("secrets", {
-        hostEnv: process.env,
+        sourceEnv: process.env,
         redactionTokens: planValues.substring,
         wholeTokenValues: planValues.wholeToken,
       })
@@ -437,7 +437,7 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
       const appPlanRedactionTokens = planValues.substring;
       const publicValues = planValues.publicValues;
       const redactor = yield* redactionOption.value.forProfile("secrets", {
-        hostEnv: process.env,
+        sourceEnv: process.env,
         redactionTokens: appPlanRedactionTokens,
       });
       const collectRecords = (records: EventRedactionSources["env"]): string[] =>
@@ -466,7 +466,7 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
           ...collectRecords(sources.input),
         ];
         yield* redactionOption.value.registerValues(redactionTokens);
-        const scopeOptions = { hostEnv: process.env, redactionTokens };
+        const scopeOptions = { sourceEnv: process.env, redactionTokens };
         const redactor = yield* redactionOption.value.forProfile("secrets", scopeOptions);
         const payloadValues = yield* redactionOption.value.payloadValues(scopeOptions);
         return { redactor, redactionTokens, payloadValues };
@@ -589,7 +589,7 @@ export const runPostAppEvent = Effect.fn("AppOperation.runPostEvent")(function* 
         const service = yield* Effect.serviceOption(RedactionService);
         const tokens = yield* registerPlanRedaction(plan);
         const options = {
-          hostEnv: process.env,
+          sourceEnv: process.env,
           redactionTokens: tokens.substring,
           wholeTokenValues: tokens.wholeToken,
         };

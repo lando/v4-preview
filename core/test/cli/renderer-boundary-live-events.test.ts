@@ -323,7 +323,7 @@ test("live and buffered JSON event frames have identical redacted bytes", async 
         ...(streamingMode === undefined ? {} : { streamingMode }),
         streaming: StreamFrame,
         extraRedactionTokens: [secret],
-        hostEnv: {},
+        sourceEnv: {},
         io,
       },
     );

@@ -16,7 +16,6 @@ import {
 import { Effect, Option } from "effect";
 
 import { advisoryAppSteps, appSteps } from "./build-app-plan.ts";
-import { resolveScopedHostEnv } from "./host-execution-context.ts";
 import { registerPlanRedaction } from "./plan-redaction.ts";
 
 export interface BuildRedaction {
@@ -41,13 +40,12 @@ export const registerBuildRedaction = Effect.fnUntraced(function* (
     ),
   ];
   const values = yield* registerPlanRedaction(plan, extraEnvironments);
-  const hostEnv = (yield* resolveScopedHostEnv()) ?? process.env;
   const proxyUrls = [
-    ...collectProxyUrls(hostEnv),
+    ...collectProxyUrls(process.env),
     ...[buildProxy?.http, buildProxy?.https].filter((url) => url !== undefined),
   ];
   const options = {
-    hostEnv,
+    sourceEnv: process.env,
     redactionTokens: values.substring,
     wholeTokenValues: values.wholeToken,
     proxyUrls,

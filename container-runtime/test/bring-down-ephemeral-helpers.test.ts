@@ -24,7 +24,7 @@ const basePlan = makeAppPlanFixture({
 });
 const redactor = {
   redactString: (value: string) => value.replaceAll("SENSITIVE", "[REDACTED]"),
-  redactPrefix: (value: string) => ({ text: value.replaceAll("SENSITIVE", "[REDACTED]"), open: undefined }),
+  redactPrefix: (value: string) => value.replaceAll("SENSITIVE", "[REDACTED]"),
   redactValue: (value: unknown): unknown =>
     JSON.parse(JSON.stringify(value).replaceAll("SENSITIVE", "[REDACTED]")),
 } satisfies Redactor;

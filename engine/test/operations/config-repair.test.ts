@@ -269,7 +269,7 @@ test("raw view preserves a YAML ConfigError instead of attempting schema decode"
     path: join(root, "config.yml"),
     line: 1,
     column: 9,
-    remediation: expect.stringContaining("Close the list"),
+    remediation: expect.stringContaining("YAML syntax"),
   });
   expect("issues" in result.failure ? result.failure.issues : undefined).toBeUndefined();
 });

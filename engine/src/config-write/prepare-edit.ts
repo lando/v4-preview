@@ -40,7 +40,7 @@ export const prepareConfigEdit = Effect.fnUntraced(function* <E, R>(
   const list = input.operation === "set" ? appendedListPath(input.tree, input.path) : undefined;
   const edit: YamlEdit = list === undefined ? input : { ...input, path: list, operation: "append" };
   const document = input.document ?? readEditDocument(input.source, input.syntax.policy);
-  const spliced = Result.flatMap(document, (doc) => spliceYamlEdit(doc, edit, input.syntax.policy));
+  const spliced = Result.flatMap(document, (doc) => spliceYamlEdit(doc, edit));
   if (Result.isSuccess(spliced) && (yield* verify(spliced.success))) return spliced.success;
   const canonical =
     Result.isFailure(spliced) && spliced.failure.reason === "uncertain-syntax"
@@ -77,11 +77,11 @@ export const prepareConfigEdit = Effect.fnUntraced(function* <E, R>(
   ) {
     const path = edit.path.slice(0, length);
     if (getAtPath(input.next, path) === undefined) continue;
-    const replaced = spliceYamlEdit(
-      document.success,
-      { next: input.next, path, operation: "set" },
-      input.syntax.policy,
-    );
+    const replaced = spliceYamlEdit(document.success, {
+      next: input.next,
+      path,
+      operation: "set",
+    });
     if (Result.isSuccess(replaced) && (yield* verify(replaced.success))) {
       replaceable = path;
       break;

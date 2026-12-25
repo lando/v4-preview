@@ -167,7 +167,7 @@ const parseYamlDocument = (raw: string): Result.Result<unknown, ValueParseFailur
   }
 };
 
-/** Probe the spelling through the CLI's YAML parser, which reads more YAML than the Landofile dialect. */
+/** Probe the spelling through the CLI's YAML parser, which also accepts populated flow mappings. */
 export const projectYamlPermissionModes = (
   raw: string,
   value: unknown,

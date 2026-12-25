@@ -701,11 +701,15 @@ describe("lint:guides", () => {
     expect(await lintFixture("yaml-fence-nolint")).toEqual([]);
   });
 
-  test("reports Landofile parse errors inside a flow map on yaml fences", async () => {
+  test("reports Landofile flow-map parse errors on yaml fences", async () => {
     const diagnostics = await lintFixture("yaml-fence-flow-map");
 
     expect(diagnostics).toEqual([
-      'core/test/lint/guides/yaml-fence-flow-map.mdx:11:26: guide.yaml-fence.parse: YAML reads an unquoted {{ }} expression as a nested inline mapping. Quote the whole value: "{{ app.name }}"',
+      [
+        "core/test/lint/guides/yaml-fence-flow-map.mdx:11:11: guide.yaml-fence.parse: Inline objects are not supported in Landofiles at line 2. Use an indented block mapping instead. Rewrite the flow mapping as a block mapping:",
+        "services:",
+        "  web: lando",
+      ].join("\n"),
     ]);
   });
 

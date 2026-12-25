@@ -113,7 +113,7 @@ const layers = (rec: ReturnType<typeof record>) =>
         forProfile: () =>
           Effect.succeed({
             redactString: (t: string) => `RED(${t})`,
-            redactPrefix: (t: string) => ({ text: `RED(${t})`, open: undefined }),
+            redactPrefix: (t: string) => `RED(${t})`,
             redactValue: (v) => v,
           }),
       }),

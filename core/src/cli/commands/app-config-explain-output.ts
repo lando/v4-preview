@@ -43,14 +43,13 @@ export const ExplainReference = Schema.Struct({
 
 /**
  * A generated site whose current value no longer carries the complete generated
- * expression. `currentValue` is the value the file holds now, never JSON text: a
- * secret has to be masked before quotes and escapes surround it. It is omitted when
- * the file no longer has the site.
+ * expression. `currentValue` is the canonical JSON rendering of what the file
+ * holds now, so the report stays one flat redactable string per site.
  */
 export const ExplainTakenOverSite = Schema.Struct({
   path: Schema.String,
   generatedExpression: Schema.String,
-  currentValue: Schema.optionalKey(Schema.Unknown),
+  currentValue: Schema.String,
 });
 
 export const ExplainOption = Schema.Struct({
@@ -122,9 +121,6 @@ export type AppConfigExplainResult = typeof AppConfigExplainResultSchema.Type;
 
 const formatValue = (value: unknown): string => JSON.stringify(value) ?? "null";
 
-const takenOverText = (site: typeof ExplainTakenOverSite.Type): string =>
-  `${site.path} was ${site.generatedExpression}, now ${"currentValue" in site ? formatValue(site.currentValue) : "(absent)"}`;
-
 /**
  * Human report for the active renderer.
  *
@@ -192,7 +188,10 @@ export const renderAppConfigExplainResult = (result: AppConfigExplainResult, ctx
       fields.push({ label: "reference", value: `${reference.path} = ${reference.expression}` });
     }
     for (const site of option.takenOver) {
-      fields.push({ label: "taken over", value: takenOverText(site) });
+      fields.push({
+        label: "taken over",
+        value: `${site.path} was ${site.generatedExpression}, now ${site.currentValue}`,
+      });
     }
     return {
       label: option.name,
@@ -253,7 +252,7 @@ export const renderAppConfigExplainResult = (result: AppConfigExplainResult, ctx
           lines.push(`  references: ${reference.path} = ${reference.expression}`);
         }
         for (const site of option.takenOver) {
-          lines.push(`  taken over: ${takenOverText(site)}`);
+          lines.push(`  taken over: ${site.path} was ${site.generatedExpression}, now ${site.currentValue}`);
         }
       }
 
