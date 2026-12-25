@@ -12,6 +12,7 @@ import {
   withProjectApprovalTransaction,
 } from "@lando/engine/project-approval/authorize";
 import { admitProjectScripts } from "@lando/engine/project-approval/scripts";
+import { PendingProjectApprovals } from "@lando/engine/project-approval/store";
 import { admitProjectTypeScript } from "@lando/engine/project-approval/typescript";
 import { layer as processRunnerLayer } from "@lando/engine/services/process-runner";
 import { CORE_VERSION } from "@lando/engine/version";
@@ -95,6 +96,7 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
     }),
   ).pipe(
     Effect.provideService(ProjectApprovalRootPin, pin),
+    Effect.provideService(PendingProjectApprovals, context.heldProjectApprovals),
     Effect.provideService(
       ReserveProjectApprovalPrompt,
       // Routing reads the project before it knows the command, and asks nothing yet.

@@ -83,7 +83,7 @@ import {
   resolveInvocationSelections,
 } from "./invocation-selections";
 import { matchLandoFlag } from "./lando-flags";
-import { isLifecyclePreview } from "./lifecycle-preview";
+import { hasLifecyclePreview, isLifecyclePreview } from "./lifecycle-preview";
 import { type PluginCommandCatalog, createPluginCommandCatalog } from "./plugin-command-catalog";
 import { pluginFlagDefinitions } from "./plugin-flag-definitions";
 import { projectApprovalPromptEligible } from "./project-approval-interaction";
@@ -288,6 +288,10 @@ const runCompiledCli = async (
     aliasPolicyFailure: configGlobals.aliasPolicyFailure,
   });
   const inferStdout = () => inferFailurePayloadStdout(rawArgv, head, context);
+  const heldProjectApprovals: NonNullable<CliInvocationContext["heldProjectApprovals"]> = {
+    entries: [],
+    checks: [],
+  };
   const owner = await resolveInvocationOwner({
     head,
     rawArgv,
@@ -298,7 +302,10 @@ const runCompiledCli = async (
     hostProxy: hostProxy !== undefined,
     configRenderer: configGlobals.renderer,
     ...(signal === undefined ? {} : { signal }),
-    beforeToolingRoute: () => reviewProject(),
+    beforeToolingRoute: () => {
+      context = { ...context, heldProjectApprovals };
+      return reviewProject();
+    },
     precheckLeadingFlags: async (globals) =>
       (await resolveInvocationSelections(globals, context, configGlobals, {
         protocolStdout: false,
@@ -307,6 +314,8 @@ const runCompiledCli = async (
         diagnosticOutputArgv: () => failingCommandGlobals(rawArgv, head, context),
       })) === "handled",
   });
+  const { heldProjectApprovals: _held, ...routedContext } = context;
+  context = routedContext;
   if (owner === "handled") return;
 
   const policy = ownerPolicy(owner);
@@ -323,12 +332,15 @@ const runCompiledCli = async (
     ...(typeof payloadStdoutIntent === "boolean" ? { payloadStdout: payloadStdoutIntent } : {}),
   };
   state.failureOutput = failureOutput;
-  // Dynamic commands own their tail until routing has supplied an argument policy.
+  // Dynamic commands own their tail until routing has supplied an argument policy. Approvals routing
+  // held are saved now, except for a command with a preview, which reviews once its flags are read.
   if (
     hostProxy === undefined &&
-    owner.kind === "tooling" &&
-    context.explicitlyTrustedProjectRoot === undefined &&
-    split.globals.includes("--trust-project")
+    split.globals.includes("--trust-project") &&
+    (owner.kind === "tooling"
+      ? heldProjectApprovals.entries.length > 0 || context.explicitlyTrustedProjectRoot === undefined
+      : heldProjectApprovals.entries.length > 0 &&
+        !(owner.kind === "built-in" && hasLifecyclePreview(owner.entry.id)))
   ) {
     await reviewProject(split.globals);
   }

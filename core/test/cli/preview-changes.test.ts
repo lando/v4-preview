@@ -15,11 +15,12 @@ afterEach(async () => {
 });
 
 /** A project on a host whose container runtime does not answer, with a terminal that approves everything. */
-const makeProject = async (files: Readonly<Record<string, string>>) => {
+const makeProject = async (files: Readonly<Record<string, string>>, config?: string) => {
   const root = await mkdtemp(join(tmpdir(), "lando-preview-"));
   roots.push(root);
   const app = join(root, "app");
   for (const [name, content] of Object.entries(files)) await Bun.write(join(app, name), content);
+  if (config !== undefined) await Bun.write(join(root, "conf", "config.yml"), config);
   const env = {
     ...process.env,
     LANDO_USER_CACHE_ROOT: join(root, "cache"),
@@ -175,6 +176,42 @@ test.each([
     field: "trust-project",
   });
   expect(await project.approvals()).toBe(false);
+});
+
+/** Host settings that give each previewed command a name of the user's own. */
+const CUSTOM_ALIASES =
+  "commandAliases:\n  custom:\n    up: app:start\n    again: app:restart\n    fresh: app:rebuild\n";
+
+test.each(["up", "again", "fresh"])(
+  "a custom alias %s takes no --trust-project with --dry-run",
+  async (alias) => {
+    const typed = { ".lando.ts": 'export default { name: "preview-ts" };' };
+    const inApp = {
+      ".lando.ts": `export default { name: "preview-ts", commandAliases: { custom: { up: "app:start", again: "app:restart", fresh: "app:rebuild" } } };`,
+    };
+    for (const project of [await makeProject(typed, CUSTOM_ALIASES), await makeProject(inApp)]) {
+      const leading = await project.run("--trust-project", alias, "--dry-run", "--format=json");
+      expect(leading.status, leading.output).toBe(2);
+      expect(resultEnvelope(leading.stdout).error).toMatchObject({
+        _tag: "CommandInputValidationError",
+        field: "trust-project",
+      });
+      expect(await project.approvals()).toBe(false);
+
+      const trailing = await project.run(alias, "--dry-run", "--trust-project", "--format=json");
+      expect(trailing.status, trailing.output).not.toBe(0);
+      expect(await project.approvals()).toBe(false);
+    }
+  },
+);
+
+test("a custom alias without --dry-run still saves the approval --trust-project gives", async () => {
+  const project = await makeProject(
+    { ".lando.ts": 'export default { name: "preview-ts" };' },
+    CUSTOM_ALIASES,
+  );
+  await project.run("--trust-project", "up", "--format=json");
+  expect(await project.approvals()).toBe(true);
 });
 
 test("a preview writes no status report, so --web is refused", async () => {

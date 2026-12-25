@@ -233,6 +233,7 @@
     "./project-approval/outside-files": "./src/project-approval/outside-files.ts",
     "./project-approval/scratch-fork": "./src/project-approval/scratch-fork.ts",
     "./project-approval/scripts": "./src/project-approval/scripts.ts",
+    "./project-approval/store": "./src/project-approval/store.ts",
     "./project-approval/tooling": "./src/project-approval/tooling.ts",
     "./project-approval/typescript": "./src/project-approval/typescript.ts",
     "./providers/app-placement": "./src/providers/app-placement.ts",
