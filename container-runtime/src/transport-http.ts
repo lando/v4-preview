@@ -1,4 +1,4 @@
-import type { Bytes, SocketHttpResponse } from "./transport.ts";
+import type { Bytes, SocketHttpRequest, SocketHttpResponse } from "./transport.ts";
 import { ContainerTransportError, type SocketHttpErrorKind } from "./transport-error.ts";
 
 export const textEncoder = new TextEncoder();
@@ -51,6 +51,17 @@ export const fail = (
     message,
     ...(details === undefined ? {} : { details }),
     ...(cause === undefined ? {} : { cause }),
+  });
+
+/** The engine closed the connection mid-response, so it is unavailable rather than answering wrongly. */
+export const responseCutOff = (
+  operation: string,
+  request: SocketHttpRequest,
+  missing: "HTTP headers" | "Content-Length bytes arrived" | "the chunked body completed",
+): ContainerTransportError =>
+  fail("read", operation, `Container runtime response ended before ${missing}.`, {
+    method: request.method,
+    path: request.path,
   });
 
 export const parseHttpHead = (bytes: Bytes, operation = "container-transport"): ParsedHttpHead => {
@@ -121,7 +132,8 @@ export const decodeChunkedBuffer = (
   return { chunks, remainder: remaining, complete: false };
 };
 
-export const flushChunkedBufferAtEnd = (buffer: Bytes, allowPartial = false): ReadonlyArray<Bytes> => {
+/** The decoded bytes of a chunked body that was cut off, its unfinished last chunk included. */
+const decodePartialChunks = (buffer: Bytes): ReadonlyArray<Bytes> => {
   const chunks: Bytes[] = [];
   let remaining: Bytes = buffer;
 
@@ -134,8 +146,6 @@ export const flushChunkedBufferAtEnd = (buffer: Bytes, allowPartial = false): Re
 
     const chunkStart = sizeEnd + chunkSeparator.length;
     const chunkEnd = chunkStart + size;
-    if (remaining.length < chunkEnd && !allowPartial) break;
-
     if (size === 0) return chunks;
 
     chunks.push(remaining.slice(chunkStart, chunkEnd));
@@ -146,26 +156,6 @@ export const flushChunkedBufferAtEnd = (buffer: Bytes, allowPartial = false): Re
 
   return chunks;
 };
-
-export async function* decodeChunkedBody(chunks: AsyncIterable<Bytes>): AsyncGenerator<Bytes> {
-  let buffer: Bytes = new Uint8Array(0);
-  for await (const chunk of chunks) {
-    buffer = concatBytes([buffer, chunk]);
-    while (true) {
-      const decoded = decodeChunkedBuffer(buffer);
-      for (const bodyChunk of decoded.chunks) yield bodyChunk;
-      buffer = decoded.remainder;
-      if (decoded.complete) return;
-      if (decoded.chunks.length === 0) break;
-    }
-  }
-
-  if (buffer.length > 0) {
-    // Intentionally flush complete buffered chunks on EOF without a terminal zero chunk.
-    // Valid chunked responses are unchanged, while truncated responses retain Podman's prior robustness.
-    for (const bodyChunk of flushChunkedBufferAtEnd(buffer)) yield bodyChunk;
-  }
-}
 
 export const collectBytes = async (chunks: AsyncIterable<Bytes>): Promise<Bytes> => {
   const collected: Bytes[] = [];
@@ -200,5 +190,5 @@ export const readStreamErrorBody = async (
       if (buffer.length >= limit) break;
     }
   }
-  return textDecoder.decode(chunked ? concatBytes(flushChunkedBufferAtEnd(buffer, true)) : buffer);
+  return textDecoder.decode(chunked ? concatBytes(decodePartialChunks(buffer)) : buffer);
 };
