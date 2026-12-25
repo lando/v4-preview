@@ -73,7 +73,7 @@ const runEventStep = async (cmd: string) => {
       Stream.suspend(() => {
         const child = Bun.spawnSync([...spec.command]);
         printed.push(child.stdout.toString());
-        return Stream.make({ exitCode: child.exitCode });
+        return Stream.make({ exitCode: child.exitCode ?? 1 });
       }),
   };
   await Effect.runPromise(
