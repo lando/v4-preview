@@ -1,10 +1,10 @@
 import { expect } from "bun:test";
 import { unlink } from "node:fs/promises";
 import { join } from "node:path";
-import type { ScenarioContext } from "@lando/core/testing";
 import { sha256Hex } from "@lando/sdk/digest";
 import { Effect, Schedule, Schema } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
+import { podman, runWith } from "./secret-case-support.ts";
 
 const APP = "secret-files-live";
 const WITHOUT_SOURCES = {
@@ -24,15 +24,13 @@ const SECOND = {
 } as const;
 const CERTIFICATE = "first line of a file canary\nsecond line of a file canary\n";
 
-const REPORT = `for file in /run/secrets/api_key /etc/app/dsn /run/secrets/tls/cert.pem /run/secrets/token; do
+const REPORT = `for file in /run/secrets/API_KEY /etc/app/dsn /run/secrets/tls/cert.pem /run/secrets/token; do
   echo "$(stat -c '%a %u:%g' "$file") $(sha256sum < "$file" | cut -d' ' -f1) $file"
 done`;
 
 const landofile = `name: ${APP}
 primary: web
 secrets:
-  api_key:
-    content: "\${secret:API_KEY}"
   dsn:
     content: "postgres://app:\${secret:DB_PASSWORD}@db/app"
   cert:
@@ -46,7 +44,7 @@ services:
     user: "1000:1000"
     command: sleep infinity
     secrets:
-      - api_key
+      - '\${secret:API_KEY}'
       - source: dsn
         target: /etc/app/dsn
         uid: 1000
@@ -70,17 +68,10 @@ const Container = Schema.fromJsonString(
   Schema.Struct({ Config: Schema.Struct({ Env: Schema.Array(Schema.String) }) }),
 );
 
-const runWith = (context: ScenarioContext, env: Readonly<Record<string, string | undefined>>) =>
-  Effect.fnUntraced(function* (command: string | readonly string[]) {
-    const run = yield* context.runCli(command, { env });
-    expect(run.exitCode, `${run.command.join(" ")}\n${run.stderr}${run.stdout.slice(0, 2400)}`).toBe(0);
-    return run.stdout;
-  });
-
 /** What each service holds, from inside it: digests, because Lando masks the values themselves. */
 const delivered = (sources: typeof FIRST | typeof SECOND) =>
   [
-    [`444 0:0 ${sha256Hex(sources.LANDO_SECRET_API_KEY)}`, "/run/secrets/api_key"],
+    [`444 0:0 ${sha256Hex(sources.LANDO_SECRET_API_KEY)}`, "/run/secrets/API_KEY"],
     [
       `400 1000:1000 ${sha256Hex(`postgres://app:${sources.LANDO_SECRET_DB_PASSWORD}@db/app`)}`,
       "/etc/app/dsn",
@@ -88,44 +79,6 @@ const delivered = (sources: typeof FIRST | typeof SECOND) =>
     [`440 0:1000 ${sha256Hex(CERTIFICATE)}`, "/run/secrets/tls/cert.pem"],
     [`444 0:0 ${sha256Hex(sources.SECRET_FILES_LIVE_TOKEN)}`, "/run/secrets/token"],
   ].map(([facts, path]) => `${facts} ${path}`);
-
-const BUILD_APP = "build-secrets-live";
-
-const buildLandofile = (reference: string) => `name: ${BUILD_APP}
-primary: steps
-secrets:
-  api_key:
-    content: "\${secret:${reference}}"
-services:
-  steps:
-    type: compose
-    image: alpine:3.22
-    user: "1000:1000"
-    command: sleep infinity
-    build:
-      secrets:
-        - source: api_key
-          target: npm
-          uid: 1000
-          gid: 1000
-          mode: 0400
-      artifact: |
-        echo "step $(id -u) read $(cat /run/secrets/npm)."
-        sha256sum < /run/secrets/npm | cut -d' ' -f1 > /tmp/digest
-  dockerfile:
-    type: compose
-    command: sleep infinity
-    build:
-      context: ./image
-      secrets:
-        - api_key
-`;
-const DOCKERFILE = `FROM alpine:3.22
-RUN adduser -D -u 1000 app
-USER app
-RUN --mount=type=secret,id=api_key,uid=1000 echo "dockerfile $(id -u) read $(cat /run/secrets/api_key)." && sha256sum < /run/secrets/api_key | cut -d' ' -f1 > /tmp/digest
-COPY . /context
-`;
 
 const ROTATION_APP = "rotated-secret-live";
 const FIRST_TOKEN = "first-rotated-token-canary";
@@ -160,215 +113,7 @@ const RunOf = Schema.fromJsonString(
   }),
 );
 
-const podman = (path: string) =>
-  Effect.promise(async () => {
-    const response = await fetch(`http://podman${path}`, {
-      unix: process.env.LANDO_TEST_PODMAN_SOCKET ?? "",
-    });
-    expect(response.status, path).toBe(200);
-    return Buffer.from(await response.arrayBuffer());
-  });
-const ImageOf = Schema.fromJsonString(Schema.Struct({ Image: Schema.String }));
-
-const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
-const quotedPassword = "pw with 'quotes' $HOME *";
-const quotedEnv = { LANDO_SECRET_DB_PASSWORD: quotedPassword };
-
-const decodeLint = Schema.decodeUnknownSync(
-  Schema.fromJsonString(
-    Schema.Struct({ result: Schema.Struct({ violations: Schema.Array(Schema.JsonObject) }) }),
-  ),
-);
-const errorsIn = (stdout: string) =>
-  decodeLint(stdout).result.violations.filter(({ severity }) => severity === "error");
-
-const appWith = (tooling: string) => `name: secret-command-cases
-services:
-  db:
-    type: postgres:17
-    creds:
-      password: '\${secret:DB_PASSWORD}'
-tooling:
-  unrelated:
-    service: ":host"
-    cmd: echo unrelated
-${tooling}`;
-
 export const cases: readonly GuideCase[] = [
-  {
-    id: "database-password-reaches-the-command",
-    reason: "A task command gets the exact secret-backed password while its output stays masked (#4103)",
-    tags: ["secrets", "tooling"],
-    layer: "scenario",
-    run: (context) =>
-      Effect.gen(function* () {
-        yield* Effect.promise(() =>
-          Bun.write(
-            join(context.testDir, ".lando.yml"),
-            appWith(`  save:
-    service: ":host"
-    cmd: echo {{ services.db.creds.password }} > saved.txt
-  show:
-    service: ":host"
-    cmd: echo before-{{ services.db.creds.password }}-after
-`),
-          ),
-        );
-        const lint = yield* context.runCli("lando app:config:lint --format=json");
-        expect(decodeJson(lint.stdout).result).toMatchObject({ valid: true });
-        expect(errorsIn(lint.stdout)).toEqual([]);
-        const config = yield* context.runCli("lando app:config --format=json", { env: quotedEnv });
-        expect(config.stdout).toContain("{{ services.db.creds.password }}");
-        expect(config.stdout).not.toContain(quotedPassword);
-
-        const save = yield* context.runCli("lando save --trust-project", { env: quotedEnv });
-        expect(save.exitCode, save.stderr).toBe(0);
-        expect(yield* Effect.promise(() => Bun.file(join(context.testDir, "saved.txt")).text())).toBe(
-          `${quotedPassword}\n`,
-        );
-        const show = yield* context.runCli("lando show --trust-project", { env: quotedEnv });
-        expect(show.exitCode, show.stderr).toBe(0);
-        expect(show.stdout).toContain("before-[redacted]-after");
-        expect(show.stdout + show.stderr).not.toContain(quotedPassword);
-      }),
-  },
-  {
-    id: "built-text-stays-out-of-commands",
-    reason: "Text built from a secret is refused in one command without stopping the app or its other tasks",
-    tags: ["secrets", "tooling", "lint"],
-    layer: "scenario",
-    run: (context) =>
-      Effect.gen(function* () {
-        yield* Effect.promise(() =>
-          Bun.write(
-            join(context.testDir, ".lando.yml"),
-            appWith(`  connect:
-    service: ":host"
-    cmd: echo {{ url.encodeComponent(services.db.creds.password) }}
-`),
-          ),
-        );
-        const message =
-          "The expression at tooling.connect.cmd builds text around a secret, and a command can take only the secret itself.";
-        const fix =
-          "Set tooling.connect.env.DB_PASSWORD to {{ url.encodeComponent(services.db.creds.password) }} and write $DB_PASSWORD in the command. The shell reads it when the task runs.";
-        const lint = yield* context.runCli("lando app:config:lint --format=json");
-        expect(lint.exitCode).toBe(1);
-        expect(errorsIn(lint.stdout)).toMatchObject([
-          { path: ["tooling", "connect", "cmd"], message, suggestion: fix },
-        ]);
-        const refresh = yield* context.runCli("lando app:cache:refresh");
-        expect(refresh.exitCode, refresh.stderr).toBe(0);
-        const unrelated = yield* context.runCli("lando unrelated --trust-project", { env: quotedEnv });
-        expect(unrelated.stdout).toContain("unrelated");
-        const connect = yield* context.runCli("lando connect --format=json --trust-project", {
-          env: quotedEnv,
-        });
-        expect(connect.exitCode).toBe(1);
-        expect(decodeJson(connect.stdout).error).toMatchObject({
-          _tag: "ToolingCompileError",
-          message,
-          remediation: fix,
-        });
-      }),
-  },
-  {
-    id: "argv-password-names-the-binding",
-    reason: "A list command that reads a secret-backed password fails with the env value to set",
-    tags: ["secrets", "tooling", "lint"],
-    layer: "scenario",
-    run: (context) =>
-      Effect.gen(function* () {
-        yield* Effect.promise(() =>
-          Bun.write(
-            join(context.testDir, ".lando.yml"),
-            appWith(`  connect:
-    service: db
-    cmd: ["psql", "{{ services.db.creds.password }}"]
-`),
-          ),
-        );
-        const message = "This expression reads a secret, and tooling.connect.cmd[1] can't hold one.";
-        const fix = expect.stringContaining(
-          "Set tooling.connect.env.DB_PASSWORD to {{ services.db.creds.password }}",
-        );
-        const lint = yield* context.runCli("lando app:config:lint --format=json");
-        expect(errorsIn(lint.stdout)).toMatchObject([
-          { path: ["tooling", "connect", "cmd", 1], message, suggestion: fix },
-        ]);
-        const refresh = yield* context.runCli("lando app:cache:refresh --format=json");
-        expect(decodeJson(refresh.stdout).error).toMatchObject({
-          _tag: "ConfigExpressionError",
-          message,
-          remediation: fix,
-        });
-      }),
-  },
-  {
-    id: "build-secrets-live",
-    reason:
-      "A Dockerfile and a build step read a stored secret as a normal user; the value stays out of the image, its history, and the output, and only a changed reference rebuilds (#1994)",
-    tags: ["secrets"],
-    layer: "e2e",
-    platforms: ["linux"],
-    timeout: 600_000,
-    run: (context) =>
-      Effect.gen(function* () {
-        const withFirst = runWith(context, FIRST);
-        const withSecond = runWith(context, SECOND);
-        const withoutSources = runWith(context, WITHOUT_SOURCES);
-        const landofilePath = join(context.testDir, ".lando.yml");
-        const services = ["steps", "dockerfile"] as const;
-        const image = Effect.fnUntraced(function* (service: string) {
-          const container = yield* podman(`/v1.41/containers/lando-${BUILD_APP}--${service}/json`);
-          return Schema.decodeUnknownSync(ImageOf)(container.toString()).Image;
-        });
-        const digest = (service: string) =>
-          withoutSources(["exec", "--service", service, "--", "cat", "/tmp/digest"]).pipe(
-            Effect.map((text) => text.trim()),
-          );
-
-        yield* Effect.promise(async () => {
-          await Bun.write(landofilePath, buildLandofile("API_KEY"));
-          await Bun.write(join(context.testDir, "image", "Dockerfile"), DOCKERFILE);
-        });
-        yield* Effect.addFinalizer(() => withoutSources("lando destroy --yes --volumes").pipe(Effect.orDie));
-        const output = yield* withFirst("lando start --format=json");
-
-        expect(output).toContain("step 1000 read [redacted].");
-        expect(output).toContain("dockerfile 1000 read [redacted].");
-        expect(output).not.toContain(FIRST.LANDO_SECRET_API_KEY);
-        const built = new Map<string, string>();
-        for (const service of services) {
-          expect(yield* digest(service), service).toBe(sha256Hex(FIRST.LANDO_SECRET_API_KEY));
-          const id = yield* image(service);
-          built.set(service, id);
-          const history = yield* podman(`/v1.41/images/${id}/history`);
-          const exported = yield* podman(`/v1.41/images/${id}/get`);
-          for (const [place, bytes] of [
-            ["history", history],
-            ["image", exported],
-          ] as const) {
-            expect(bytes.length, `${service} ${place}`).toBeGreaterThan(0);
-            for (const text of [FIRST.LANDO_SECRET_API_KEY, ".lando-secret-"])
-              expect(bytes.includes(text), `${service} ${place} holds ${text}`).toBe(false);
-          }
-          // The search above would find the value: the digest a step wrote is there.
-          expect(exported.includes(sha256Hex(FIRST.LANDO_SECRET_API_KEY)), service).toBe(true);
-        }
-
-        yield* withoutSources("lando stop --format=json");
-        yield* withSecond("lando start --format=json");
-        for (const service of services) expect(yield* image(service), service).toBe(built.get(service) ?? "");
-
-        yield* Effect.promise(() => Bun.write(landofilePath, buildLandofile("DB_PASSWORD")));
-        yield* withSecond("lando start --format=json");
-        for (const service of services) {
-          expect(yield* image(service), service).not.toBe(built.get(service) ?? "");
-          expect(yield* digest(service), service).toBe(sha256Hex(SECOND.LANDO_SECRET_DB_PASSWORD));
-        }
-      }),
-  },
   {
     id: "secret-files-live",
     reason:
@@ -418,7 +163,7 @@ export const cases: readonly GuideCase[] = [
         }
 
         // Neither process below has the sources, so it can only learn the values from the container.
-        for (const path of ["/run/secrets/api_key", "/run/secrets/token"])
+        for (const path of ["/run/secrets/API_KEY", "/run/secrets/token"])
           expect((yield* withoutSources(["exec", "--service", "web", "--", "cat", path])).trim()).toBe(
             "[redacted]",
           );
@@ -439,7 +184,7 @@ export const cases: readonly GuideCase[] = [
         );
         expect(JSON.parse(info)).toEqual([
           { target: "/etc/app/dsn", name: "dsn", source: "content" },
-          { target: "/run/secrets/api_key", name: "api_key", source: "content" },
+          { target: "/run/secrets/API_KEY", name: "API_KEY", source: "content" },
           { target: "/run/secrets/tls/cert.pem", name: "cert", source: "file" },
           { target: "/run/secrets/token", name: "token", source: "environment" },
         ]);
@@ -589,14 +334,11 @@ export const cases: readonly GuideCase[] = [
           Bun.write(
             join(context.testDir, ".lando.yml"),
             `name: secret-file-covered
-secrets:
-  api_key:
-    content: "\${secret:API_KEY}"
 services:
   web:
     type: node:22
     secrets:
-      - source: api_key
+      - source: '\${secret:API_KEY}'
         target: /app/.secrets/api_key
 `,
           ),
@@ -606,6 +348,38 @@ services:
         );
         expect(lint.exitCode).toBe(1);
         expect(JSON.parse(lint.stdout)).toEqual([["services", "web", "secrets", 0]]);
+      }),
+  },
+  {
+    id: "secret-entry-with-text-around-it",
+    reason: "Lint names the entry that puts text around a reference, and says where such text goes.",
+    tags: ["secrets"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() =>
+          Bun.write(
+            join(context.testDir, ".lando.yml"),
+            `name: secret-with-text
+services:
+  web:
+    type: node:22
+    secrets:
+      - 'user:\${secret:API_KEY}'
+`,
+          ),
+        );
+        const lint = yield* context.runCli(
+          `lando app:config:lint --jq '[.result.violations[] | select(.severity == "error") | {path, message, suggestion}]'`,
+        );
+        expect(lint.exitCode).toBe(1);
+        expect(JSON.parse(lint.stdout)).toEqual([
+          {
+            path: ["services", "web", "secrets", 0],
+            message: "Service web mixes a secret reference with other text.",
+            suggestion: expect.stringContaining("declare a top-level secret with that text as its content"),
+          },
+        ]);
       }),
   },
 ];
