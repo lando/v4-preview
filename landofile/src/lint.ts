@@ -23,10 +23,10 @@ import { secretLiteralFiles, secretLiteralWarnings } from "./lint-secret-literal
 import {
   type UnavailableSkipFact,
   blockedLoadSkip,
-  candidateUnavailableInclude,
   renderSkips,
   unavailableEntryFacts,
   unavailableIncludeFact,
+  unavailableIncludeOf,
 } from "./lint-skips.ts";
 
 export {
@@ -137,10 +137,11 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
   let survivingServiceTypes: readonly SurvivingServiceType[] = [];
   let skipped: readonly ConfigLintSkip[] | undefined;
   const includeSkips: UnavailableSkipFact[] = [];
-  // Only a candidate lint reads no include it cannot reach; any other lint reports the failure.
+  // A lint that never fetches skips an include its cache lacks; any other lint reports the failure.
+  const readOnly = candidate !== undefined || inputs?.readOnly === true;
   let refusedReads: ReadonlySet<string> = new Set();
   const unavailableInclude = (error: { readonly _tag: string }) =>
-    candidate === undefined ? undefined : candidateUnavailableInclude(error, refusedReads);
+    readOnly ? unavailableIncludeOf(error, refusedReads) : undefined;
   const finalized = yield* Effect.gen(function* () {
     const layerInputs = templates === undefined ? inputs : { ...inputs, templates };
     const acquired =
@@ -185,7 +186,7 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
     const session = yield* createIncludeResolutionSession({
       appRoot: dirname(file),
       ...inputs,
-      readOnly: candidate !== undefined || inputs?.readOnly === true,
+      readOnly,
     });
     const { document: merged, scope: loadScope } = yield* composePreparedLayers(
       prepared.flat(),

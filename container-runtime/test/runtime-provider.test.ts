@@ -165,6 +165,7 @@ const makeInput = (
     resolvePlan,
     noPlanError,
     readAppEnvironment: () => Effect.succeed([]),
+    readSecretFiles: () => Effect.succeed([]),
     before: () => Effect.sync(() => calls.push({ name: "before", args: [] })),
     service: makeService(calls),
     ...(dataPlane === undefined ? {} : { dataPlane }),

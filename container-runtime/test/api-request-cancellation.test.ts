@@ -406,3 +406,35 @@ test("a request waiting for another request's negotiation settles as soon as it 
     resetDockerApiPrefixCache();
   }
 }, 3000);
+
+test.each(providers)("%s HEAD ends with the headers, though they state a body length", async (provider) => {
+  const root = await mkdtemp(join(tmpdir(), `lando-head-${provider}-`));
+  const endpoint =
+    process.platform === "win32"
+      ? `\\\\.\\pipe\\lando-head-${provider}-${crypto.randomUUID()}`
+      : join(root, "engine.sock");
+  const sockets = new Set<Socket>();
+  // The connection stays open, as the engine keeps it for the next request.
+  const server = createServer((socket) => {
+    sockets.add(socket);
+    socket.on("error", () => undefined);
+    socket.once("data", () => socket.write("HTTP/1.1 404 Not Found\r\nContent-Length: 69\r\n\r\n"));
+  });
+  await new Promise<void>((resolve) =>
+    provider === "docker-http" ? server.listen(0, "127.0.0.1", resolve) : server.listen(endpoint, resolve),
+  );
+  try {
+    const address = server.address();
+    const port = typeof address === "object" && address !== null ? address.port : 0;
+    const request = makeClient(provider, endpoint, port).request;
+    if (request === undefined) throw new TypeError(`${provider} has no request`);
+    const response = await Effect.runPromise(
+      request({ method: "HEAD", path: "/containers/test/archive?path=%2F" }).pipe(Effect.timeout(1500)),
+    );
+    expect(response).toMatchObject({ status: 404, body: "" });
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(root, { recursive: true, force: true });
+  }
+});

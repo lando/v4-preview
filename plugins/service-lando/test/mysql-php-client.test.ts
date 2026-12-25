@@ -65,11 +65,58 @@ describe("MySQL PHP client selection", () => {
     expect(String(mysqlStep?.command)).toContain("mysql-9.7-lts");
   });
 
-  test("Given a custom MySQL image and PHP auto selection, when planning, then it requires explicit compatibility", async () => {
-    const customImage = `example/mysql-custom@sha256:${"deadbeef".repeat(8)}`;
+  test.each([
+    { type: "mysql", image: `example/mysql-custom@sha256:${"deadbeef".repeat(8)}` },
+    ...["mysql", "mysql:9", "mysql:lts", "docker.io/library/mysql:innovation"].map((image) => ({
+      type: "mysql:8.0",
+      image,
+    })),
+  ])(
+    "Given $type running $image and PHP auto selection, when planning, then it requires an explicit client",
+    async ({ type, image }) => {
+      const planned = planMysqlApp({
+        [ServiceName.make("app")]: { type: "php:8.3" },
+        [ServiceName.make("db")]: { type, image, home: false },
+      });
+
+      await expect(planned).rejects.toMatchObject({
+        _tag: "LandofileValidationError",
+        issues: [
+          {
+            path: ["services", "app", "dbClient"],
+            message:
+              "Automatic client selection on app failed because Lando can't tell which MySQL version db's image runs.",
+            suggestion:
+              "Set services.app.dbClient to the version db runs (mysql:8.0, mysql:8.4, or mysql:9.7), or false to install no client.",
+          },
+        ],
+      });
+    },
+  );
+
+  test.each([
+    ["mysql", "mysql:8.0.36", "8.0"],
+    ["mysql", "docker.io/library/mysql:8.4.3-oraclelinux9", "8.4"],
+    ["mysql:8.0", "mysql:8.4.3", "8.4"],
+    ["mysql:8.4", "example/mysql:latest", "8.4"],
+    ["mysql:8.4", `mysql@sha256:${"deadbeef".repeat(8)}`, "8.4"],
+  ])("Given %s running %s, when planning, then PHP gets the %s client", async (type, image, version) => {
+    const plan = await planMysqlApp({
+      [ServiceName.make("app")]: { type: "php:8.3" },
+      [ServiceName.make("db")]: { type, image, home: false },
+    });
+    const app = plan.services[ServiceName.make("app")];
+    if (app === undefined) throw new Error("PHP app service missing");
+    const clients = buildStepsFor(app.extensions).filter(
+      (step) => step.id === "service-lando.php:db-client:mysql",
+    );
+    expect(clients).toMatchObject([{ buildKeyInputs: { dbClient: { family: "mysql", version } } }]);
+  });
+
+  test("Given an official MySQL image with no matching client, when planning, then the message names its version", async () => {
     const planned = planMysqlApp({
       [ServiceName.make("app")]: { type: "php:8.3" },
-      [ServiceName.make("db")]: { type: "mysql", image: customImage, home: false },
+      [ServiceName.make("db")]: { type: "mysql", image: "mysql:5.7.44" },
     });
 
     await expect(planned).rejects.toMatchObject({
@@ -77,10 +124,9 @@ describe("MySQL PHP client selection", () => {
       issues: [
         {
           path: ["services", "app", "dbClient"],
-          message:
-            "Automatic client selection on app failed because db runs a custom image and Lando can't tell its MySQL version.",
+          message: 'Automatic client selection on app failed for database service "db" running MySQL 5.7.',
           suggestion:
-            "Set services.app.dbClient to the version db runs (mysql:8.0, mysql:8.4, or mysql:9.7), or false to install no client.",
+            "Set dbClient: false on the PHP service or check compatibility before choosing one of mysql:8.0, mysql:8.4, mysql:9.7.",
         },
       ],
     });

@@ -7,9 +7,11 @@ import { containerHelperTestOptions } from "@lando/container-runtime/testing/exe
 import { allocateFreePort, withLiveDataRoot } from "@lando/container-runtime/testing/live-data-root";
 import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
+import * as EnvironmentValueResolverLayer from "@lando/engine/services/environment-value-resolver";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import { loadLandofileFile } from "@lando/engine/services/landofile-live";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
+import * as SecretStoreLayer from "@lando/engine/services/secret-store";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { type LandoPaths, makeLandoPaths } from "@lando/paths";
 import {
@@ -20,6 +22,7 @@ import {
   makePodmanApiClient,
   providerLandoCapabilitiesForPlatform,
 } from "@lando/provider-lando";
+import { RedactionService } from "@lando/redaction/service";
 import { CapabilityError } from "@lando/sdk/errors";
 import {
   ServiceName,
@@ -28,7 +31,7 @@ import {
   landoAuthoredNetworkName,
   landoServiceContainerName,
 } from "@lando/sdk/schema";
-import { PathsService } from "@lando/sdk/services";
+import { EnvironmentValueResolver, PathsService } from "@lando/sdk/services";
 import { planWithCapabilities } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Layer, Stream } from "effect";
 import { assertServiceContainerRunning } from "./compose-fixture-container-state.ts";
@@ -46,6 +49,10 @@ const makePlannerLayer = (paths: LandoPaths) =>
     ),
   );
 
+const secretResolver = EnvironmentValueResolverLayer.layer.pipe(
+  Layer.provide(Layer.mergeAll(SecretStoreLayer.layer, RedactionService.layer)),
+);
+
 const field = (value: unknown, key: string): unknown =>
   typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined;
 
@@ -61,6 +68,7 @@ interface FixtureCase {
   readonly seedFiles?: Readonly<Record<string, string>>;
   readonly authoredNetworks?: Readonly<Record<string, readonly string[]>>;
   readonly statModes?: Readonly<Record<string, string>>;
+  readonly secretFiles?: Readonly<Record<string, string>>;
   readonly assertInspect?: (inspect: unknown, appRoot: string, publishedPort: number) => void;
 }
 
@@ -152,6 +160,14 @@ const fixtures = [
     },
   },
   {
+    id: "simple-secretfile",
+    file: "upstream/simple_secretfile.compose.yaml",
+    service: "entry",
+    seedFiles: { "test_secret.txt": "fixture secret canary\n" },
+    statModes: { "/volumes/test_secret.txt": "444" },
+    secretFiles: { "/volumes/test_secret.txt": "fixture secret canary\n" },
+  },
+  {
     id: "different-networks",
     file: "upstream/different_networks.compose.yaml",
     service: "entry",
@@ -169,16 +185,10 @@ interface RejectedFixtureCase {
   readonly id: string;
   readonly file: string;
   readonly service: string;
-  readonly key: "secrets" | "profiles";
+  readonly key: "profiles";
 }
 
 const rejectedFixtures = [
-  {
-    id: "simple-secretfile",
-    file: "upstream/simple_secretfile.compose.yaml",
-    service: "entry",
-    key: "secrets",
-  },
   {
     id: "service-profiles",
     file: "corpus/service-profiles.compose.yaml",
@@ -294,7 +304,16 @@ const runFixture = async (fixture: FixtureCase): Promise<void> => {
       }
     }
     const helperOptions = await Effect.runPromise(containerHelperTestOptions(api));
-    await Effect.runPromise(bringUp(plan, { api, ...helperOptions }));
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const session = yield* (yield* EnvironmentValueResolver).openSession();
+        yield* bringUp(plan, {
+          api,
+          ...helperOptions,
+          resolveSecretFiles: (service) => session.resolveSecretFiles(plan, service),
+        });
+      }).pipe(Effect.scoped, Effect.provide(secretResolver)),
+    );
 
     const containerName = landoServiceContainerName(plan.slug, fixture.service);
     const response = await Effect.runPromise(
@@ -320,6 +339,18 @@ const runFixture = async (fixture: FixtureCase): Promise<void> => {
         ),
       );
       expect(result).toMatchObject({ exitCode: 0, stdout: `${mode}\n` });
+    }
+    for (const [target, text] of Object.entries(fixture.secretFiles ?? {})) {
+      const result = await Effect.runPromise(
+        exec(
+          plan,
+          { app: plan.id, service: ServiceName.make(fixture.service) },
+          { command: ["cat", target] },
+          { api, ...helperOptions },
+        ),
+      );
+      expect(result).toMatchObject({ exitCode: 0, stdout: text });
+      expect(response.body).not.toContain(text.trim());
     }
     for (const [service, keys] of Object.entries(fixture.authoredNetworks ?? {})) {
       const response = await Effect.runPromise(

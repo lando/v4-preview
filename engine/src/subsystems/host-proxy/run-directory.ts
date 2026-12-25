@@ -20,6 +20,8 @@ export const HOST_PROXY_CREDENTIALS_NAME = "credentials";
  * container contract. It is not secret.
  */
 export const HOST_PROXY_GENERATION_NAME = ".generation";
+/** The in-container `lando`, by host platform. It holds no credential. */
+export const HOST_PROXY_SHIM_NAMES = ["lando", "lando.exe"] as const;
 const RUN_DIRECTORY_MODE = 0o700;
 /** Traversable but not listable, so a container user of any uid reaches the files it is given. */
 const CONTAINER_DIRECTORY_MODE = 0o711;
@@ -113,22 +115,23 @@ export const ensureHostProxyContainerDirectory = async (runDir: string): Promise
 export const hostProxyContainerGeneration = async (runDir: string): Promise<string> =>
   (await ensureContainerDirectory(runDir)).generation;
 
-const removeEntries = async (directory: string, keep?: string): Promise<void> => {
+const removeEntries = async (directory: string, keep: ReadonlySet<string>): Promise<void> => {
   const entries = await readdir(directory).catch((cause: unknown) => {
     if (errnoCode(cause) === "ENOENT") return [];
     throw cause;
   });
   for (const entry of entries) {
-    if (entry !== keep) await rm(join(directory, entry), { recursive: true, force: true });
+    if (!keep.has(entry)) await rm(join(directory, entry), { recursive: true, force: true });
   }
 };
 
 /**
  * Clears a run directory whose worker is gone without retiring the app's host-proxy: every
- * session file goes, but the container-facing directory itself and its generation stay so
- * containers that bind it see the next session. A run directory that is no longer private, or
- * whose container-facing directory or generation is not ours, is removed whole; the next session
- * recreates it privately under a new generation, which changes the container contract.
+ * session file goes, but the container-facing directory itself, its generation, and the shim stay so
+ * containers that bind them can be opened while stopped and see the next session. A run directory
+ * that is no longer private, or whose container-facing directory or generation is not ours, is
+ * removed whole; the next session recreates it privately under a new generation, which changes the
+ * container contract.
  */
 export const resetHostProxyRunDirectory = async (runDir: string): Promise<void> => {
   const directory = hostProxyContainerDirectory(runDir);
@@ -142,6 +145,6 @@ export const resetHostProxyRunDirectory = async (runDir: string): Promise<void> 
     await rm(runDir, { recursive: true, force: true });
     return;
   }
-  await removeEntries(runDir, HOST_PROXY_CONTAINER_DIRECTORY_NAME);
-  await removeEntries(directory, HOST_PROXY_GENERATION_NAME);
+  await removeEntries(runDir, new Set([HOST_PROXY_CONTAINER_DIRECTORY_NAME, ...HOST_PROXY_SHIM_NAMES]));
+  await removeEntries(directory, new Set([HOST_PROXY_GENERATION_NAME]));
 };

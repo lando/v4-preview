@@ -64,7 +64,7 @@ const joinAlternatives = (actions: ReadonlyArray<string>): string =>
  * switch to an installed provider that declares support, or use a provider extension namespace the
  * selected provider accepts.
  */
-const capabilityRemediation = (
+export const capabilityRemediation = (
   context: CapabilityContext,
   removal: string,
   supports: (capabilities: ProviderCapabilities) => boolean,

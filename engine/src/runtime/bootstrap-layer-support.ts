@@ -59,7 +59,6 @@ const providerCapabilities = Schema.decodeUnknownSync(ProviderCapabilities)({
   persistentStorage: false,
   bindMounts: false,
   bindMountPerformance: "none",
-  copyMounts: false,
   copyOnWriteAppRoot: false,
   serializesVolumeCopyUp: false,
   volumeSnapshot: "none",

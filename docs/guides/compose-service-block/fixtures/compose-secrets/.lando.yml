@@ -1,0 +1,24 @@
+name: compose-secrets
+secrets:
+  db_password:
+    file: ./db_password.txt
+  api_token:
+    environment: API_TOKEN
+services:
+  db:
+    type: compose
+    image: postgres:17-alpine
+    appMount: false
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets:
+      - db_password
+  worker:
+    type: compose
+    image: alpine:3.20
+    appMount: false
+    command: sleep infinity
+    secrets:
+      - source: api_token
+        target: /etc/worker/token
+        mode: 0400

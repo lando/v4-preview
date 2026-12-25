@@ -13,6 +13,7 @@ import { installEngineComposition } from "../../src/composition.ts";
 import { appConfigEdit, appConfigSet, appConfigUnset } from "../../src/operations/app-config-write.ts";
 import { withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
 import { appRemoteAdd, appRemoteRemove } from "../../src/operations/remote.ts";
+import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import { captureCommandWarnings } from "../../src/services/command-warnings.ts";
 import * as Events from "../../src/services/event-service.ts";
 import { loadLandofileLayers } from "../../src/services/landofile-live.ts";
@@ -816,6 +817,23 @@ test("unchanged unset does not publish pins", async () => {
   // Then
   expect(result.changed).toBe(false);
   expect(await readdir(app)).toEqual([".lando.yml"]);
+});
+
+test("linting a saved edit neither fetches nor reports an include the write left unpinned", async () => {
+  // Given
+  await writeFile(join(app, ".lando.yml"), `${original}${remote}`);
+  const set = (value: string) => captureCommandWarnings(appConfigSet({ cwd: app, key: "x-note", value }));
+  await run(set("unlinted").pipe(Effect.provide(Events.layerRuntime)));
+  const writeClones = clones;
+  clones = 0;
+  // When
+  const { value, warnings } = await run(
+    set("linted").pipe(Effect.provide(PluginRegistryLayer.layer), Effect.provide(Events.layerRuntime)),
+  );
+  // Then
+  expect(value.changed).toBe(true);
+  expect(clones).toBe(writeClones);
+  expect(warnings).toEqual([]);
 });
 
 test("a rejected effective candidate does not publish pins", async () => {
