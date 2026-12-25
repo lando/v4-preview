@@ -198,8 +198,13 @@ test.each(["up", "again", "fresh"])(
       });
       expect(await project.approvals()).toBe(false);
 
+      // Nothing names the command before the project is approved, so the approval error comes first.
       const trailing = await project.run(alias, "--dry-run", "--trust-project", "--format=json");
-      expect(trailing.status, trailing.output).not.toBe(0);
+      expect(trailing.status, trailing.output).toBe(1);
+      const { error } = resultEnvelope(trailing.stdout);
+      expect(error._tag).toBe("HostApprovalRequiredError");
+      expect(error.remediation).toContain("lando app:trust");
+      expect(error.remediation).not.toContain("--trust-project");
       expect(await project.approvals()).toBe(false);
     }
   },
@@ -214,21 +219,29 @@ test("a custom alias without --dry-run still saves the approval --trust-project 
   expect(await project.approvals()).toBe(true);
 });
 
-test.each(["--dry-run", "-- --dry-run"])(
-  "a task that passes %s on to its own program keeps the --trust-project advice, which works",
-  async (argv) => {
-    const forwarded = argv.split(" ");
-    const project = await makeProject({
-      ".lando.ts":
-        'export default { name: "preview-ts", tooling: { sync: { service: ":host", cmd: "echo synced" } } };',
-    });
-    const refused = await project.run("sync", ...forwarded);
-    expect(refused.status).toBe(1);
-    expect(refused.output).toContain("--trust-project");
-    await project.run("--trust-project", "sync", ...forwarded);
-    expect(await project.approvals()).toBe(true);
-  },
-);
+test.each([
+  { argv: "--dry-run", trustProject: false },
+  { argv: "-- --dry-run", trustProject: true },
+])("the approval error of a task run with $argv names commands that work", async ({ argv, trustProject }) => {
+  const files = {
+    ".lando.ts":
+      'export default { name: "preview-ts", tooling: { sync: { service: ":host", cmd: "echo synced" } } };',
+  };
+  const forwarded = argv.split(" ");
+  const project = await makeProject(files);
+  const refused = await project.run("sync", ...forwarded);
+  expect(refused.status).toBe(1);
+  expect(refused.output).toContain("lando app:trust");
+  expect(refused.output.includes("--trust-project")).toBe(trustProject);
+  expect((await project.run("app:trust")).status).toBe(0);
+  const approved = await project.run("sync", ...forwarded);
+  expect(approved.status, approved.output).toBe(0);
+
+  const trusting = await makeProject(files);
+  const trusted = await trusting.run("--trust-project", "sync", ...forwarded);
+  expect(trusted.status, trusted.output).toBe(0);
+  expect(await trusting.approvals()).toBe(true);
+});
 
 test("a preview writes no status report, so --web is refused", async () => {
   const project = await makeProject({ ".lando.yml": landofile });

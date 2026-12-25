@@ -157,9 +157,12 @@ export const ReserveProjectApprovalPrompt = Context.Reference<(() => boolean) | 
 /** Marks a preview: whoever decides, it asks nothing and approves nothing. */
 export const refusePreviewApproval = (): boolean => false;
 
+/** Marks routing with `--dry-run`: it never asks, and the command may turn out to take no `--trust-project`. */
+export const refuseRoutedPrompt = (): boolean => false;
+
 /** The commands that approve a project from this invocation, for an error's remediation. */
 export const approvalCommands = Effect.map(ReserveProjectApprovalPrompt, (reserve) =>
-  reserve === refusePreviewApproval
+  reserve === refusePreviewApproval || reserve === refuseRoutedPrompt
     ? "run `lando app:trust`"
     : "run `lando app:trust` or explicitly pass `--trust-project`",
 );

@@ -1,4 +1,4 @@
-import { refusePreviewApproval } from "@lando/engine/project-approval/authorize";
+import { refusePreviewApproval, refuseRoutedPrompt } from "@lando/engine/project-approval/authorize";
 import { withCliOutputSelections } from "@lando/engine/runtime/cli-options";
 import { HOST_PROXY_WORKER_COMMAND } from "@lando/engine/subsystems/host-proxy/worker";
 import { AGENT_RELAY_WORKER_COMMAND } from "@lando/engine/subsystems/ssh-agent/worker-protocol";
@@ -186,14 +186,12 @@ const runCompiledCli = async (
   const reserve = invocation.context.reserveProjectApprovalPrompt;
   let promptEligible = true;
   let asked = false;
-  let context = {
-    ...invocation.context,
-    reserveProjectApprovalPrompt: () => {
-      if (!promptEligible || asked || reserve?.() === false) return false;
-      asked = true;
-      return true;
-    },
+  const reserveProjectApprovalPrompt = () => {
+    if (!promptEligible || asked || reserve?.() === false) return false;
+    asked = true;
+    return true;
   };
+  let context = { ...invocation.context, reserveProjectApprovalPrompt };
   if (signal?.aborted) return;
   installCurrentCompiledDecoders({
     generated: generatedCompiledDecoders,
@@ -303,7 +301,15 @@ const runCompiledCli = async (
     configRenderer: configGlobals.renderer,
     ...(signal === undefined ? {} : { signal }),
     beforeToolingRoute: () => {
-      context = { ...context, heldProjectApprovals };
+      const separator = rawArgv.indexOf("--");
+      const previews = rawArgv
+        .slice(0, separator === -1 ? undefined : separator)
+        .some((token) => token === "--dry-run" || token.startsWith("--dry-run="));
+      context = {
+        ...context,
+        heldProjectApprovals,
+        ...(previews ? { reserveProjectApprovalPrompt: refuseRoutedPrompt } : {}),
+      };
       return reviewProject();
     },
     precheckLeadingFlags: async (globals) =>
@@ -315,7 +321,7 @@ const runCompiledCli = async (
       })) === "handled",
   });
   const { heldProjectApprovals: _held, ...routedContext } = context;
-  context = routedContext;
+  context = { ...routedContext, reserveProjectApprovalPrompt };
   if (owner === "handled") return;
 
   const policy = ownerPolicy(owner);
