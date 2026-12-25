@@ -78,8 +78,9 @@ const ConfigLintSkipEntry = Schema.Struct({
  * `valid` is true when no error-severity violation exists.
  */
 export const ConfigLintResult = Schema.Struct({
-  /** The linted app name (the Landofile `name:`, "" when unset). */
-  app: Schema.String,
+  app: Schema.String.annotate({
+    description: "Name of the linted app from the Landofile, or an empty string when unset.",
+  }),
   /** Primary file for this report: the first non-script error's file when errors exist, or the first non-script warning's file when valid, otherwise the discovered Landofile. */
   file: Schema.String.annotate({
     description:
@@ -90,10 +91,10 @@ export const ConfigLintResult = Schema.Struct({
     description:
       "Absolute path of the app's discovered Landofile, independent of which included or layered file holds the primary finding.",
   }),
-  /** Whether the Landofile has no error-severity finding. */
-  valid: Schema.Boolean,
-  /** Ordered findings, including warnings that do not invalidate configuration. */
-  violations: Schema.Array(ConfigLintViolation),
+  valid: Schema.Boolean.annotate({ description: "Whether the Landofile has no error-severity finding." }),
+  violations: Schema.Array(ConfigLintViolation).annotate({
+    description: "Ordered findings, including warnings that do not invalidate configuration.",
+  }),
   skipped: Schema.optionalKey(
     Schema.Array(ConfigLintSkipEntry).check(Schema.isMaxLength(CONFIG_LINT_UNAVAILABLE_SKIP_LIMIT + 1)),
   ).annotate({ description: "Bounded coverage omissions, separate from findings and validity." }),

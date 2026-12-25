@@ -22,11 +22,15 @@ import {
   RestartAppResult,
   StartAppResult,
   StopAppResult,
+  StorageListResult,
+  StoragePruneResult,
   StorageResetAppResult,
+  StorageResetResult,
   ToolingResult,
 } from "./app-results.ts";
 import { CommandWarningCode } from "./command-warning-codes.ts";
 import { GlobalConfig, TelemetryConfig } from "./config.ts";
+import { ConfigLintResult } from "./config-lint.ts";
 import { CreateResult } from "./create-result.ts";
 import { DataRootResource, DataRootResourceRemoval } from "./data-root-resource.ts";
 import { DeprecationNotice, DeprecationNoticeJsonShape, getSchemaDeprecation } from "./deprecation.ts";
@@ -69,6 +73,13 @@ import {
   ReclaimableStorageItemOutcome,
   ReclaimableStorageRemoval,
 } from "./reclaimable-storage.ts";
+import {
+  AppRemoteEntry,
+  AppRemoteMutationResult,
+  RemoteEnvironment,
+  RemoteTestResult,
+  SyncResult,
+} from "./remote-sync.ts";
 import { ScheduleJob } from "./schedule.ts";
 import { ServiceInfo, StartedService } from "./service-info.ts";
 import {
@@ -88,8 +99,9 @@ import {
   VarnishServiceConfig,
   XhguiServiceConfig,
 } from "./services/index.ts";
+import { StorageResetApproval, StorageResetRequest, StorageResetScope } from "./storage-reset.ts";
 import { TemplateSource } from "./template-source.ts";
-import { ShareStopAppResult } from "./tunnel.ts";
+import { ShareStopAppResult, TunnelSession } from "./tunnel.ts";
 
 export {
   assertJsonSchemaDeprecationsValid,
@@ -198,6 +210,12 @@ const rawPublicSchemaRegistry = schemaRegistry({
   RestartAppResult,
   RebuildAppResult,
   DestroyAppResult,
+  StorageListResult,
+  StoragePruneResult,
+  StorageResetScope,
+  StorageResetApproval,
+  StorageResetRequest,
+  StorageResetResult,
   StorageResetAppResult,
   InfoAppResult,
   CheckAppResult,
@@ -205,7 +223,14 @@ const rawPublicSchemaRegistry = schemaRegistry({
   PreviewedSecret,
   ExecAppResult,
   ToolingResult,
+  TunnelSession,
   ShareStopAppResult,
+  SyncResult,
+  AppRemoteEntry,
+  AppRemoteMutationResult,
+  RemoteTestResult,
+  RemoteEnvironment,
+  ConfigLintResult,
 });
 
 const titleFromSchemaName = (schemaName: string): string =>
