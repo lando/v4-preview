@@ -13,9 +13,15 @@ export const lintComponent =
   (component: string): string =>
     escapeDiagnosticText(redact(component));
 
-/** A message can hold several lines, such as a command. It is masked whole, then escaped line by line. */
-export const lintMessage = (redact: RedactComponent, message: string, indent = ""): string =>
-  redact(message).split("\n").map(escapeDiagnosticText).join(`\n${indent}`);
+/** Only the text of an approval has lines of its own: any other message can quote a project's line break. */
+export const lintMessage = (
+  redact: RedactComponent,
+  { rule, message }: Pick<ConfigLintViolation, "rule" | "message">,
+  indent = "",
+): string =>
+  (rule === "landofile.host-access" ? message.split("\n") : [message])
+    .map(lintComponent(redact))
+    .join(`\n${indent}`);
 
 const formatPath = (path: ConfigLintViolation["path"], text: (component: string) => string): string => {
   const formatted = formatValidationIssuePath(path);
@@ -45,7 +51,7 @@ const renderViolation = (
   );
   const where = primary === "" ? "(root)" : text(primary);
   const lines = [
-    `  ${where}: ${violation.severity} [${text(violation.rule)}] ${lintMessage(redact, violation.message, "    ")}`,
+    `  ${where}: ${violation.severity} [${text(violation.rule)}] ${lintMessage(redact, violation, "    ")}`,
   ];
   const scopeText = violation.scopes?.join(" and ") ?? "";
   if (source !== undefined) {

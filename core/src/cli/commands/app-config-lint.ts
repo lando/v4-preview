@@ -101,7 +101,7 @@ const violationRow = (
   return {
     label: where,
     tone: severityTone(violation.severity),
-    value: `[${text(violation.rule)}] ${lintMessage(redact, violation.message)}`,
+    value: `[${text(violation.rule)}] ${lintMessage(redact, violation)}`,
     ...(fields.length === 0 ? {} : { fields, fieldLayout: "aligned" as const }),
     ...(remedy === undefined ? {} : { remedy }),
   };
