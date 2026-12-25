@@ -132,9 +132,9 @@ test("keeps the real default tools/list within discovery budgets and accepts doc
   // bytes and stays explicit-only past the 9,000-byte per-tool pin (measured 115,031 bytes
   // before annotations), and each tool's destructive-hint annotations add about 105 bytes.
   // app:config:lint adds about 4.3 KB: its violations and skipped checks both carry a source location.
-  // start and restart also return what --dry-run previews (about 3.9 KB each).
+  // start and restart also return what --dry-run previews (about 3.3 KB each).
   // #2937 tracks the structural fix: stop repeating the shared result envelope in every tool.
-  expect(Buffer.byteLength(JSON.stringify({ jsonrpc: "2.0", id: 2, result: catalog }))).toBeLessThan(130_000);
+  expect(Buffer.byteLength(JSON.stringify({ jsonrpc: "2.0", id: 2, result: catalog }))).toBeLessThan(129_500);
   for (const tool of tools) {
     expect(Buffer.byteLength(JSON.stringify(tool.outputSchema)), tool.name).toBeLessThan(9_000);
   }
