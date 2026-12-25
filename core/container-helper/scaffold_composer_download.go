@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -45,16 +46,17 @@ func (s *scaffold) createDrupalProject(constraint string) error {
 }
 
 func (s *scaffold) retryComposerDownload(dir string, args []string, prepareRepeat func() error) error {
+	// Composer drops its colors and progress bar when stderr is a pipe.
+	if isTerminal(s.streams.stderr) && envValue(s.streams.env, "NO_COLOR") == "" {
+		args = append(slices.Clone(args), "--ansi")
+	}
 	for attempt := 0; ; attempt++ {
 		command, err := s.scaffoldCommand(dir, "composer", args...)
 		if err != nil {
 			return err
 		}
 		var output outputTail
-		// Composer drops its colors and progress bar when stderr is a pipe.
-		if !isTerminal(s.streams.stderr) {
-			command.Stderr = io.MultiWriter(s.streams.stderr, &output)
-		}
+		command.Stderr = io.MultiWriter(s.streams.stderr, &output)
 		err = command.Run()
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) || exit.ExitCode() != composerDownloadFailed || composerDownloadRefused(string(output)) {
@@ -86,12 +88,15 @@ func (t *outputTail) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+var composerStyle = regexp.MustCompile("\x1b\\[[0-9;]*[A-Za-z]")
+
 var composerRefusal = regexp.MustCompile(`\(HTTP(/(1\.[01]|[23]))?(401|403|404|410)|Couldnotauthenticateagainst|Invalidcredentialsfor|curlerror60while`)
 
 // composerDownloadRefused reports a failure that waiting cannot fix: missing
 // access, a missing file or an untrusted certificate. Composer wraps its error
 // at the terminal width, even inside a word, so spacing carries no meaning.
 func composerDownloadRefused(output string) bool {
+	output = composerStyle.ReplaceAllString(output, "")
 	failure := output[strings.LastIndex(output, "\nIn ")+1:]
 	return composerRefusal.MatchString(strings.Join(strings.Fields(failure), ""))
 }

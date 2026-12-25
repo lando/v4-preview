@@ -43,7 +43,7 @@ func failComposer(t *testing.T, f *scaffoldFixture, failure composerFailure) *[]
 	writeFakeExecutable(t, composer, `#!/bin/sh
 case "$1" in --working-dir=*) step="$2";; *) step="$1";; esac
 if [ "$step" = "$FAIL_STEP" ]; then
-  echo try >> "$LANDO_TEST_COMPOSER_LOG.tries"
+  echo "$*" >> "$LANDO_TEST_COMPOSER_LOG.tries"
   if [ "$(wc -l < "$LANDO_TEST_COMPOSER_LOG.tries")" -le "$FAIL_TIMES" ]; then
     if [ "$step" = create-project ]; then
       for arg in "$@"; do case "$arg" in /*) [ -z "$(ls -A "$arg")" ] || exit 1; touch "$arg/partial";; esac; done
@@ -59,13 +59,14 @@ fi
 	return waits
 }
 
-func (f *scaffoldFixture) composerTries(t *testing.T) int {
+// composerTries returns the arguments of each try of the failing command.
+func (f *scaffoldFixture) composerTries(t *testing.T) []string {
 	t.Helper()
 	tries, err := os.ReadFile(f.logPath + ".tries")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return strings.Count(string(tries), "\n")
+	return strings.Split(strings.TrimSpace(string(tries)), "\n")
 }
 
 func drupalFixture(t *testing.T) *scaffoldFixture {
@@ -127,11 +128,18 @@ func TestComposerDownloadRetry(t *testing.T) {
 }
 
 func TestComposerDownloadGivesUp(t *testing.T) {
+	project := newScaffoldFixture(t, nil)
+	failComposer(t, project, composerFailure{"install", "9", "100", composerRateLimited})
+	if code := project.run(t, "create-project", "acme/project"); code != 1 ||
+		!strings.Contains(project.stderr.String(), "could not install dependencies: a download still failed after 4 tries: exit status 100. Resolve") {
+		t.Fatalf("exit %d: %s", code, project.stderr.String())
+	}
+
 	f := drupalFixture(t)
 	waits := failComposer(t, f, composerFailure{"update", "9", "100", composerRateLimited})
 	code := f.run(t, "drupal-scaffold", "11", "web", "--testing=false")
-	if code != 1 || f.composerTries(t) != 4 || !slices.Equal(*waits, []time.Duration{5 * time.Second, 20 * time.Second, time.Minute}) {
-		t.Fatalf("exit %d after %d tries, waits %v", code, f.composerTries(t), *waits)
+	if code != 1 || len(f.composerTries(t)) != 4 || !slices.Equal(*waits, []time.Duration{5 * time.Second, 20 * time.Second, time.Minute}) {
+		t.Fatalf("exit %d after %d tries, waits %v", code, len(f.composerTries(t)), *waits)
 	}
 	if !strings.Contains(f.stderr.String(), "could not install dependencies: a download still failed after 4 tries: exit status 100") {
 		t.Fatalf("missing the final failure: %s", f.stderr.String())
@@ -154,8 +162,8 @@ func TestComposerFailureNotRetried(t *testing.T) {
 			f := drupalFixture(t)
 			waits := failComposer(t, f, failure)
 			code := f.run(t, "drupal-scaffold", "11", "web", "--testing=false")
-			if code != 1 || f.composerTries(t) != 1 || len(*waits) != 0 {
-				t.Fatalf("exit %d after %d tries, waits %v: %s", code, f.composerTries(t), *waits, f.stderr.String())
+			if code != 1 || len(f.composerTries(t)) != 1 || len(*waits) != 0 {
+				t.Fatalf("exit %d after %d tries, waits %v: %s", code, len(f.composerTries(t)), *waits, f.stderr.String())
 			}
 		})
 	}
@@ -167,7 +175,27 @@ func TestComposerRetryJudgesFinalError(t *testing.T) {
 	f := drupalFixture(t)
 	failComposer(t, f, composerFailure{"update", "1", "100",
 		"    Failed to download acme/lib from dist: The \"https://example.test/a.zip\" file could not be downloaded (HTTP/2 404 )\n" + composerRateLimited})
-	if code := f.run(t, "drupal-scaffold", "11", "web", "--testing=false"); code != 0 || f.composerTries(t) != 2 {
-		t.Fatalf("exit %d after %d tries: %s", code, f.composerTries(t), f.stderr.String())
+	if code := f.run(t, "drupal-scaffold", "11", "web", "--testing=false"); code != 0 || len(f.composerTries(t)) != 2 {
+		t.Fatalf("exit %d after %d tries: %s", code, len(f.composerTries(t)), f.stderr.String())
+	}
+}
+
+// Someone at a terminal keeps Composer's colors, and a failure that waiting
+// cannot fix still ends at once although color codes run through it.
+func TestComposerRetryAtTerminal(t *testing.T) {
+	f := drupalFixture(t)
+	terminal, err := os.OpenFile("/dev/ptmx", os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer terminal.Close()
+	f.streams.stderr = terminal
+	waits := failComposer(t, f, composerFailure{"create-project", "1", "100",
+		"\n\x1b[33mIn CurlDownloader.php line 686:\x1b[39m\n\x1b[37;41m  The \"https://example.test/a.zip\" file could not be downloaded (HTTP  \x1b[39;49m\n" +
+			"\x1b[37;41m  /1.1 404 Not Found)  \x1b[39;49m\n"})
+	code := f.run(t, "drupal-scaffold", "11", "web", "--testing=false")
+	tries := f.composerTries(t)
+	if code != 1 || len(tries) != 1 || len(*waits) != 0 || !strings.HasSuffix(tries[0], " --ansi") {
+		t.Fatalf("exit %d, tries %q, waits %v", code, tries, *waits)
 	}
 }
