@@ -286,7 +286,7 @@ The temporary container uses the service's image, mounts, environment, user, and
 What the temporary container sees:
 
 - Your project files from the host. When the service's app mount uses file sync, the step reads and writes the host directory, because the sync volume is still empty before the first start.
-- The service's named volumes. Lando creates a missing one on the first start, as `lando start` would.
+- The service's named volumes. Lando creates a missing one on the first start, as `lando start` would. If that start fails, the volume stays: the warning after the error names it, and the next start uses it again.
 - The service's image. On the first start, or after its build changed, Lando builds that one service's image before the step runs, and the start reuses it. `lando rebuild` refreshes the image once and uses it for both.
 - The forwarded SSH and GPG agents and the `lando` command inside the container, when the service has them, so a `composer install` or `npm ci` that fetches private repositories over SSH works as it would in the started service. When the app is stopped, Lando stops the agent relays again after the step; after a `pre-start` step, the start that follows keeps using them.
 
