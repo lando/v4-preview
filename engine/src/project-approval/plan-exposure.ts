@@ -189,22 +189,24 @@ export const eventStepGrants = Effect.fnUntraced(function* (
   return grants.flat();
 });
 
-/** Lando's own commands that plan the app to create it, or that fire its lifecycle events. */
-const LIFECYCLE_COMMANDS: ReadonlySet<string> = new Set([
+/** Lando's own commands that plan the app to create it. */
+const CREATE_COMMANDS: ReadonlySet<string> = new Set([
   "app:cache:refresh",
-  "app:destroy",
   "app:rebuild",
   "app:restart",
   "app:start",
-  "app:stop",
   "app:storage:reset",
 ]);
 
+/** The events that a stop runs. */
+export const STOP_EVENTS = ["pre-init", "post-init", "pre-stop", "post-stop"] as const;
+const DESTROY_EVENTS = [...STOP_EVENTS, "pre-destroy", "post-destroy"] as const;
+
 /**
- * Whether a step of `events`, or of a task's hooks that it fires, may run one of those commands. When none
- * does, `seen` ends up with every event that the steps reach.
+ * Whether a step of `events`, or of the events that it fires, may run one of those commands. When none does,
+ * `seen` ends up with every event that the steps reach.
  */
-const runsLifecycle = (plan: AppPlan, events: readonly LandofileEventName[], seen: Set<string>): boolean =>
+const mayCreate = (plan: AppPlan, events: readonly LandofileEventName[], seen: Set<string>): boolean =>
   events.some((event) => {
     if (seen.has(event)) return false;
     seen.add(event);
@@ -218,26 +220,35 @@ const runsLifecycle = (plan: AppPlan, events: readonly LandofileEventName[], see
       // A name that only the run knows may be any of them.
       if (commands === undefined) return true;
       return commands.some((command) => {
+        if (CREATE_COMMANDS.has(command)) return true;
         const task = command.replace(/^app:/u, "");
-        return LIFECYCLE_COMMANDS.has(command) || runsLifecycle(plan, [`pre-${task}`, `post-${task}`], seen);
+        const fires =
+          command === "app:stop"
+            ? STOP_EVENTS
+            : command === "app:destroy"
+              ? DESTROY_EVENTS
+              : [`pre-${task}` as const, `post-${task}` as const];
+        return mayCreate(plan, fires, seen);
       });
     });
   });
 
 /**
- * What a command needs before it fires `events`. A step can't ask, so when one starts or stops the app
- * itself, that is all a start asks about. `exposes` is what the project exposes, when a step uses it.
+ * What a command needs before it fires `events`. A step can't ask, so this includes what a stop needs when
+ * one stops the app itself, and all that a start needs when one creates it. `exposes` is what the project
+ * exposes, when a step uses it.
  */
 export const firedEventNeeds = Effect.fnUntraced(function* (
   plan: AppPlan,
   events: readonly LandofileEventName[],
 ) {
   const seen = new Set<string>();
-  const lifecycle = runsLifecycle(plan, events, seen);
-  const fired = lifecycle ? [...new Set([...events, ...AppLifecycleEventName.literals])] : events;
+  const creates = mayCreate(plan, events, seen);
+  const lifecycle = AppLifecycleEventName.literals.filter((event) => creates || seen.has(event));
+  const fired = [...new Set([...events, ...lifecycle])];
   // A step in a container of its own gives that container all that the service may use.
   const uses =
-    lifecycle ||
+    creates ||
     planUsesEphemeralSteps(
       Object.fromEntries(Object.entries(plan.events ?? {}).filter(([event]) => seen.has(event))),
     );

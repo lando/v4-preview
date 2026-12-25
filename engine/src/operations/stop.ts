@@ -41,7 +41,7 @@ import {
   pinProjectApprovalRoot,
   verifyNativeProjectRootPin,
 } from "../project-approval/authorize.ts";
-import { askAboutEventSteps } from "../project-approval/plan-exposure.ts";
+import { STOP_EVENTS, askAboutEventSteps } from "../project-approval/plan-exposure.ts";
 import { TeardownProvider, requireOwningEngine, resolveAppPlacement } from "../providers/app-placement.ts";
 import { readDiscardableStart } from "./accelerated-start-disposal.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
@@ -62,7 +62,6 @@ import { listLeftovers } from "./owned-containers.ts";
 import { validateRequested } from "./service-selection.ts";
 import { withShutdownObservations } from "./shutdown-observations.ts";
 import {
-  STOP_EVENTS,
   type StoppedRuntime,
   preflightStopApp,
   resolveStopEvidence,

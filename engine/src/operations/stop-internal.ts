@@ -36,7 +36,7 @@ import type { PrivateFileAccessService } from "@lando/state-store/private-file-a
 import { DateTime, Effect, Exit, Option } from "effect";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
-import { askAboutEventSteps } from "../project-approval/plan-exposure.ts";
+import { STOP_EVENTS, askAboutEventSteps } from "../project-approval/plan-exposure.ts";
 import { acceleratedStartStopError } from "./accelerated-start-disposal.ts";
 import { resolvePendingAcceleratedStart } from "./accelerated-start-journal.ts";
 import { recordedSessionInventory } from "./accelerated-start-resume.ts";
@@ -64,9 +64,6 @@ type StopAppServices =
   | PrivateFileAccessService
   | RuntimeProviderRegistry
   | StateStore;
-
-/** The events that a stop runs. */
-export const STOP_EVENTS = ["pre-init", "post-init", "pre-stop", "post-stop"] as const;
 
 const now = () => DateTime.nowUnsafe();
 

@@ -348,13 +348,33 @@ test("the question names the task that the user's own step picks from their envi
 });
 
 const preStart = { "pre-start": [{ cmd: "echo step", service: ":host" }] };
-test.each([
+const nested: readonly (readonly [string, object, readonly string[], boolean?])[] = [
   ["starts the app", { "pre-check": [{ command: "app:start" }] }, ["events.pre-start.0"]],
   ["restarts it", { "post-check": [{ command: "app:restart" }] }, ["events.pre-start.0"]],
   [
     "runs a task whose hook starts it",
     { "pre-check": [{ command: "app:build" }], "pre-build": [{ command: "app:start" }] },
     ["events.pre-start.0"],
+  ],
+  [
+    "stops it",
+    { "pre-check": [{ command: "app:stop" }], "pre-stop": [{ cmd: "echo stop", service: ":host" }] },
+    ["events.pre-stop.0"],
+    false,
+  ],
+  [
+    "destroys it",
+    { "pre-check": [{ command: "app:destroy" }], "post-stop": [{ cmd: "echo stop", service: ":host" }] },
+    ["events.post-stop.0"],
+    false,
+  ],
+  [
+    "stops it, with a step in a container of its own,",
+    {
+      "pre-check": [{ command: "app:stop" }],
+      "pre-stop": [{ cmd: "echo", service: "web", ephemeral: true }],
+    },
+    [],
   ],
   [
     "names a command that only the run knows",
@@ -370,20 +390,26 @@ test.each([
     [],
   ],
   ["runs in a container of its own", { "pre-check": [{ cmd: "echo", service: "web", ephemeral: true }] }, []],
-])("a task whose hook %s asks first about all that this needs", async (_name, events, steps) => {
-  const tooling = {
-    check: { service: "web", cmd: "echo check" },
-    build: { service: "web", cmd: "echo build" },
-  };
-  await Bun.write(
-    join(project, ".lando.yml"),
-    app({ mounts: ["../outside:/outside"] }, { tooling, events: { ...preStart, ...events } }),
-  );
-  const { questions, decide } = person();
-  const machine = makeMachine(project, { decide, skipsGate: true });
-  await machine.start(["check"], { events: false });
-  expect(questions.map(({ paths }) => paths)).toEqual([["services.web.mounts.0", ...steps]]);
-});
+];
+test.each(nested)(
+  "a task whose hook %s asks first about all that this needs",
+  async (_name, events, steps, exposes = true) => {
+    const tooling = {
+      check: { service: "web", cmd: "echo check" },
+      build: { service: "web", cmd: "echo build" },
+    };
+    await Bun.write(
+      join(project, ".lando.yml"),
+      app({ mounts: ["../outside:/outside"] }, { tooling, events: { ...preStart, ...events } }),
+    );
+    const { questions, decide } = person();
+    const machine = makeMachine(project, { decide, skipsGate: true });
+    await machine.start(["check"], { events: false });
+    expect(questions.map(({ paths }) => paths)).toEqual([
+      [...(exposes ? ["services.web.mounts.0"] : []), ...steps],
+    ]);
+  },
+);
 
 test("a task whose hook only reads the app asks nothing about its start", async () => {
   await Bun.write(
