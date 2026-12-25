@@ -321,6 +321,20 @@ const isUserMount = (service: ServicePlan) => {
   return ({ target }: { readonly target: ServicePlan["mounts"][number]["target"] }) => !lando.has(target);
 };
 
+const ENVIRONMENT_SETTINGS_EXTENSION_KEY = "@lando/core/environment-settings";
+const EnvironmentSettings = Schema.Struct({ keys: Schema.Array(Schema.String) });
+
+/** Records in a service plan which variables `environment` and `env_file` gave the service. */
+export const environmentSettingsExtension = (keys: ReadonlyArray<string>): ServicePlan["extensions"] =>
+  keys.length === 0 ? {} : { [ENVIRONMENT_SETTINGS_EXTENSION_KEY]: { keys: keys.toSorted() } };
+
+export const environmentSettings = ({
+  extensions,
+}: Pick<ServicePlan, "extensions">): ReadonlyArray<string> => {
+  const recorded = extensions[ENVIRONMENT_SETTINGS_EXTENSION_KEY];
+  return Schema.is(EnvironmentSettings)(recorded) ? recorded.keys : [];
+};
+
 interface PlannedService {
   readonly plan: AppPlanBase;
   readonly service: ServicePlan;
@@ -340,6 +354,7 @@ export const changedCreateSettings = (
     const differs = (...keys: ReadonlyArray<keyof typeof before>) =>
       keys.some((key) => !same(before[key], after[key]));
     const [oldMounts, newMounts] = [isUserMount(previous.service), isUserMount(desired.service)];
+    const environment = new Set([previous.service, desired.service].flatMap(environmentSettings));
     const image =
       differs("artifact") && !(isBuilt(previous.service) && isBuilt(desired.service)) ? "image" : "build";
     return [
@@ -366,7 +381,7 @@ export const changedCreateSettings = (
       ...changedKeys(before.dotenv?.values, after.dotenv?.values).map((key) => `dotenv.${key}`),
       ...(before.dotenv?.file === after.dotenv?.file ? [] : ["dotenv.file"]),
       ...changedKeys(before.environment, after.environment)
-        .filter((key) => !isCoreServiceEnvKey(key))
+        .filter((key) => environment.has(key))
         .map((key) => `environment.${key}`),
       ...changedKeys(
         byName(before.mounts.filter(oldMounts), ({ target }) => target),

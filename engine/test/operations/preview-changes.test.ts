@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { environmentSettingsExtension } from "@lando/container-runtime/create-fingerprint";
 import { SERVICE_LABEL } from "@lando/container-runtime/labels";
 import { bringUp, previewBringUp } from "@lando/container-runtime/podman/bring-up";
 import {
@@ -298,7 +299,13 @@ describe("a preview answers what the operation then does", () => {
     },
     {
       label: "a changed environment",
-      planned: appWith([service("web", { environment: { API_URL: "hunter2-new" } }), db]),
+      planned: appWith([
+        service("web", {
+          environment: { API_URL: "hunter2-new" },
+          extensions: environmentSettingsExtension(["API_URL"]),
+        }),
+        db,
+      ]),
       applied: appWith([service("web", { environment: API }), db]),
       seeds: seeded([service("web", { environment: API }), db]),
       request: { operation: "start" },

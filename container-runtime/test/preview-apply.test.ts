@@ -19,6 +19,7 @@ import {
 import type { PreviewApplyOptions, ServiceChange } from "@lando/sdk/services";
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Redacted } from "effect";
+import { environmentSettingsExtension } from "../src/create-fingerprint.ts";
 import { CREATE_CONFIG_LABEL, HOST_PROXY_TRANSPORT_EXTENSION_KEY } from "../src/labels.ts";
 import { serviceContainerName } from "../src/plan.ts";
 import { previewBringUp } from "../src/podman/bring-up.ts";
@@ -51,6 +52,11 @@ const service = (overrides: Partial<ServicePlan> = {}): ServicePlan =>
     command: ["serve"],
     ...overrides,
   });
+/** Variables a service's own settings gave it, recorded as the planner records them. */
+const settingVariables = (environment: ServicePlan["environment"]) => ({
+  environment,
+  extensions: environmentSettingsExtension(Object.keys(environment)),
+});
 const prepareJob = service({
   name: job,
   extensions: { [BUILD_PREPARE_JOB_EXTENSION_KEY]: { consumer: web, digest: "steps" } },
@@ -394,8 +400,8 @@ test("a secret reference is judged by its source, and is never asked for", async
 });
 
 describe("another setting that changed while the image is not known yet", () => {
-  const seeded = service({ environment: { API_URL: "hunter2-old" } });
-  const desired = service({ environment: { API_URL: "hunter2-new" } });
+  const seeded = service(settingVariables({ API_URL: "hunter2-old" }));
+  const desired = service(settingVariables({ API_URL: "hunter2-new" }));
   const plan = appWith([desired]);
   const judge = (applied: AppPlan | undefined) =>
     preview(
@@ -486,8 +492,8 @@ describe("the settings that changed since the last start", () => {
   test("are named without their values", async () => {
     expect(
       await changesOf(
-        { environment: { KEPT: "same", API_URL: "old", GONE: "hunter2" } },
-        { environment: { KEPT: "same", API_URL: "hunter2", ADDED: "hunter2" } },
+        settingVariables({ KEPT: "same", API_URL: "old", GONE: "hunter2" }),
+        settingVariables({ KEPT: "same", API_URL: "hunter2", ADDED: "hunter2" }),
       ),
     ).toEqual(["environment.API_URL", "environment.GONE", "environment.ADDED"]);
     expect(await changesOf({}, { command: ["serve", "hunter2"] })).toEqual(["command"]);

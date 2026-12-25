@@ -1,4 +1,5 @@
 import { AUTHORED_BUILD_STEP_PREFIX } from "@lando/container-runtime/authored-build-step";
+import { environmentSettingsExtension } from "@lando/container-runtime/create-fingerprint";
 import {
   dockerfileBody,
   isDockerFrontend,
@@ -375,18 +376,20 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
       ...(secretFiles.length === 0 ? {} : { secretFiles }),
       ...(buildSecrets.length === 0 ? {} : { buildSecrets }),
       routes,
-      extensions:
-        configSourceInputs.length === 0
-          ? servicePlan.extensions
+      extensions: {
+        ...servicePlan.extensions,
+        ...environmentSettingsExtension(Object.keys(service.environment ?? {})),
+        ...(configSourceInputs.length === 0
+          ? {}
           : {
-              ...servicePlan.extensions,
               [SERVICE_FEATURES_EXTENSION_KEY]: {
                 ...serviceFeatureExtension(servicePlan.extensions),
                 configSources: [...configSourceInputs].sort((left, right) =>
                   left.key.localeCompare(right.key),
                 ),
               },
-            },
+            }),
+      },
     });
   }
   return plannedServiceDrafts;

@@ -1,4 +1,8 @@
 import { posix, relative, sep } from "node:path";
+import {
+  environmentSettings,
+  environmentSettingsExtension,
+} from "@lando/container-runtime/create-fingerprint";
 import { PROJECT_USER_MAPPING_EXTENSION_KEY } from "@lando/container-runtime/project-user-realization";
 import { targetCovers } from "@lando/container-runtime/secret-file-targets";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
@@ -310,6 +314,7 @@ export const createDependencyEnvironments = (input: {
               .filter((step) => step.phase === "build")
               .map((step) => ({ ...step, user: step.user ?? representative.user ?? "root" })),
           },
+          ...environmentSettingsExtension(environmentSettings(representative)),
           [DEPENDENCY_ENVIRONMENT_EXTENSION_KEY]: {
             kind: intent.kind,
             consumers: [first, ...others],
