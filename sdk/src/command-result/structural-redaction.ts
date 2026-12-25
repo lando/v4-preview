@@ -370,9 +370,8 @@ const makeNode = (
   };
 
   /**
-   * Whether a definition can take this shape. Any object can, since its own fields are judged one by one, but a
-   * merge directive only if what it carries can. A scalar must be of a kind the schema accepts here, and so must a
-   * list and everything in it, because list elements have no field name to judge.
+   * Whether the schema takes this kind of value here. The fields of an object are not checked, because each is judged
+   * by its own name. List elements have none, so every one is checked, and a merge directive is what it carries.
    */
   const accepts = (value: unknown): boolean => {
     if (value === null) return true;
@@ -386,7 +385,7 @@ const makeNode = (
       const payload = Object.getOwnPropertyDescriptor(value, "value");
       if (live.length === 0 || !live.every(isMergeDirectiveMemberAst))
         // The schema has no override inside an override, so the inner one stands for the same position.
-        return !isOverride(value) || accepts(payload?.value);
+        return isOverride(value) ? accepts(payload?.value) : objects().length > 0;
       return payload === undefined || childEntry("value", value).child?.accepts(payload.value) === true;
     }
     return candidates().some(

@@ -388,6 +388,16 @@ describe("values directly under a name the user chose", () => {
       { proxy: { password: [REDACTED, [REDACTED]] } },
     ],
     [
+      "a mapping in a list of addresses",
+      { services: { web: { extra_hosts: { password: [{ value: "hunter2" }] } } } },
+      { services: { web: { extra_hosts: { password: [REDACTED] } } } },
+    ],
+    [
+      "a mapping where a version goes",
+      { services: { web: { globals: { npm_token: { value: "hunter2" } } } } },
+      { services: { web: { globals: { npm_token: REDACTED } } } },
+    ],
+    [
       "a number in a list of routes",
       { proxy: { password: ["tokens.lndo.site", 78_124_321] } },
       { proxy: { password: [REDACTED, REDACTED] } },
@@ -766,13 +776,14 @@ describe.each(schemas)("renaming a definition in $name ($side)", (entry) => {
         Array.from({ length: 4 }, () => [pick(pick([fields, loose])), generate(loose, depth - 1)] as const),
       );
     };
-    /** Text, numbers, and lists stand directly under the name, which judges them unless the schema takes them. */
-    const isDirect = (value: unknown): boolean => {
+    /** A value the name itself may judge: text, a number, a list, or a mapping where the schema takes none. */
+    const isDirect = (value: unknown, takesMapping: boolean): boolean => {
       const payload = isLandofileOverride(value) ? value.value : value;
       return (
         ["string", "number"].includes(typeof payload) ||
         Array.isArray(payload) ||
-        isLandofileOverride(payload)
+        isLandofileOverride(payload) ||
+        (!takesMapping && typeof payload === "object" && payload !== null)
       );
     };
     const excluded = new Set<string | undefined>(VARIANT_EXCLUDED_FIELDS);
@@ -788,7 +799,7 @@ describe.each(schemas)("renaming a definition in $name ($side)", (entry) => {
         ...known.map((field) => ({ [field]: "hunter2", bogus: "hunter2", "x-token": { note: "hunter2" } })),
         ...known.map((field) => ({ [field]: [80_000_001, { password: "hunter2" }] })),
         ...Array.from({ length: 200 }, () => generate(known, 4)),
-      ].filter((definition) => !isDirect(definition));
+      ].filter((definition) => !isDirect(definition, fields.length > 0));
       const wraps = [
         (record: unknown) => record,
         ...(directives ? [(record: unknown) => override(record)] : []),
@@ -811,8 +822,10 @@ describe.each(schemas)("renaming a definition in $name ($side)", (entry) => {
             }
           }
     }
-    expect(compared).toBeGreaterThan(400);
-    expect(masked).toBeGreaterThan(30);
+    // The only names in config.yml are aliases, which take no mapping.
+    const takesMappings = [...found.values()].some(({ fields }) => fields.length > 0);
+    expect(compared).toBeGreaterThan(takesMappings ? 400 : 5);
+    expect(masked).toBeGreaterThan(takesMappings ? 30 : -1);
   });
 
   test("text directly under the name is shown only where the schema takes text", () => {
