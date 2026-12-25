@@ -3,13 +3,8 @@ import { type PendingApproval, gitCredentialsApproval, writeApprovals } from "@l
 import { AuthorizeProjectGitHostAccess } from "@lando/landofile/ports";
 import { mapFailures } from "@lando/sdk/command-result";
 import { HostApprovalRequiredError } from "@lando/sdk/errors";
-import { StateStore } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
-import {
-  type DecideProjectApproval,
-  confirmProjectHostApproval,
-  requireProjectApprovals,
-} from "./authorize.ts";
+import { type DecideProjectApproval, confirmProjectHostApproval, makeProjectApprovals } from "./authorize.ts";
 import { reportApprovals } from "./masking.ts";
 import { coveredContentDigest } from "./store.ts";
 
@@ -22,8 +17,10 @@ export const projectGitApprovalLayer = (
   Layer.effect(
     AuthorizeProjectGitHostAccess,
     Effect.gen(function* () {
-      const stateStore = yield* StateStore;
       const context = yield* Effect.context<never>();
+      const approve = yield* makeProjectApprovals(explicitRoot, (request) =>
+        decide(request).pipe(Effect.provide(context)),
+      );
       return ({ appRoot, origin, url, authentication }) => {
         const item = gitCredentialsApproval(origin, { url, authentication });
         const items = [item] as const;
@@ -40,8 +37,7 @@ export const projectGitApprovalLayer = (
               message: "The project root changed before Git credential use.",
               remediation: "Review the Git include and rerun the command.",
             });
-          yield* requireProjectApprovals(
-            stateStore,
+          yield* approve(
             {
               canonicalRoot,
               grants: [
@@ -55,10 +51,7 @@ export const projectGitApprovalLayer = (
                 observed === canonicalRoot ? Effect.void : Effect.fail(failure()),
               ),
             },
-            (request) =>
-              explicitRoot === canonicalRoot
-                ? Effect.succeed(true)
-                : decide(request).pipe(Effect.provide(context)),
+            "ask",
           );
           onAdmitted?.(item);
         }).pipe(

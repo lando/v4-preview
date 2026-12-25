@@ -300,27 +300,28 @@ export const ProjectApprovals = Context.Reference<RequireApprovals | undefined>(
   { defaultValue: () => undefined },
 );
 
-export const projectApprovalLayer = (
+/** `explicitRoot` is the project that `--trust-project` approves. */
+export const makeProjectApprovals = (
   explicitRoot?: string,
   decide: DecideProjectApproval = confirmProjectHostApproval,
 ) =>
-  Layer.effect(
-    ProjectApprovals,
-    Effect.map(
-      StateStore,
-      (store): RequireApprovals =>
-        (request, mode) =>
-          requireProjectApprovals(
-            store,
-            request,
-            mode === "check"
-              ? mode
-              : explicitRoot === request.canonicalRoot
-                ? () => Effect.succeed(true)
-                : decide,
-          ),
-    ),
+  Effect.map(
+    StateStore,
+    (store): RequireApprovals =>
+      (request, mode) =>
+        requireProjectApprovals(
+          store,
+          request,
+          mode === "check"
+            ? mode
+            : explicitRoot === request.canonicalRoot
+              ? () => Effect.succeed(true)
+              : decide,
+        ),
   );
+
+export const projectApprovalLayer = (...how: Parameters<typeof makeProjectApprovals>) =>
+  Layer.effect(ProjectApprovals, makeProjectApprovals(...how));
 
 /**
  * Operations ask once at their start, for everything they can reach. Everywhere else is a `"check"`,
