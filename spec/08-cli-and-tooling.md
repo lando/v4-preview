@@ -1209,7 +1209,7 @@ Recipe and init failures preserve these schema-backed `_tag` values:
 | `AppIdReservedError` | App name is reserved (§7.4); nothing is written |
 | `RecipeSourceError` | Source acquisition failed; `kind` names the cause (`invalid-locator`, `clone-failed`, `auth`, `subpath-invalid`, `subpath-missing`, `cache`, `download-failed`, `checksum-mismatch`, `checksum-unverified`, `extract-failed`, `package-not-found`, `version-not-found`, `integrity-mismatch`, `integrity-missing`, `recipe-not-found`, `index-mismatch`, `missing-executable` for a source that needs host Git when Git is not installed) |
 | `RecipeManifestNotFoundError` | Resolved source has no `recipe.yml` or `recipe.ts` |
-| `RecipeManifestParseError` | Manifest text or module fails to parse, has a disallowed import, or lacks a default export |
+| `RecipeManifestParseError` | Manifest exists but can't be read, fails to parse, has a disallowed import, or lacks a default export |
 | `RecipeManifestValidationError` | Decoded manifest, authoring, Landofile, or auxiliary output invalid; carries `issues` |
 | `RecipeExtendsError` | Parent missing, escape from the acquisition root, cycle, or depth (`kind`: `parent-not-found`, `cycle`, `depth`) |
 | `RecipeMissingAnswerError` | Required answer absent; aliases `InteractionRequiredError` |
