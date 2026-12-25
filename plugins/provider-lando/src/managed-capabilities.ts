@@ -212,8 +212,7 @@ export const makeManagedRuntimeEnsure = (deps: ManagedRuntimeLifecycleDeps): Man
       case "restoreVolume":
       case "importArtifact":
         return ensureEffect;
-      case "readAppEnvironment":
-      case "readSecretFiles":
+      case "readContainerSecrets":
       case "suspend":
       case "waitForExit":
       case "exec":

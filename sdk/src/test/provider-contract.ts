@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Duration, Effect, Redacted, Result, Schema, Stream } from "effect";
+import { Duration, Effect, Result, Schema, Stream } from "effect";
 import { mapFailures } from "../command-result/failure.ts";
 
 import {
@@ -47,6 +47,7 @@ import {
   utf8,
 } from "./_shared.ts";
 import { checkBuildSecrets } from "./provider-build-secrets.ts";
+import { checkContainerSecrets } from "./provider-container-secrets.ts";
 import { removingContractFixture } from "./provider-contract-cleanup.ts";
 import { providerContractStep } from "./provider-contract-step.ts";
 import { checkProviderFixtureLogs, waitForProviderFixture } from "./provider-fixture-logs.ts";
@@ -210,9 +211,9 @@ export const runProviderContract = Effect.fnUntraced(function* (
   yield* requireContract(Effect.isEffect(provider.getStatus), "getStatus is Effect-typed");
   yield* requireContract(Effect.isEffect(provider.getVersions), "getVersions is Effect-typed");
   const beforeApply = yield* provider
-    .readAppEnvironment({ app: appId }, { [TEST_SERVICE_NAME]: ["REQUESTED"] })
-    .pipe(providerContractStep("readAppEnvironment resolves without creating resources"));
-  yield* requireContract(beforeApply.length === 0, "readAppEnvironment returns no values before apply");
+    .readContainerSecrets({ app: appId }, { services: [TEST_SERVICE_NAME] })
+    .pipe(providerContractStep("readContainerSecrets resolves without creating resources"));
+  yield* requireContract(beforeApply.length === 0, "readContainerSecrets returns nothing before apply");
   yield* requireContract(
     Effect.isEffect(provider.apply(testAppPlan, { reconcile: true })),
     "apply is Effect-typed",
@@ -485,30 +486,7 @@ const checkAppliedFixture = Effect.fnUntraced(function* (
     applyResult,
   );
 
-  const environment = yield* provider
-    .readAppEnvironment({ app: appId }, { [TEST_SERVICE_NAME]: ["REQUESTED"] })
-    .pipe(providerContractStep("readAppEnvironment resolves after apply"));
-  yield* requireContract(
-    environment.length === 1 && environment.every(({ value }) => Redacted.isRedacted(value)),
-    "readAppEnvironment returns exactly one Redacted requested value after apply",
-  );
-  yield* requireContract(
-    environment.map(({ value }) => Redacted.value(value)).join() === "contract=requested",
-    "readAppEnvironment returns the applied value without unrequested values",
-  );
-  yield* requireContract(
-    environment.every(
-      ({ variable }) => variable?.service === TEST_SERVICE_NAME && variable.name === "REQUESTED",
-    ),
-    "readAppEnvironment names the variable that held the value",
-  );
-  const missingEnvironment = yield* provider
-    .readAppEnvironment({ app: appId }, { [TEST_SERVICE_NAME]: ["MISSING"] })
-    .pipe(providerContractStep("readAppEnvironment resolves for missing names"));
-  yield* requireContract(
-    missingEnvironment.length === 0,
-    "readAppEnvironment excludes unrequested applied names",
-  );
+  yield* checkContainerSecrets(provider, testAppPlan);
 
   // Reconcile can stop and replace the first container, so read its startup logs first.
   yield* checkProviderFixtureLogs(provider, testAppPlan);
