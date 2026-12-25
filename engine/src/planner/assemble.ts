@@ -136,6 +136,7 @@ function* assemblePlan(
     toolingResolution,
     provenance: landofileProvenance,
     invocationSites,
+    environmentSites,
     appRoot,
     appName,
     landofilePath,
@@ -335,6 +336,7 @@ function* assemblePlan(
     hostEvents: skipHostEvents ? undefined : hostEvents,
     env: authoredLandofile.context.env,
   });
+  const invocationAuthority = { sites: executableSites, environmentSites };
   const eventContext = { landofile, primary, hostEvents, skipHostEvents, invocationSites: executableSites };
   const { sshAgent: _sshAgent, gpgAgent: _gpgAgent, ...cacheLandofile } = landofile;
   const host = input.host ?? resolveHostFacts();
@@ -415,16 +417,13 @@ function* assemblePlan(
         activations: preparedApp.activations,
         routerEnabled,
       });
-      yield* authorizeExposure(cached);
-      const proven = withCommittedLiteralDigests(cached, authoredLandofile);
-      return attachProjectFileSnapshot(
-        attachCompiledInvocationPlan(
-          attachResolutionTooling(proven, toolingResolution),
-          executableSites,
-          cachedEvents,
-        ),
-        resolvedServices,
+      const plan = attachCompiledInvocationPlan(
+        attachResolutionTooling(withCommittedLiteralDigests(cached, authoredLandofile), toolingResolution),
+        invocationAuthority,
+        cachedEvents,
       );
+      yield* authorizeExposure(plan);
+      return attachProjectFileSnapshot(plan, resolvedServices);
     }
   }
 
@@ -539,7 +538,7 @@ function* assemblePlan(
       ),
       toolingResolution,
     ),
-    executableSites,
+    invocationAuthority,
     compiledEvents,
   );
   yield* assertPlanCreateAdmission({

@@ -550,6 +550,56 @@ describe("meta:doctor combined report", () => {
     }
   });
 
+  test.each(["text", "terminal", "json"] as const)(
+    "shows every line of an approval that lint reports in %s",
+    async (format) => {
+      // JSON is masked once it is encoded, so a masked value takes along the line break written after it.
+      const detail = ["Run when you use `lando go`", "    API_TOKEN=[redacted]", "    ./deploy.sh"];
+      const findings = appConfigFindings({
+        app: "demo",
+        file: "/app/.lando.yml",
+        landofile: "/app/.lando.yml",
+        valid: true,
+        violations: [
+          {
+            rule: "landofile.host-access",
+            severity: "info",
+            path: ["tooling", "go", "cmd"],
+            message: "Lando asks first:",
+            detail,
+          },
+        ],
+      });
+      const report = makeDoctorReport({
+        checks: findings.map((finding) => ({ section: "app-config" as const, ...finding })),
+        skipped: [],
+      });
+      const io = createBufferedRendererIO(
+        format === "terminal" ? { isTTY: true, stdoutIsTTY: true, terminalColumns: 100 } : {},
+      );
+      await runWithRendererHandling(Effect.succeed(report), {
+        runtime: Layer.empty,
+        rendererMode: format === "json" ? "json" : format === "text" ? "plain" : "lando",
+        resultFormat: format === "json" ? "json" : "text",
+        command: "meta:doctor",
+        resultSchema: DoctorReportSchema,
+        io,
+        render: (value, context) => renderDoctorReport(value, context, { all: true }),
+        formatError: ({ error }) => String(error),
+      });
+      const output = io.stdoutLines().join("\n");
+      if (format !== "json") {
+        const lines = stripAnsi(output).split("\n");
+        for (const line of ["message: Lando asks first:", ...detail])
+          expect(lines).toContainEqual(expect.stringMatching(new RegExp(`${RegExp.escape(line)}$`, "u")));
+      } else {
+        const [check] = JSON.parse(output).result.checks;
+        expect(check.context.message).toBe("Lando asks first:");
+        expect(check.details.detail).toEqual(detail);
+      }
+    },
+  );
+
   test("app-config violations name their file and location as the subject", () => {
     const findings = appConfigFindings({
       app: "demo",

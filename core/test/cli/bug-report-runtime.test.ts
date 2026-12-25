@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { podmanDoctor, podmanSocketUnavailable } from "@lando/container-runtime/podman/socket-guidance";
 import { ContainerTransportError, runtimeRemediation } from "@lando/container-runtime/transport";
+import { rememberDeclined } from "@lando/engine/project-approval/declined";
 import {
   HealthcheckTargetUnsupportedError,
   HostApprovalRequiredError,
@@ -15,7 +16,12 @@ import {
 
 test("approval refusals retain location lists in plain and JSON diagnostics", () => {
   const items = [
-    { kind: "tooling-command", file: "/fixture/.lando.yml", path: ["tooling", "sample", "cmd"] },
+    {
+      kind: "tooling-command",
+      file: "/fixture/.lando.yml",
+      path: ["tooling", "sample", "cmd"],
+      detail: ["Run when you use `lando sample`", "    echo one", "    echo two"],
+    },
   ] as const satisfies HostApprovalRequiredError["items"];
   const report = buildBugReport({
     error: new HostApprovalRequiredError({
@@ -27,8 +33,39 @@ test("approval refusals retain location lists in plain and JSON diagnostics", ()
     context: { commandId: "app:sample" },
     sourceEnv: {},
   });
-  expect(renderPlainBugReport(report)).toContain("tooling-command — /fixture/.lando.yml#tooling.sample.cmd");
+  expect(renderPlainBugReport(report)).toContain(
+    [
+      "  Run when you use `lando sample`",
+      "      echo one",
+      "      echo two",
+      "    from .lando.yml, tooling.sample.cmd",
+    ].join("\n"),
+  );
   expect(JSON.parse(renderJsonBugReport(report)).items).toEqual(items);
+});
+
+test("a terminal leaves out the items somebody just said no to, and JSON keeps them", () => {
+  const error = new HostApprovalRequiredError({
+    appRoot: "/fixture",
+    items: [
+      { kind: "tooling-command", file: "/fixture/.lando.yml", path: ["tooling"], detail: ["Run echo one"] },
+    ],
+    message: "You didn't approve this, so Lando didn't do it.",
+    remediation: "Run the command again if you change your mind.",
+  });
+  const report = (rendererMode: "plain" | "json") =>
+    formatBugReport({
+      error,
+      additionalErrors: [{ role: "cleanup", error }],
+      context: { commandId: "app:start" },
+      rendererMode,
+      sourceEnv: {},
+    });
+  expect(report("plain")).toContain("Run echo one");
+  rememberDeclined(error.items);
+  expect(report("plain")).toContain("You didn't approve this");
+  expect(report("plain")).not.toContain("Run echo one");
+  expect(JSON.parse(report("json")).items).toEqual(error.items);
 });
 
 test("an unreachable runtime renders runtime guidance once without a bug-report instruction", () => {
@@ -261,7 +298,11 @@ test("names the file outside the project that a refused event step leads to", ()
           kind: "event-command",
           file: "/fixture/.lando.yml",
           path: ["events", "post-start", 0],
-          detail: "dumps/shop.sql leads to /elsewhere/shop.sql, outside the project",
+          detail: [
+            "Run this Lando command after the app starts",
+            "    db:import",
+            "  dumps/shop.sql leads to /elsewhere/shop.sql, outside the project",
+          ],
         },
       ],
       message: "Approval required.",
@@ -271,6 +312,36 @@ test("names the file outside the project that a refused event step leads to", ()
     sourceEnv: {},
   });
   expect(renderPlainBugReport(report)).toContain(
-    "#events.post-start[0]: dumps/shop.sql leads to /elsewhere/shop.sql, outside the project",
+    "    dumps/shop.sql leads to /elsewhere/shop.sql, outside the project\n    from .lando.yml, events.post-start[0]",
   );
+});
+
+test("a refusal wraps in a terminal with its indentation kept, and stays whole in a pipe", () => {
+  const line = `    echo ${"x".repeat(60)}   from .lando.yml, tooling.go.cmd`;
+  const error = new HostApprovalRequiredError({
+    appRoot: "/fixture",
+    items: [
+      {
+        kind: "tooling-command",
+        file: "/fixture/.lando.yml",
+        path: ["tooling", "go", "cmd"],
+        detail: ["Run when you use `lando go`", line],
+      },
+    ],
+    message: "Approval required.",
+    remediation: "Run `lando app:trust`.",
+  });
+  const report = (isTTY: boolean) =>
+    formatBugReport({
+      error,
+      additionalErrors: [],
+      context: { commandId: "app:go" },
+      rendererMode: "plain",
+      sourceEnv: {},
+      io: { isTTY, terminalColumns: 50 },
+    }).split("\n");
+  expect(report(false)).toContain(`  ${line}`);
+  const shown = report(true);
+  expect(shown.filter((row) => /^ {0,4}from /u.test(row))).toEqual(["    from .lando.yml, tooling.go.cmd"]);
+  expect(shown.filter((row) => row.includes("from "))).toHaveLength(2);
 });

@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { sitesUnder } from "@lando/landofile/compiled-sites";
 import { landofileLayerPaths } from "@lando/landofile/layers";
 import { composeProjectLandofileDocument } from "@lando/landofile/root-compile";
 import { loadLandofileFile } from "@lando/landofile/service";
@@ -11,13 +10,11 @@ import { TestRuntimeProvider } from "@lando/sdk/test";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Context, Effect, Layer, Schema } from "effect";
 import { withHostStepApproval } from "../../src/operations/event-host-admission.ts";
-import { invocationAuthorityForPlan } from "../../src/planner/invocation-authority.ts";
 import { PluginContributionGraph } from "../../src/plugins/contribution-graph.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
-import { projectEventApprovalLayer, requireProjectEvent } from "../../src/project-approval/events.ts";
+import { projectApprovalLayer } from "../../src/project-approval/authorize.ts";
 import { admitProjectHostCode, projectHostCodeGrants } from "../../src/project-approval/host-code.ts";
-import { admitProjectScripts } from "../../src/project-approval/scripts.ts";
-import { HostApprovals } from "../../src/project-approval/store.ts";
+import { HOST_APPROVAL_VERSION, HostApprovals } from "../../src/project-approval/store.ts";
 import { planApp } from "../plan-app.ts";
 
 const root = "/fixture/project";
@@ -48,7 +45,7 @@ const compose = async (content: string) => {
 };
 const grants = async (content: string, scripts: readonly string[] = []) =>
   projectHostCodeGrants({
-    document: { ...(await compose(content)), sites: [] },
+    document: { ...(await compose(content)), sites: [], environmentSites: [] },
     file,
     scripts,
     outsideFiles: new Map(),
@@ -61,12 +58,20 @@ describe("projectHostCodeGrants", () => {
     const before = await grants(base);
     const after = await grants(base + event("task: deploy"));
     expect(before.map(({ scope }) => scope)).toEqual(["tooling:deploy"]);
-    expect(after.slice(0, 1)).toEqual([...before]);
+    expect(after[0]?.digest).toBe(before[0]?.digest);
     expect(after.slice(1)).toEqual([
       {
-        scope: "event:post-start:0",
+        scope: "event:post-start",
         digest: expect.stringMatching(/^[0-9a-f]{64}$/u),
-        items: [{ kind: "event-command", file, path: ["events", "post-start", 0] }],
+        items: [
+          {
+            kind: "event-command",
+            file,
+            path: ["events", "post-start", 0],
+            describe: expect.any(Function),
+          },
+        ],
+        at: ["events", "post-start", 0],
       },
     ]);
   });
@@ -92,7 +97,7 @@ describe("projectHostCodeGrants", () => {
     expect(await scopes(content)).toEqual(["tooling:deploy"]);
     expect(await scopes(content, [join(root, ".lando/scripts/greet.bun.sh")])).toEqual([
       "tooling:deploy",
-      "event:post-start:0",
+      "event:post-start",
     ]);
   });
 
@@ -116,11 +121,11 @@ describe("projectHostCodeGrants", () => {
       ["command: db:snapshots:prune\n      flags:\n        keep-latest: 3", false],
       ["command: db:snapshots:prune\n      flags:\n        from-app: other", true],
     ] as const)
-      expect((await scopes(base + event(step))).includes("event:post-start:0"), step).toBe(asks);
+      expect((await scopes(base + event(step))).includes("event:post-start"), step).toBe(asks);
   });
 
   test("a target only a run can decide needs a grant", async () => {
-    expect(await scopes(base + event('task: "{{ event.name }}"'))).toContain("event:post-start:0");
+    expect(await scopes(base + event('task: "{{ event.name }}"'))).toContain("event:post-start");
   });
 
   test("app:trust stores the grants the composed document needs, up to loaded expressions", async () => {
@@ -135,11 +140,14 @@ describe("projectHostCodeGrants", () => {
       const stored = await Effect.runPromise(
         Effect.gen(function* () {
           const loaded = yield* loadLandofileFile(landofile);
-          expect(yield* admitProjectHostCode(loaded)).toEqual({ files: [landofile], outsideFiles: [] });
+          expect(yield* admitProjectHostCode(loaded)).toMatchObject([
+            { kind: "tooling-command", file: landofile },
+            { kind: "event-command", file: landofile },
+          ]);
           const bucket = yield* store.open({
             root: "userConf",
             key: "host-approvals.json",
-            version: 1,
+            version: HOST_APPROVAL_VERSION,
             schema: HostApprovals,
           });
           return yield* bucket.get;
@@ -213,10 +221,7 @@ events:
             Layer.succeed(PluginRegistry, registry),
           );
           const refused = Effect.gen(function* () {
-            const authorize = yield* requireProjectEvent;
-            if (authorize === undefined) return yield* Effect.die("missing event approval");
             const steps = plan.events?.["post-start"] ?? [];
-            const planSites = invocationAuthorityForPlan(plan)?.sites ?? [];
             const results = yield* Effect.forEach(steps, ({ step }, index) => {
               if (typeof step === "string") return Effect.die("unexpected step");
               const base = {
@@ -236,27 +241,11 @@ events:
                       args: {},
                       raw: [],
                     };
-              return withHostStepApproval(
-                plan,
-                "post-start",
-                leaf,
-                (at, reached) =>
-                  authorize({
-                    appRoot: project,
-                    file,
-                    event: "post-start",
-                    index: at,
-                    step,
-                    sites: sitesUnder(planSites, ["events", "post-start", at]),
-                    ...(reached === undefined ? {} : { reached }),
-                  }),
-                () => Effect.void,
-              ).pipe(Effect.result);
+              return withHostStepApproval(plan, "post-start", leaf, () => Effect.void).pipe(Effect.result);
             });
             return results.flatMap(({ _tag }, index) => (_tag === "Failure" ? [index] : []));
-          }).pipe(Effect.provide(projectEventApprovalLayer()));
+          }).pipe(Effect.provide(projectApprovalLayer()));
           const before = yield* refused;
-          yield* admitProjectScripts(project, () => Effect.succeed(true));
           yield* admitProjectHostCode(loaded).pipe(Effect.provideService(PluginRegistry, registry));
           return { before, after: yield* refused };
         }).pipe(

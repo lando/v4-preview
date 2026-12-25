@@ -253,7 +253,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "app:trust",
     namespace: "app",
-    summary: "Approve or revoke host access for the current project.",
+    summary: "Approve host access for the current project in place of its earlier approvals, or revoke it.",
     bootstrap: "plugins",
     topLevelAlias: false,
     flags: {

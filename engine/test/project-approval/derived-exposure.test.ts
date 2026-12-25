@@ -2,17 +2,19 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { writeApproval } from "@lando/landofile/approval-text";
 import { loadLandofileFile, loadLandofileLayers } from "@lando/landofile/service";
-import { type AppPlan, PortablePath, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import { type AppPlan, AppliedAppPlan, PortablePath, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import { StateStore } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { makeTestStateStore } from "@lando/state-store/testing";
-import { Effect, Layer, Result } from "effect";
+import { Effect, Layer, Result, Schema } from "effect";
+import { waitForServiceReadiness } from "../../src/operations/service-readiness.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
+import { projectApprovalLayer } from "../../src/project-approval/authorize.ts";
 import {
   admitProjectExposures,
   lintProjectHostAccess,
-  projectExposureApprovalLayer,
   recheckProjectExposure,
   rememberProjectExposure,
 } from "../../src/project-approval/exposure.ts";
@@ -71,21 +73,53 @@ const app = async (services: string, file = landofile, store = makeTestStateStor
     const started = { ...plan, metadata: { ...plan.metadata }, services };
     rememberProjectExposure(started, { landofile: loaded });
     return run(
-      recheckProjectExposure(started).pipe(Effect.provide(projectExposureApprovalLayer()), Effect.result),
+      recheckProjectExposure(started).pipe(Effect.provide(projectApprovalLayer()), Effect.result),
     ).then((result) =>
       Result.isSuccess(result)
         ? []
         : result.failure._tag === "HostApprovalRequiredError"
-          ? result.failure.items.map(({ path, detail }) => ({ setting: path.join("."), detail }))
+          ? result.failure.items.map(({ path, detail }) => ({
+              setting: path.join("."),
+              detail: detail?.join("\n"),
+            }))
           : [{ setting: result.failure.message, detail: undefined }],
     );
   };
   const review = (services: AppPlan["services"]) =>
     asked(services).then((items) => items.map(({ setting }) => setting));
+  /** What a command that only has the plan a provider recorded still asks to review. */
+  const recorded = () =>
+    run(
+      Effect.gen(function* () {
+        const codec = Schema.fromJsonString(Schema.toCodecJson(AppliedAppPlan));
+        const text = yield* Schema.encodeEffect(codec)(plan);
+        // Without services it waits for none, so only the check is left.
+        yield* waitForServiceReadiness({
+          provider: TestRuntimeProvider,
+          plan: yield* Schema.decodeEffect(codec)(text),
+          services: [],
+        });
+      }).pipe(Effect.provide(projectApprovalLayer()), Effect.result),
+    ).then((result) =>
+      Result.isSuccess(result)
+        ? []
+        : result.failure._tag === "HostApprovalRequiredError"
+          ? result.failure.items.map(({ path }) => path.join("."))
+          : [result.failure.message],
+    );
   /** The settings lint says need approval. */
   const findings = () => run(lintProjectHostAccess(loaded, landofile));
   const lint = () => findings().then((found) => found.map(({ path }) => path.join(".")));
-  return { plan, asked, review, lint, findings, trust: () => run(admitProjectExposures(loaded)) };
+  return {
+    plan,
+    asked,
+    recorded,
+    review,
+    lint,
+    findings,
+    trust: async () =>
+      (await run(admitProjectExposures({ landofile: loaded }))).map((item) => writeApproval(item)),
+  };
 };
 
 const WEB = `  web:
@@ -274,12 +308,17 @@ secrets:
     finding("secret-file", 19, "secrets", "build_only", "file"),
   ]);
 
-  const token = `${join(await realpath(temp), "outside/token")} for web`;
-  expect(await asked(plan.services)).toEqual([
-    { setting: "services.web.mounts.0", detail: await realpath(join(temp, "outside")) },
-    { setting: "secrets.runtime.file", detail: token },
-    { setting: "secrets.build_only.file", detail: token },
-  ]);
+  const outside = join(await realpath(temp), "outside");
+  const shown = await asked(plan.services);
+  for (const [index, setting, ...texts] of [
+    [0, "services.web.mounts.0", outside, "/srv/outside"],
+    [1, "secrets.runtime.file", join(outside, "token"), "/run/secrets/runtime"],
+    [2, "secrets.build_only.file", join(outside, "token"), "build_only"],
+  ] as const) {
+    expect(shown[index]?.setting).toBe(setting);
+    for (const text of texts) expect(shown[index]?.detail).toContain(text);
+  }
+  expect(shown).toHaveLength(3);
   await trust();
   expect(await review(plan.services)).toEqual([]);
 });
@@ -402,40 +441,31 @@ secrets:
     { setting: "services.web.appMount.includes.0", path: "data", target: outside },
     { setting: "secrets.token.file", path: "token", target: join(outside, "token") },
   ];
+  // One item names the real place, and the project's own name for it when that differs.
   const says = ({ path, target }: (typeof reached)[number]) =>
-    path === target ? target : `${path} leads to ${target}`;
+    path === target ? [target] : [target, `The project calls it ${path}, which leads there.`];
+  const expected = reached.map((item) => ({ setting: item.setting, texts: says(item) }));
+  const shows = (found: readonly { readonly setting: string; readonly detail: string | undefined }[]) => {
+    expect(found).toHaveLength(expected.length);
+    for (const { setting, texts } of expected) {
+      const detail = found.find((item) => item.setting === setting)?.detail;
+      for (const text of texts) expect(detail).toContain(text);
+      expect(detail?.includes("The project calls it")).toBe(texts.length > 1);
+    }
+  };
 
-  const prompted = await asked(plan.services);
-  expect(prompted).toHaveLength(reached.length);
-  expect(prompted).toEqual(
-    expect.arrayContaining(
-      reached.map((item) => ({
-        setting: item.setting,
-        detail: item.path === "token" ? `${says(item)} for web` : says(item),
-      })),
-    ),
+  shows(await asked(plan.services));
+  shows(
+    (await findings()).map(({ path, detail }) => ({ setting: path.join("."), detail: detail?.join("\n") })),
   );
 
-  const linted = (await findings()).map(({ path, message }) => ({ setting: path.join("."), message }));
-  expect(linted).toHaveLength(reached.length);
+  const approved = await trust();
+  shows(approved.map(({ path, detail }) => ({ setting: path.join("."), detail: detail.join("\n") })));
+  expect(approved.map(({ file }) => file)).toEqual(reached.map(() => landofile));
   for (const { setting, path, target } of reached)
-    expect(linted).toContainEqual({
-      setting,
-      message: `${path === target ? `${target} is outside the project` : `${path} leads to ${target}, outside the project`}. Project host access requires approval before it takes effect.`,
-    });
-
-  const { files, outsideFiles } = await trust();
-  expect(files).toEqual([landofile]);
-  expect(outsideFiles).toHaveLength(reached.length);
-  for (const { setting, path, target } of reached)
-    expect(outsideFiles).toContainEqual({
-      setting: {
-        file: landofile,
-        path: setting.split(".").map((part) => (/^\d+$/u.test(part) ? Number(part) : part)),
-      },
-      path,
-      leadsTo: { kind: "path", target },
-    });
+    expect(approved.find((item) => item.path.join(".") === setting)?.outside).toEqual([
+      { path, leadsTo: { kind: "path", target } },
+    ]);
 });
 
 test("app:trust reports no outside path for a project that stays inside", async () => {
@@ -447,5 +477,61 @@ test("app:trust reports no outside path for a project that stays inside", async 
     mounts: ["./data:/data"]
 `);
   expect(await findings()).toHaveLength(1);
-  expect(await trust()).toEqual({ files: [landofile], outsideFiles: [] });
+  const [approved, ...rest] = await trust();
+  expect(rest).toEqual([]);
+  expect(approved).toMatchObject({ kind: "container-security", file: landofile });
+  expect(approved).not.toHaveProperty("outside");
+});
+
+test.each([
+  [
+    "an outside mount, for a clone and a job too",
+    `    mounts: ["../outside:/outside:ro"]\n${SCHEDULE}${WORKER}`,
+  ],
+  [
+    "a mount with excluded paths",
+    "    mounts:\n      - source: ../outside\n        target: /outside\n        excludes: [./a/, b]\n",
+  ],
+  ["an include of the app mount", "    appMount:\n      target: /srv/app\n      includes: [./linked]\n"],
+  [
+    "an include of a read-only app mount",
+    "    appMount:\n      target: /srv/app\n      readOnly: true\n      includes: [./linked]\n",
+  ],
+  ["added capabilities, for a clone and a job too", `    cap_add: [NET_ADMIN]\n${SCHEDULE}${WORKER}`],
+  ["a privileged container", '    privileged: "yes"\n'],
+  ["a device", "    devices: [/dev/null:/dev/fixture]\n"],
+  ["a readiness command on the host", "    readiness:\n      target: host\n      command: echo ready\n"],
+  [
+    "an argv readiness command on the host",
+    '    readiness:\n      target: host\n      command: ["echo", "ready"]\n',
+  ],
+  [
+    "outside secret files, for a clone and a job too",
+    `    secrets:
+      - token
+      - source: other
+        target: /two
+        mode: 0400
+    build:
+      secrets: [token]
+      artifact: ["true"]
+${SCHEDULE}${WORKER}  db:
+    type: compose
+    image: alpine:3.22
+    command: sleep 1
+    secrets: [token]
+secrets:
+  token:
+    file: ../outside/token
+  other:
+    file: ../outside/token
+`,
+  ],
+])("the approval of %s holds for the plan that a provider recorded", async (_label, fields) => {
+  await Bun.write(join(temp, "outside/token"), "a token");
+  await symlink(join(temp, "outside"), join(temp, "project/linked"));
+  const { recorded, trust } = await app(SECURED(fields));
+  expect(await recorded()).not.toEqual([]);
+  await trust();
+  expect(await recorded()).toEqual([]);
 });

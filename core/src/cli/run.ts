@@ -1,4 +1,4 @@
-import { refusePreviewApproval, refuseRoutedPrompt } from "@lando/engine/project-approval/authorize";
+import type { PendingApprovals } from "@lando/engine/project-approval/store";
 import { withCliOutputSelections } from "@lando/engine/runtime/cli-options";
 import { HOST_PROXY_WORKER_COMMAND } from "@lando/engine/subsystems/host-proxy/worker";
 import { AGENT_RELAY_WORKER_COMMAND } from "@lando/engine/subsystems/ssh-agent/worker-protocol";
@@ -6,7 +6,6 @@ import { type DiscoveryOperation, runDiscoveryOperation } from "@lando/landofile
 import { makeAppDiscoveryResolver } from "@lando/landofile/traversal-policy";
 import { type ColdConfigSnapshot, acquireColdConfig } from "@lando/paths";
 import { CommandInputValidationError, ToolingInputError } from "@lando/sdk/errors";
-import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { collectSensitiveInputTokens } from "@lando/sdk/secrets";
 import { Effect, Layer, Result } from "effect";
 import { type CliInvocationContext, processInvocationContext } from "../runtime/invocation-context";
@@ -183,15 +182,8 @@ const runCompiledCli = async (
   invocation: CompiledInvocation,
 ): Promise<void> => {
   const { signal, hostProxy, state } = invocation;
-  const reserve = invocation.context.reserveProjectApprovalPrompt;
-  let promptEligible = true;
-  let asked = false;
-  const reserveProjectApprovalPrompt = () => {
-    if (!promptEligible || asked || reserve?.() === false) return false;
-    asked = true;
-    return true;
-  };
-  let context = { ...invocation.context, reserveProjectApprovalPrompt };
+  const prompt = invocation.context.projectApprovalPrompt ?? { allowed: true };
+  let context: CliInvocationContext = { ...invocation.context, projectApprovalPrompt: prompt };
   if (signal?.aborted) return;
   installCurrentCompiledDecoders({
     generated: generatedCompiledDecoders,
@@ -264,7 +256,8 @@ const runCompiledCli = async (
       throw reviewed.cause;
     }
     if (reviewed.value !== undefined) {
-      const { pin, root, explicit } = reviewed.value;
+      const { pin, root, explicit, trustedScripts } = reviewed.value;
+      if (trustedScripts !== undefined) prompt.trustedScripts = trustedScripts;
       const { explicitlyTrustedProjectRoot: previousRoot, ...previousContext } = context;
       context = {
         ...previousContext,
@@ -286,10 +279,7 @@ const runCompiledCli = async (
     aliasPolicyFailure: configGlobals.aliasPolicyFailure,
   });
   const inferStdout = () => inferFailurePayloadStdout(rawArgv, head, context);
-  const heldProjectApprovals: NonNullable<CliInvocationContext["heldProjectApprovals"]> = {
-    entries: [],
-    checks: [],
-  };
+  const heldProjectApprovals: PendingApprovals = { entries: [], checks: [] };
   const owner = await resolveInvocationOwner({
     head,
     rawArgv,
@@ -308,7 +298,7 @@ const runCompiledCli = async (
       context = {
         ...context,
         heldProjectApprovals,
-        ...(previews ? { reserveProjectApprovalPrompt: refuseRoutedPrompt } : {}),
+        ...(previews ? { projectApprovalPrompt: { allowed: false, dryRun: "routing" } } : {}),
       };
       return reviewProject();
     },
@@ -321,7 +311,7 @@ const runCompiledCli = async (
       })) === "handled",
   });
   const { heldProjectApprovals: _held, ...routedContext } = context;
-  context = { ...routedContext, reserveProjectApprovalPrompt };
+  context = { ...routedContext, projectApprovalPrompt: prompt };
   if (owner === "handled") return;
 
   const policy = ownerPolicy(owner);
@@ -413,7 +403,7 @@ const runCompiledCli = async (
   const selections: CliOutputSelection = suppressProtocolLogs
     ? { ...resolvedSelections, logLevel: "none" }
     : resolvedSelections;
-  promptEligible = projectApprovalPromptEligible(selections, tokens.argv);
+  if (!projectApprovalPromptEligible(selections, tokens.argv)) prompt.allowed = false;
   state.selections = selections;
 
   await withCliOutputSelections(
@@ -610,7 +600,8 @@ const runCompiledCli = async (
           return;
         }
         // A preview never asks for approval, in routing or in any later phase.
-        if (previewsLifecycle) context = { ...context, reserveProjectApprovalPrompt: refusePreviewApproval };
+        if (previewsLifecycle)
+          context = { ...context, projectApprovalPrompt: { allowed: false, dryRun: "preview" } };
         else await saveHeldApprovals();
 
         if (selections.jsonControl.mode === "list") {
@@ -899,8 +890,6 @@ const runCliInvocation = async (options: RunCliOptions): Promise<void> => {
     ...(options.discovery === undefined ? {} : { cwd: options.discovery.cwd }),
   };
   let context = supplied;
-  let exitCode = 0;
-  const writtenScopes = new Set<string>();
   const state: InvocationState = {};
   try {
     const entryConfig = options.hostProxy === undefined ? options.entryConfig : undefined;
@@ -910,13 +899,6 @@ const runCliInvocation = async (options: RunCliOptions): Promise<void> => {
       ...supplied,
       env,
       coldConfig,
-      setExitCode: (code) => {
-        exitCode = code;
-        supplied.setExitCode(code);
-      },
-      observeProjectApprovalWrite: ({ canonicalRoot, scope }) => {
-        writtenScopes.add(`${escapeDiagnosticText(canonicalRoot)} — ${escapeDiagnosticText(scope)}`);
-      },
     };
     if (options.hostProxy !== undefined) {
       context = { ...context, cwd: await hostProxyCallCwd(options.hostProxy) };
@@ -936,7 +918,6 @@ const runCliInvocation = async (options: RunCliOptions): Promise<void> => {
         }),
     );
   } catch (error) {
-    exitCode = 1;
     await renderInvocationFailure({
       error,
       context,
@@ -945,10 +926,5 @@ const runCliInvocation = async (options: RunCliOptions): Promise<void> => {
       failureOutput: state.failureOutput,
       selections: state.selections,
     });
-  } finally {
-    if (exitCode !== 0 && writtenScopes.size > 0) {
-      const scopes = [...writtenScopes].map((scope) => `  ${scope}`).join("\n");
-      context.io.writeStderr(`Lando saved these approval scopes before the command failed\n${scopes}\n`);
-    }
   }
 };

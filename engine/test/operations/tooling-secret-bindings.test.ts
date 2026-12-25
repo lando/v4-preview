@@ -43,6 +43,7 @@ import { approvedToolingFixture } from "../_support/project-tooling-approval.ts"
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
 
 const ROOT = mkdtempSync(join(tmpdir(), "lando-secret-bindings-"));
+const approved = approvedToolingFixture(ROOT);
 afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
 const SOURCE = { path: `${ROOT}/.lando.yml`, task: "deploy" };
 const SECRET_A = "secret value with two  spaces *";
@@ -150,7 +151,7 @@ const prepare = (
       ...(env === undefined ? {} : { env }),
     },
     sites: sitesUnder(loaded.sites, ["tooling", name]),
-  }).pipe(Effect.provide(layers(engine, redaction)), Effect.provide(approvedToolingFixture(ROOT)));
+  }).pipe(Effect.provide(layers(engine, redaction)), Effect.provide(approved));
   return Effect.runPromise(
     Effect.result(
       varOutput === undefined
@@ -283,7 +284,7 @@ test("an event cmd leaf receives its binding and its resolution registers redact
         invocations: prepared.success.invocations,
         requiresProvider: false,
         authorizeHost: prepared.success.authorizeHost,
-      }).pipe(Effect.provide(layers(hostEngine, redaction))),
+      }).pipe(Effect.provide(layers(hostEngine, redaction)), Effect.provide(approved)),
       (_, env) => {
         expect(env[binding?.[0] ?? ""]).toBe(SECRET_A);
         return { stdout: SECRET_A };

@@ -99,7 +99,7 @@ export interface BuiltInDispatchContext extends BuiltInExecutionContext {
     failure: ProjectedFailure,
     commandId: string,
     redactor?: Redactor,
-    invocation?: Pick<CliInvocationContext, "env" | "coldConfig">,
+    invocation?: Pick<CliInvocationContext, "env" | "coldConfig" | "io">,
     usage?: boolean,
     rendererMode?: RendererMode,
   ) => string;

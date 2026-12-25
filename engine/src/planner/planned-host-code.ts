@@ -1,4 +1,5 @@
-import type { InvocationProgram } from "@lando/landofile/compiled-sites";
+import { type InvocationProgram, compileShownSites } from "@lando/landofile/compiled-sites";
+import { provenanceOf } from "@lando/landofile/provenance";
 import { normalizeHostPlatform } from "@lando/paths";
 import type { LoadScopedLandofile, ValidationIssuePath, ValidationIssueSource } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
@@ -8,10 +9,13 @@ import { readAppDataIdentity } from "./data-identity.ts";
 import { eventHostChoiceIssues } from "./event-host-choices.ts";
 import {
   type ResolvedLandofile,
+  environmentSitesOf,
   invocationSitesOf,
   plannerServices,
   resolveLandofileForLint,
 } from "./event-set.ts";
+import { effectiveInvocationSites } from "./invocation-authority.ts";
+import { type ServiceCredsScope, loadedScopeContext } from "./landofile-scopes.ts";
 import type { PlannerIssue } from "./resolved-validation.ts";
 import { toolingIssueSource } from "./tooling-provenance.ts";
 
@@ -20,8 +24,21 @@ export interface HostCodeDocument {
   readonly value: Readonly<Record<string, unknown>>;
   /** Compiled expression sites that wait for a run. A document that could not be planned has none. */
   readonly sites: InvocationProgram;
+  /** From `compileShownSites`, so without a value from the user's environment: text only, never covered. */
+  readonly environmentSites: InvocationProgram;
   readonly originAt?: (path: ValidationIssuePath) => ValidationIssueSource | undefined;
 }
+
+/** The tooling and events of a project that could not be planned, as they were loaded. */
+export const loadedHostCode = (landofile: LoadScopedLandofile): HostCodeDocument => ({
+  value: landofile.document,
+  sites: [],
+  environmentSites: effectiveInvocationSites({
+    landofile: landofile.document,
+    taskNames: Object.keys(landofile.document.tooling ?? {}),
+    sites: compileShownSites(provenanceOf(landofile), loadedScopeContext(landofile), landofile.pendingSites),
+  }),
+});
 
 /**
  * A project's tooling and events as its plan holds them: planner-owned expressions evaluated, defaults
@@ -29,18 +46,19 @@ export interface HostCodeDocument {
  * approval or a finding must come from this document and not from the loaded one.
  */
 export const plannedHostCode = (
-  { toolingResolution, landofile }: Pick<ResolvedLandofile, "toolingResolution" | "landofile">,
+  resolution: ResolvedLandofile,
   sites: InvocationProgram,
 ): HostCodeDocument => ({
   sites,
+  environmentSites: environmentSitesOf(resolution),
   value: {
     // Every declared task is in `tasks` too, which is sorted; this keeps them in authored order.
-    tooling: { ...landofile.tooling, ...toolingResolution.tasks },
-    ...(landofile.events === undefined ? {} : { events: landofile.events }),
+    tooling: { ...resolution.landofile.tooling, ...resolution.toolingResolution.tasks },
+    ...(resolution.landofile.events === undefined ? {} : { events: resolution.landofile.events }),
   },
   originAt: ([section, name, ...rest]) =>
     section === "tooling" && typeof name === "string"
-      ? toolingIssueSource(toolingResolution.provenance, name, rest)
+      ? toolingIssueSource(resolution.toolingResolution.provenance, name, rest)
       : undefined,
 });
 
@@ -52,6 +70,8 @@ interface ResolvedHostCode {
   readonly document: HostCodeDocument;
   /** Event steps that Lando refuses to run, so nobody can approve them. */
   readonly refused: readonly PlannerIssue[];
+  /** The whole project as planning reads it, unless its content stops that. */
+  readonly planned?: { readonly landofile: LoadScopedLandofile; readonly services: ServiceCredsScope };
   readonly unresolved?: { readonly paths: readonly ValidationIssuePath[]; readonly reason: string };
 }
 
@@ -70,7 +90,7 @@ export const resolveHostCode = Effect.fnUntraced(function* (landofile: LoadScope
     services.pathsService?.platform ?? normalizeHostPlatform(),
   );
   const loaded = (messages: readonly string[]): ResolvedHostCode => ({
-    document: { value: landofile.document, sites: [] },
+    document: loadedHostCode(landofile),
     refused: [],
     unresolved: { paths: landofile.pendingSites.map(({ path }) => path), reason: sentences(messages) },
   });
@@ -99,16 +119,22 @@ export const resolveHostCode = Effect.fnUntraced(function* (landofile: LoadScope
   if (Result.isFailure(sites)) return loaded([sites.failure.message]);
   const document = plannedHostCode(resolution, sites.success);
   const refused = eventHostChoiceIssues(resolution, sites.success);
-  if (outcome._tag === "Resolved") return { document, refused } satisfies ResolvedHostCode;
+  const planned = {
+    landofile: { ...landofile, document: resolution.landofile, provenance: resolution.provenance },
+    services: resolution.serviceCredsScope,
+  };
+  if (outcome._tag === "Resolved") return { document, refused, planned } satisfies ResolvedHostCode;
   const known = new Set(resolution.services.map(({ name }) => name));
   const complete = Object.entries(resolution.landofile.services ?? {}).every(([name, service]) =>
     known.has(service.from ?? name),
   );
-  if (complete && resolution.blocked === undefined) return { document, refused } satisfies ResolvedHostCode;
+  if (complete && resolution.blocked === undefined)
+    return { document, refused, planned } satisfies ResolvedHostCode;
   const causes = [...resolution.unavailable.values()].flat();
   return {
     document,
     refused,
+    planned,
     unresolved: {
       paths: resolution.blocked ?? [],
       reason: sentences((causes.length > 0 ? causes : outcome.issues).map(({ message }) => message)),

@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink, unlink, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HostFileScope } from "@lando/data-mover/host-file";
-import { sitesUnder } from "@lando/landofile/compiled-sites";
+import { writeApproval } from "@lando/landofile/approval-text";
 import { loadLandofileFile } from "@lando/landofile/service";
 import { HostApprovalRequiredError } from "@lando/sdk/errors";
 import { StateStore } from "@lando/sdk/services";
@@ -12,11 +12,10 @@ import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect, Result } from "effect";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
 import { withHostStepApproval } from "../../src/operations/event-host-admission.ts";
-import { invocationAuthorityForPlan } from "../../src/planner/invocation-authority.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
-import { projectEventApprovalLayer, requireProjectEvent } from "../../src/project-approval/events.ts";
+import { ProjectApprovals, projectApprovalLayer } from "../../src/project-approval/authorize.ts";
 import { admitProjectHostCode } from "../../src/project-approval/host-code.ts";
-import { HostApprovals } from "../../src/project-approval/store.ts";
+import { HOST_APPROVAL_VERSION, HostApprovals } from "../../src/project-approval/store.ts";
 import type { ResolvedToolingCommandStepLeaf } from "../../src/tooling/step-runner.ts";
 import { planApp } from "../plan-app.ts";
 
@@ -72,10 +71,10 @@ const approvals = () => {
             providerCapabilities: TestRuntimeProvider.capabilities,
           },
           PluginRegistryLayer.layer,
-        );
-        const authorize = yield* requireProjectEvent;
+          // Planning asks too. This is about the step, which looks again when it starts.
+        ).pipe(Effect.provideService(ProjectApprovals, undefined));
         const step = plan.events?.["post-start"]?.[0]?.step;
-        if (authorize === undefined || step === undefined || typeof step === "string" || !("command" in step))
+        if (step === undefined || typeof step === "string" || !("command" in step))
           return yield* Effect.die("missing event step");
         return yield* withHostStepApproval(
           plan,
@@ -91,24 +90,10 @@ const approvals = () => {
             args: "args" in step ? (step.args ?? {}) : {},
             raw: [],
           },
-          (index, reached) =>
-            authorize({
-              appRoot: project,
-              file: landofile,
-              event: "post-start",
-              index,
-              step,
-              sites: sitesUnder(invocationAuthorityForPlan(plan)?.sites ?? [], [
-                "events",
-                "post-start",
-                index,
-              ]),
-              ...(reached === undefined ? {} : { reached }),
-            }),
           run,
         ).pipe(Effect.result);
       }).pipe(
-        Effect.provide(projectEventApprovalLayer()),
+        Effect.provide(projectApprovalLayer()),
         Effect.provide(PluginRegistryLayer.layer),
         Effect.provideService(StateStore, store),
       ),
@@ -116,15 +101,23 @@ const approvals = () => {
   return {
     scopes: () =>
       Effect.runPromise(
-        store.open({ root: "userConf", key: "host-approvals.json", version: 1, schema: HostApprovals }).pipe(
-          Effect.flatMap((bucket) => bucket.get),
-          Effect.map((stored) => (stored ?? []).map(({ scope }) => scope)),
-        ),
+        store
+          .open({
+            root: "userConf",
+            key: "host-approvals.json",
+            version: HOST_APPROVAL_VERSION,
+            schema: HostApprovals,
+          })
+          .pipe(
+            Effect.flatMap((bucket) => bucket.get),
+            Effect.map((stored) => (stored ?? []).map(({ scope }) => scope)),
+          ),
       ),
     trust: () =>
       Effect.runPromise(
         loadLandofileFile(landofile).pipe(
           Effect.flatMap(admitProjectHostCode),
+          Effect.map((items) => items.map((item) => writeApproval(item))),
           Effect.provide(PluginRegistryLayer.layer),
           Effect.provideService(StateStore, store),
         ),
@@ -154,7 +147,7 @@ describe("event steps that name a file", () => {
       expect.objectContaining({
         kind: "event-command",
         path: ["events", "post-start", 0],
-        detail: `${file} is outside the project`,
+        detail: expect.arrayContaining([expect.stringContaining(`${file} is outside the project`)]),
       }),
     ]);
     await trust();
@@ -169,13 +162,17 @@ describe("event steps that name a file", () => {
       const { trust, start } = approvals();
       const detail = (target: string) =>
         `dumps/shop.sql leads to ${join(temp, "elsewhere", target)}, outside the project`;
-      expect(refusal(await start())).toEqual([expect.objectContaining({ detail: detail("one.sql") })]);
+      expect(refusal(await start())).toEqual([
+        expect.objectContaining({
+          detail: expect.arrayContaining([expect.stringContaining(detail("one.sql"))]),
+        }),
+      ]);
       expect(await listed()).toEqual([
         expect.objectContaining({
           severity: "info",
           reason: "event-command",
           path: ["events", "post-start", 0],
-          message: expect.stringContaining(detail("one.sql")),
+          detail: expect.arrayContaining([expect.stringContaining(detail("one.sql"))]),
         }),
       ]);
       await trust();
@@ -185,7 +182,11 @@ describe("event steps that name a file", () => {
 
       await unlink(join(project, "dumps/shop.sql"));
       await symlink(join(temp, "elsewhere/two.sql"), join(project, "dumps/shop.sql"));
-      expect(refusal(await start())).toEqual([expect.objectContaining({ detail: detail("two.sql") })]);
+      expect(refusal(await start())).toEqual([
+        expect.objectContaining({
+          detail: expect.arrayContaining([expect.stringContaining(detail("two.sql"))]),
+        }),
+      ]);
     },
   );
 
@@ -197,7 +198,7 @@ describe("event steps that name a file", () => {
     expect(refusal(await start())).toHaveLength(1);
     expect(await listed()).toHaveLength(1);
     const target = join(temp, "elsewhere/one.sql");
-    expect(await trust()).toMatchObject({ outsideFiles: [{ leadsTo: { kind: "file", target } }] });
+    expect(await trust()).toMatchObject([{ outside: [{ leadsTo: { kind: "path", target } }] }]);
     expect(await start()).toEqual(Result.succeed({ root: project, approved: target }));
 
     await unlink(join(project, "dumps/shop.sql"));
@@ -230,7 +231,11 @@ describe("event steps that name a file", () => {
     await writeFile(landofile, `${base}events:\n  post-start:\n${importStep("shared/new.sql", "db:export")}`);
     expect(refusal(await approvals().start())).toEqual([
       expect.objectContaining({
-        detail: `shared/new.sql leads to ${join(temp, "elsewhere/new.sql")}, outside the project`,
+        detail: expect.arrayContaining([
+          expect.stringContaining(
+            `shared/new.sql leads to ${join(temp, "elsewhere/new.sql")}, outside the project`,
+          ),
+        ]),
       }),
     ]);
   });
@@ -241,7 +246,11 @@ describe("event steps that name a file", () => {
     await writeFile(landofile, `${base}events:\n  post-start:\n${importStep("dumps/shop.sql")}`);
     const { trust, start } = approvals();
     expect(refusal(await start())).toEqual([
-      expect.objectContaining({ detail: `dumps/shop.sql is a link to ${target}, which does not exist` }),
+      expect.objectContaining({
+        detail: expect.arrayContaining([
+          expect.stringContaining(`dumps/shop.sql is a link to ${target}, which does not exist`),
+        ]),
+      }),
     ]);
     await trust();
     expect(await start()).toEqual(Result.succeed({ root: project }));
@@ -266,25 +275,20 @@ ${importStep("dumps/shop.sql")}${importStep("dumps/inside.sql")}${importStep(dir
   pre-stop:
 ${importStep("dumps/dangling.sql", "db:export")}${importStep("dumps/loop.sql")}`,
     );
-    const at = (event: string, index: number) => ({ file: landofile, path: ["events", event, index] });
-    expect(await approvals().trust()).toEqual({
-      files: [landofile],
-      outsideFiles: [
-        {
-          step: at("post-start", 0),
-          path: "dumps/shop.sql",
-          leadsTo: { kind: "file", target: join(temp, "elsewhere/one.sql") },
-        },
-        { step: at("post-start", 2), path: direct, leadsTo: { kind: "file", target: direct } },
-        { step: at("post-start", 3), path: "dumps/{{ item }}.sql", leadsTo: { kind: "decided-at-run" } },
-        {
-          step: at("pre-stop", 0),
-          path: "dumps/dangling.sql",
-          leadsTo: { kind: "dangling", target: missing },
-        },
-        { step: at("pre-stop", 1), path: "dumps/loop.sql", leadsTo: { kind: "unreadable" } },
+    const reached = (await approvals().trust()).map(({ path, outside }) => [path, outside]);
+    expect(reached).toEqual([
+      [
+        ["events", "post-start", 0],
+        [{ path: "dumps/shop.sql", leadsTo: { kind: "path", target: join(temp, "elsewhere/one.sql") } }],
       ],
-    });
+      [["events", "post-start", 2], [{ path: direct, leadsTo: { kind: "path", target: direct } }]],
+      [["events", "post-start", 3], [{ path: "dumps/{{ item }}.sql", leadsTo: { kind: "decided-at-run" } }]],
+      [
+        ["events", "pre-stop", 0],
+        [{ path: "dumps/dangling.sql", leadsTo: { kind: "dangling", target: missing } }],
+      ],
+      [["events", "pre-stop", 1], [{ path: "dumps/loop.sql", leadsTo: { kind: "unreadable" } }]],
+    ]);
   });
 
   test.each([
@@ -320,15 +324,19 @@ describe("event steps that name an app folder", () => {
       await writeFile(landofile, folderStep(command, flag, "source"));
       const { trust, start, flags } = approvals();
       const detail = `source is a link to ${one}, which does not exist`;
-      expect(refusal(await start())).toEqual([expect.objectContaining({ detail })]);
-      expect(await listed()).toEqual([expect.objectContaining({ message: expect.stringContaining(detail) })]);
-      expect(await trust()).toMatchObject({
-        outsideFiles: [{ path: "source", leadsTo: { kind: "dangling", target: one } }],
-      });
+      expect(refusal(await start())).toEqual([
+        expect.objectContaining({ detail: expect.arrayContaining([expect.stringContaining(detail)]) }),
+      ]);
+      expect(await listed()).toEqual([
+        expect.objectContaining({ detail: expect.arrayContaining([expect.stringContaining(detail)]) }),
+      ]);
+      expect(await trust()).toMatchObject([
+        { outside: [{ path: "source", leadsTo: { kind: "dangling", target: one } }] },
+      ]);
       expect(await flags()).toEqual(Result.succeed({ [flag]: one }));
       await relink("source", two);
       expect(refusal(await flags())).toEqual([
-        expect.objectContaining({ detail: expect.stringContaining(two) }),
+        expect.objectContaining({ detail: expect.arrayContaining([expect.stringContaining(two)]) }),
       ]);
     },
   );
@@ -337,7 +345,9 @@ describe("event steps that name an app folder", () => {
     await relink("source", join(project, "dumps"));
     await writeFile(landofile, folderStep("db:seed", "from-path", "source"));
     const { trust, flags } = approvals();
-    expect(await trust()).toMatchObject({ outsideFiles: [] });
+    const approved = await trust();
+    expect(approved).toMatchObject([{ detail: expect.arrayContaining([expect.stringContaining("source")]) }]);
+    expect(approved[0]).not.toHaveProperty("outside");
     expect(await flags()).toEqual(Result.succeed({ "from-path": join(project, "dumps") }));
     await relink("source", project);
     expect(refusal(await flags())).toHaveLength(1);
@@ -347,7 +357,7 @@ describe("event steps that name an app folder", () => {
     const loop = "      for: [elsewhere]\n";
     await writeFile(landofile, folderStep("db:seed", "from-path", join(temp, "{{ item }}"), loop));
     const direct = approvals();
-    expect(await direct.trust()).toMatchObject({ outsideFiles: [{ leadsTo: { kind: "decided-at-run" } }] });
+    expect(await direct.trust()).toMatchObject([{ outside: [{ leadsTo: { kind: "decided-at-run" } }] }]);
     expect(await direct.flags()).toEqual(Result.succeed({ "from-path": join(temp, "elsewhere") }));
 
     await relink("elsewhere", join(temp, "elsewhere"));
@@ -378,7 +388,7 @@ describe("event steps that name an app folder", () => {
     await relink("loop", "loop");
     await writeFile(landofile, folderStep("app:destroy", "root", "loop"));
     const { trust, flags } = approvals();
-    expect(await trust()).toMatchObject({ outsideFiles: [{ leadsTo: { kind: "unreadable" } }] });
+    expect(await trust()).toMatchObject([{ outside: [{ leadsTo: { kind: "unreadable" } }] }]);
     expect(await flags()).toMatchObject({
       failure: {
         _tag: "ToolingCompileError",
@@ -416,7 +426,7 @@ events:
     await trust();
     const paths = (await listed()).map(({ path }) => path);
     expect(
-      paths.map((path) => (path[0] === "events" ? ["event", ...path.slice(1)] : path.slice(0, 2)).join(":")),
+      paths.map((path) => (path[0] === "events" ? ["event", path[1]] : path.slice(0, 2)).join(":")),
     ).toEqual(await scopes());
     expect(paths).toEqual(
       expect.arrayContaining([
