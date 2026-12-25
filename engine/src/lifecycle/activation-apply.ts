@@ -1,6 +1,12 @@
 import { mergeAppliedPlan } from "@lando/container-runtime/plan";
 import { mapFailures } from "@lando/sdk/command-result";
-import type { AppPlan, AppPlanBase, ServiceName, VolumeCreationFact } from "@lando/sdk/schema";
+import {
+  type AppPlan,
+  type AppPlanBase,
+  type ServiceName,
+  type VolumeCreationFact,
+  planAppIdentity,
+} from "@lando/sdk/schema";
 import {
   EnvironmentValueResolver,
   type EnvironmentValueResolverSession,
@@ -17,6 +23,7 @@ import { publishProviderAdvisories } from "../providers/provider-advisories.ts";
 import { buildAppKind } from "../services/build-app-kind.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { type ActivationCredentialWorker, makeActivationCredentialWorker } from "./activation-credentials.ts";
+import { takeUnreportedCreations } from "./created-volumes.ts";
 import { HostMountPoints, prepareHostMountPoints } from "./host-mount-points.ts";
 import { finishInterruptedRestores } from "./interrupted-restores.ts";
 import { recreatedVolumeWarnings } from "./recreated-volumes.ts";
@@ -187,8 +194,14 @@ export const applyActivation = Effect.fn("Activation.apply")(
         });
         const result = yield* coordinated;
         const baseline = request.volumeBaseline ?? request.previousPlan;
-        const facts = result.createdVolumes ?? [];
-        if (baseline !== undefined && facts.length > 0) {
+        if (baseline !== undefined) {
+          const taken = yield* takeUnreportedCreations(planAppIdentity(plan).appRoot);
+          const facts = [
+            ...taken,
+            ...(result.createdVolumes ?? []).filter(
+              (fact) => !taken.some(({ generation }) => generation === fact.generation),
+            ),
+          ];
           yield* publishCommandWarnings(
             recreatedVolumeWarnings({ facts, baseline, engine: request.provider.engineIdentity }),
           );

@@ -70,7 +70,7 @@ const listenerText = (authority: ListenerAuthority): string => {
     case "launcher":
       return `your command must pass \`${authority.setting}\``;
     case "image":
-      return `your image must set \`${authority.setting}\`${authority.file === undefined ? "" : ` in ${authority.file}`}`;
+      return `your configuration must set \`${authority.setting}\`${authority.file === undefined ? "" : ` in ${authority.file}`}`;
     default: {
       const unreachable: never = authority;
       return unreachable;

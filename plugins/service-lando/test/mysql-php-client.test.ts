@@ -86,6 +86,41 @@ describe("MySQL PHP client selection", () => {
     });
   });
 
+  test.each([
+    ["mysql:8.0.36", "8.0"],
+    ["docker.io/library/mysql:8.4.3-oraclelinux9", "8.4"],
+  ])("Given the official image %s, when planning, then PHP gets the %s client", async (image, version) => {
+    const plan = await planMysqlApp({
+      [ServiceName.make("app")]: { type: "php:8.3" },
+      [ServiceName.make("db")]: { type: "mysql", image },
+    });
+    const app = plan.services[ServiceName.make("app")];
+    if (app === undefined) throw new Error("PHP app service missing");
+    const clients = buildStepsFor(app.extensions).filter(
+      (step) => step.id === "service-lando.php:db-client:mysql",
+    );
+    expect(clients).toMatchObject([{ buildKeyInputs: { dbClient: { family: "mysql", version } } }]);
+  });
+
+  test("Given an official MySQL image with no matching client, when planning, then the message names its version", async () => {
+    const planned = planMysqlApp({
+      [ServiceName.make("app")]: { type: "php:8.3" },
+      [ServiceName.make("db")]: { type: "mysql", image: "mysql:5.7.44" },
+    });
+
+    await expect(planned).rejects.toMatchObject({
+      _tag: "LandofileValidationError",
+      issues: [
+        {
+          path: ["services", "app", "dbClient"],
+          message: 'Automatic client selection on app failed for database service "db" running MySQL 5.7.',
+          suggestion:
+            "Set dbClient: false on the PHP service or check compatibility before choosing one of mysql:8.0, mysql:8.4, mysql:9.7.",
+        },
+      ],
+    });
+  });
+
   test("Given mixed MySQL series, when planning, then each automatic PHP service is told which clients to choose from", async () => {
     const planned = planMysqlApp({
       [ServiceName.make("app")]: { type: "php:8.3" },

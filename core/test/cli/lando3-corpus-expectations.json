@@ -1203,7 +1203,7 @@
         {
           "message": "A Compose service requires an image or build artifact.",
           "path": ["services", "node", "type"],
-          "rule": "landofile.validation"
+          "rule": "landofile.service"
         }
       ]
     },
@@ -3937,7 +3937,7 @@
         {
           "message": "A Compose service requires an image or build artifact.",
           "path": ["services", "node", "type"],
-          "rule": "landofile.validation"
+          "rule": "landofile.service"
         }
       ]
     },

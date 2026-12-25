@@ -114,6 +114,23 @@ recursion checks.
     </Step>
   </Scenario>
 
+  <Scenario id="ephemeral-steps-first-start" layer="e2e" timeout={300000} platforms={["linux"]} render={false} reason="Regression for #4139: the first start or restart of an app keeps the volumes its ephemeral pre-start step created">
+    <Step name="first-start">
+      <UseFixture name="events-ephemeral-first-start" />
+      <Verify command={`lando start --format=json --jq '[.warnings[]? | .code] | join(",")'`} expect={{ stdout: "\n" }} />
+      <Verify command="lando exec web -- sh -c 'cat ~/from-step /data/from-step'" expect={{ stdout: "from-step\nfrom-step\n" }} />
+    </Step>
+    <Step name="first-restart-after-destroy">
+      <Run command="lando destroy -y --volumes" />
+      <Run command="lando restart --format=json" />
+      <Verify command="lando exec web -- sh -c 'cat ~/from-step /data/from-step'" expect={{ stdout: "from-step\nfrom-step\n" }} />
+    </Step>
+    <Step name="cleanup-first-start">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
   <Scenario id="stopped-service-teardown-steps" render={false} reason="A teardown step whose service is down is skipped with a warning">
     <Step name="stop-twice">
       <UseFixture name="events-stopped-service" />

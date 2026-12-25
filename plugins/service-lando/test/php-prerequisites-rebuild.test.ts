@@ -173,7 +173,7 @@ const servicePlan = (): ServicePlan =>
             phase: "build",
             command: "true",
             user: "root",
-            buildKeyInputs: phpPrerequisitesBuildKeyInputs(),
+            buildKeyInputs: phpPrerequisitesBuildKeyInputs("8.2"),
           },
         ],
       },

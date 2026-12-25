@@ -937,6 +937,33 @@ test("keeps retrying an unanswered database past one retry window until it answe
   expect(value.attempts).toEqual([undefined, undefined]);
 });
 
+test("gives up at once on a database that exited and has no restart policy to bring it back", async () => {
+  const { gated, warnings, calls } = activation("mysql", { inspectExited: () => true });
+  const { value, elapsedMs } = await Effect.runPromise(settleUnderTestClock(gated()));
+
+  expect(elapsedMs).toBeLessThan(5_000);
+  expect(calls.exec).toBe(0);
+  expect(taggedErrorJson(value.attempts[0])).toMatchObject({
+    _tag: "ServiceStartError",
+    details: { reason: "not-running", mutation: "none" },
+  });
+  expect(await Effect.runPromise(warnings.list)).toContainEqual(
+    expect.objectContaining({
+      code: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED",
+      context: expect.objectContaining({ reason: "not-running", mutation: "none" }),
+    }),
+  );
+});
+
+test("waits for a database that exited while its restart policy brings it back", async () => {
+  let looks = 0;
+  const { gated } = activation("postgres", { inspectExited: () => looks++ < 20, restart: "always" });
+  const { value } = await Effect.runPromise(settleUnderTestClock(gated()));
+
+  expect(looks).toBeGreaterThan(20);
+  expect(value.attempts).toEqual([undefined, undefined]);
+});
+
 test("reports readiness advice when SQL Server never accepts a login in time", async () => {
   const { gated, warnings, db } = activation("mssql");
   let tries = 0;
