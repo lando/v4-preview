@@ -6,11 +6,11 @@ import type { ProviderErrorContext } from "./engine-api.ts";
 
 /** Prefer the retained redactor; otherwise use ctx.env, never process.env. */
 export const redactorFor = (ctx: ProviderErrorContext): Redactor =>
-  ctx.redactor ?? createStandaloneRedactor("secrets", { sourceEnv: ctx.env });
+  ctx.redactor ?? createStandaloneRedactor("secrets", { hostEnv: ctx.env });
 
 /** Host-boundary standalone secrets redactor from an explicit env snapshot. Never reads process.env. */
 export const standaloneSecretsRedactor = (
-  sourceEnv: Readonly<Record<string, string | undefined>>,
+  hostEnv: Readonly<Record<string, string | undefined>>,
   options?: {
     readonly authoritativeTokens?: Iterable<string>;
     readonly redactionTokens?: Iterable<string>;
@@ -18,7 +18,7 @@ export const standaloneSecretsRedactor = (
   },
 ): Redactor =>
   createStandaloneRedactor("secrets", {
-    sourceEnv,
+    hostEnv,
     ...(options?.authoritativeTokens === undefined
       ? {}
       : { authoritativeTokens: options.authoritativeTokens }),
@@ -28,7 +28,7 @@ export const standaloneSecretsRedactor = (
 
 export const runtimeDiagnosticContext = Effect.fnUntraced(function* (ctx: ProviderErrorContext) {
   const service = yield* Effect.serviceOption(RedactionService);
-  const options = { sourceEnv: ctx.env };
+  const options = { hostEnv: ctx.env };
   const redactor = Option.isSome(service)
     ? yield* service.value.forProfile("secrets", options)
     : redactorFor(ctx);

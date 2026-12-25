@@ -1,16 +1,21 @@
-import type { ConfigResult } from "@lando/engine/operations/config";
+import { type ConfigResult, ConfigResultSchema } from "@lando/engine/operations/config";
 import { isPlainRecord } from "@lando/sdk/landofile";
+import { GlobalConfigView } from "@lando/sdk/schema";
 import { type UiKvItem, uiCode, uiDocument, uiKv, uiText } from "@lando/sdk/ui";
 import { TELEMETRY_RETENTION_POLICY_DOC } from "@lando/telemetry/policy";
-import {
-  type RenderContext,
-  type UiDocumentResult,
-  renderDocumentOrText,
-  uiDocumentResult,
-} from "../renderer-boundary";
+import { Schema } from "effect";
+import { type RenderContext, uiDocumentResult } from "../renderer-boundary";
 import { presentConfigKeyDescription } from "./config-key-render";
+import { configRedactionTokens, maskSelectionByName } from "./config-redaction";
+import {
+  type ConfigPresentation,
+  presentConfigValue,
+  renderConfigPresentation,
+  resultDocument,
+  resultUiDocument,
+} from "./config-text";
 import { presentConfigWriteResult } from "./config-write-render";
-import { formatConfigValueYaml, pruneConfigValue } from "./config-yaml";
+import { formatConfigValueYaml, panelRedactor, pruneConfigValue } from "./config-yaml";
 import { countLabel } from "./panel-counts";
 
 const flattenTableEntries = (value: Record<string, unknown>): ReadonlyArray<readonly [string, string]> => {
@@ -52,41 +57,53 @@ const countConfigEntries = (value: Record<string, unknown>): number => {
   return count;
 };
 
+/** The value a view shows, read from an encoded result. */
+const viewedConfig = (result: unknown): unknown =>
+  isPlainRecord(result) ? (result.value ?? result.raw ?? result.config ?? {}) : undefined;
+
 const presentConfigView = (
   title: string,
   value: unknown,
   sourceLabel: "raw" | "resolved",
-): UiDocumentResult | string => {
-  if (value === null || value === undefined || typeof value !== "object" || Array.isArray(value)) {
+  schema: Schema.Top,
+  redact: NonNullable<RenderContext["redact"]>,
+): ConfigPresentation => {
+  if (value === null || value === undefined || typeof value !== "object")
     return value === undefined ? "" : String(value);
-  }
+  const table = resultDocument((result) => formatTable(viewedConfig(result)));
+  if (Array.isArray(value)) return table;
   const pruned = pruneConfigValue(value);
   const record = isPlainRecord(pruned) ? pruned : (value as Record<string, unknown>);
   const count = isPlainRecord(pruned) ? countConfigEntries(pruned) : Object.keys(record).length;
-  return uiDocumentResult(
+  return resultUiDocument(
     uiDocument({
       title,
       tone: "info",
       blocks: [
         count === 0
           ? uiText("No config entries.", { dim: true })
-          : uiCode(formatConfigValueYaml(record), { language: "yaml" }),
+          : uiCode(formatConfigValueYaml(record, schema, redact), { language: "yaml" }),
       ],
       footer: count === 0 ? sourceLabel : `${countLabel(count, "setting")} · ${sourceLabel}`,
     }),
-    () => formatTable(value),
+    table,
   );
 };
 
-export const presentConfigResult = (result: ConfigResult): UiDocumentResult | string => {
+export const presentConfigResult = (
+  result: ConfigResult,
+  redact: NonNullable<RenderContext["redact"]>,
+): ConfigPresentation => {
   if (result.subcommand === "describe") return presentConfigKeyDescription(result, "config.yml");
   if (result.subcommand === "get" || (result.subcommand === "view" && result.key !== undefined))
-    return formatTable(result.value);
+    return presentConfigValue(result.value, formatTable);
   if ("config" in result || "raw" in result) {
     return presentConfigView(
       "Lando config",
       result.raw ?? result.config,
       result.raw !== undefined ? "raw" : "resolved",
+      result.raw !== undefined ? Schema.Unknown : GlobalConfigView,
+      redact,
     );
   }
   const writeResult = presentConfigWriteResult({
@@ -128,8 +145,16 @@ export const presentConfigResult = (result: ConfigResult): UiDocumentResult | st
     );
   }
   const target = result.value !== undefined ? result.value : (result.raw ?? result.config ?? {});
-  return presentConfigView("Lando config", target, "resolved");
+  return presentConfigView("Lando config", target, "resolved", Schema.Unknown, redact);
 };
 
-export const renderConfigResult = (result: ConfigResult, ctx?: RenderContext): string =>
-  renderDocumentOrText(presentConfigResult(result), ctx);
+export const renderConfigResult = (result: ConfigResult, ctx?: RenderContext): string => {
+  const masked = maskSelectionByName(result);
+  return renderConfigPresentation(
+    presentConfigResult(masked, panelRedactor(ctx)),
+    ConfigResultSchema,
+    masked,
+    ctx,
+    configRedactionTokens(result),
+  );
+};
