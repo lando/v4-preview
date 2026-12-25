@@ -6,6 +6,7 @@ import { COMMAND_SUPERVISION_EXTENSION_KEY } from "@lando/container-runtime/comm
 import { createConfigFingerprint } from "@lando/container-runtime/create-fingerprint";
 import { libpodLifecycleDialect } from "@lando/container-runtime/dialect";
 import { describeServiceCreate } from "@lando/container-runtime/service-create-description";
+import { serviceCreateLabels } from "@lando/container-runtime/service-create-labels";
 import {
   type AppPlanBase,
   DEPENDENCY_ENVIRONMENT_EXTENSION_KEY,
@@ -534,3 +535,29 @@ test.skipIf(!hostIsUsable)(
     );
   },
 );
+
+test("every container Lando derives from a service says which variables a secret supplies", async () => {
+  const app = await Effect.runPromise(
+    plan(
+      {
+        web: {
+          type: "python:3.12",
+          environment: { SALUTE: "${secret:DBPASS}" },
+          build: { prepare: "true" },
+          schedule: [{ name: "tick", every: "@hourly", run: "true" }],
+        },
+      },
+      { ...TestRuntimeProvider.capabilities, artifactBuild: true },
+    ),
+  );
+  const labeled = Object.values(app.services).map((service) => [
+    service.name,
+    serviceCreateLabels(app, service).planned["dev.lando.redacted-env"],
+  ]);
+  expect(Object.fromEntries(labeled)).toEqual({
+    web: '["SALUTE"]',
+    "web-schedule": '["SALUTE"]',
+    "web-prepare": '["SALUTE"]',
+    "python-env": '["SALUTE"]',
+  });
+});

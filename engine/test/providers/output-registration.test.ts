@@ -30,12 +30,13 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
-import { Effect, Layer, Redacted, Schema, type Scope, Stream } from "effect";
+import { Effect, Layer, Schema, type Scope, Stream } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { providerMemberPolicy } from "../../src/providers/output-policy.ts";
 import { makeRuntimeProviderRegistry } from "../../src/providers/registry.ts";
 import { makeTestDownloader } from "../../src/testing/downloader.ts";
+import { containerHolding } from "../../src/testing/output-provider.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 
 const plan = makeAppPlanFixture({
@@ -171,10 +172,10 @@ test.each(Object.entries(calls))("%s registers before its first output", async (
   };
   const provider: RuntimeProviderShape = {
     ...outputProvider(emit),
-    readAppEnvironment: () =>
+    readContainerSecrets: () =>
       Effect.sync(() => {
         reads++;
-        return [{ value: Redacted.make(canary) }];
+        return containerHolding([canary]);
       }),
   };
   await Effect.runPromise(
@@ -189,8 +190,8 @@ test.each(Object.entries(calls))("%s registers before its first output", async (
 });
 
 test.each(Object.entries(calls))(
-  "%s fails closed on read failure with no output",
-  async (_member, invoke) => {
+  "%s shows a container's output only after reading it, and a helper's own without",
+  async (member, invoke) => {
     let outputs = 0;
     const emit = () => {
       outputs++;
@@ -198,14 +199,14 @@ test.each(Object.entries(calls))(
     };
     const provider: RuntimeProviderShape = {
       ...outputProvider(emit),
-      readAppEnvironment: () =>
+      readContainerSecrets: () =>
         Effect.fail(
           new ProviderUnavailableError({
             providerId: "test",
-            operation: "readAppEnvironment",
+            operation: "readContainerSecrets",
             message: "Read denied",
             remediation:
-              "Install or start the `test` provider and confirm it can perform `readAppEnvironment`.",
+              "Install or start the `test` provider and confirm it can perform `readContainerSecrets`.",
           }),
         ),
     };
@@ -218,11 +219,17 @@ test.each(Object.entries(calls))(
         ),
       ).pipe(Effect.provide(registryLayer(provider))),
     );
-    expect(result).toMatchObject({
-      _tag: "Failure",
-      failure: { _tag: "ProviderUnavailableError", operation: "readAppEnvironment" },
-    });
-    expect(outputs).toBe(0);
+    // Helpers print what they are given, which is registered where it is resolved.
+    const helper = member === "run" || member === "runStream";
+    expect(result).toMatchObject(
+      helper
+        ? { _tag: "Success" }
+        : {
+            _tag: "Failure",
+            failure: { _tag: "ProviderUnavailableError", operation: "readContainerSecrets" },
+          },
+    );
+    expect(outputs).toBe(helper ? 1 : 0);
   },
 );
 
@@ -242,7 +249,7 @@ test("output registration retains readable plan secrets beside unrelated protect
         registryLayer(
           {
             ...outputProvider(() => redactor.redactString(canary)),
-            readAppEnvironment: () => Effect.succeed([]),
+            readContainerSecrets: () => Effect.succeed([]),
           },
           redaction,
           [appliedPlanRecord(recorded)],
@@ -263,7 +270,10 @@ test("buildArtifact registers the spec's app and plan before building", async ()
     id: AppId.make("output-boundary-spec"),
     slug: "output-boundary-spec",
     services: {
-      [baseService.name]: makeServicePlanFixture({ ...baseService, environment: { DB_PASSWORD: canary } }),
+      [baseService.name]: makeServicePlanFixture({
+        ...baseService,
+        environment: { DB_PASSWORD: canary, STORED: { _tag: "SecretRef", reference: "STORED" } },
+      }),
     },
     primaryService: plan.primaryService,
   });
@@ -274,7 +284,7 @@ test("buildArtifact registers the spec's app and plan before building", async ()
   const observations: string[] = [];
   const buildProvider: RuntimeProviderShape = {
     ...TestRuntimeProvider,
-    readAppEnvironment: (selector) =>
+    readContainerSecrets: (selector) =>
       Effect.sync(() => {
         order.push("register");
         apps.push(String(selector.app));
@@ -318,7 +328,7 @@ test("metadata and lifecycle members never read app environment", async () => {
   let reads = 0;
   const provider = {
     ...TestRuntimeProvider,
-    readAppEnvironment: () =>
+    readContainerSecrets: () =>
       Effect.sync(() => {
         reads++;
         return [];
