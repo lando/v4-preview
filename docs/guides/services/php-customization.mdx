@@ -85,7 +85,9 @@ Set services.app.dbClient to mysql:8.4 or mysql:8.0, or false to install no clie
 
 Pick the series of the database your PHP code or scripts reach through the command-line client, or `false` if they don't use one. This choice doesn't affect PHP's own database extensions. When several PHP services use `dbClient: auto`, each one gets its own finding.
 
-If you pin an official image such as `image: mysql:8.0.36`, Lando reads the series from the tag. It can't tell which MySQL version a custom image or a tag without a version, such as `mysql:lts`, runs, so `dbClient: auto` stops there too. Set the version you know the image runs, such as `dbClient: "mysql:8.4"`.
+If you pin an official image such as `image: mysql:8.0.36`, Lando reads the series from the tag. An official MySQL tag that doesn't name a series, such as `mysql:9` or `mysql:lts`, can move to a new one, so `dbClient: auto` stops there too. A digest or a custom image doesn't say which version it runs, so Lando uses the version in `type:`, such as `type: mysql:8.4`. With `type: mysql` and no version, `dbClient: auto` stops. Set the version you know the image runs, such as `dbClient: "mysql:8.4"`.
+
+MariaDB never stops for an unknown version, because its client works across server versions. When the image tag names no series, Lando installs the client for the version in `type:`, or its default MariaDB client.
 
 ```yaml
 services:
@@ -255,6 +257,18 @@ services:
 ```
 
 The file sorts the same way as a mounted one: after the baseline, before `ini:`.
+
+To keep a short ini file in the Landofile instead, replace `file:` with `content:`:
+
+```yaml
+configs:
+  phpini:
+    content: |
+      memory_limit = 1G
+      max_execution_time = 120
+```
+
+See [Write a small file in the Landofile](../config/compose-service-block.mdx#write-a-small-file-in-the-landofile) for when to use each.
 
 Changing the source file busts the app-plan cache. Run `lando start` to
 refresh the plan and apply the updated `mode:` copy. A mode-less grant binds

@@ -16,6 +16,7 @@ import {
   landoAuthoredNetworkName,
 } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
+import { secretDefinitionIssues } from "./authored-secret-files.ts";
 import { dnsNameIssues } from "./dns-name-validation.ts";
 import { pathIsBlocked } from "./landofile-scopes.ts";
 import { appNetworkName } from "./naming.ts";
@@ -105,6 +106,9 @@ export const validateResolvedLandofile = (input: {
     }
     return normalized;
   };
+  for (const { path, message, suggestion } of secretDefinitionIssues(landofile.secrets))
+    if (!isBlocked(path) && !isDeferredAncestor(path))
+      issues.push({ rule: "landofile.secret", path, message, suggestion });
   const nativeSlug = input.nativeSlug ?? input.appSlug;
   const bridgeName = nativeSlug === undefined ? undefined : appNetworkName(nativeSlug);
   for (const [key, network] of Object.entries(landofile.networks ?? {})) {

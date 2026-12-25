@@ -91,6 +91,7 @@ export class FakeContainers {
             Status: container.status,
             Running: container.status === "running",
             ExitCode: container.behavior.exitCode ?? 0,
+            StartedAt: container.status === "created" ? "0001-01-01T00:00:00Z" : "2026-01-01T00:00:00Z",
             FinishedAt: container.status === "exited" ? "2026-01-01T00:00:01Z" : "0001-01-01T00:00:00Z",
           },
         });

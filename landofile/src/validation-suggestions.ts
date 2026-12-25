@@ -116,6 +116,33 @@ const isAppStepSources = (path: ValidationIssuePath): boolean =>
 const APP_STEP_SOURCES_SUGGESTION =
   "Move sources to a build.artifact step, which copies the repository into the image. A build.app step runs in the started container with your SSH agent, so it can run git clone itself.";
 
+const INLINE_MOUNT_KEY_SUGGESTIONS: Readonly<Record<string, string>> = {
+  source:
+    "Remove source: an inline mount takes its text from content. To mount a host file, use type: bind without content.",
+  readOnly: "Remove readOnly: an inline mount is always read-only.",
+  createHostPath: "Remove createHostPath: an inline mount has no host path to create.",
+  excludes: "Remove excludes: an inline mount is a single file with no paths beneath it.",
+  includes: "Remove includes: an inline mount is a single file with no paths beneath it.",
+};
+
+/** A key that belongs to another kind of mount, at `services.<name>.mounts.<index>.<key>`. */
+const mountKeySuggestion = (authored: ValidationIssuePath, parsed: unknown): string | undefined => {
+  const path = landofilePolicyPath(authored);
+  if (path.length !== 5 || path[0] !== "services" || path[2] !== "mounts") return undefined;
+  const key = String(path[4]);
+  const mount = valueAtPath(parsed, authored.slice(0, -1));
+  if (!isPlainRecord(mount)) return undefined;
+  if (mount.type === "inline")
+    return Object.hasOwn(INLINE_MOUNT_KEY_SUGGESTIONS, key) ? INLINE_MOUNT_KEY_SUGGESTIONS[key] : undefined;
+  if (key === "content")
+    return mount.source === undefined
+      ? "Set type: inline to write this text to a read-only file at target."
+      : "Remove content to mount source, or set type: inline and remove source to write this text to a read-only file.";
+  if (key === "mode")
+    return "Remove mode: only a mount with type: inline sets it. A bind mount keeps the permissions of the host file.";
+  return undefined;
+};
+
 const isServiceArtifactKey = (path: ValidationIssuePath): boolean =>
   path.length === 3 && path[0] === "services" && path[2] === "artifact";
 
@@ -280,6 +307,7 @@ const suggestionForLeaf = (
         machineSettingSuggestion(path, parsed) ??
         (isServiceArtifactKey(path) ? SERVICE_ARTIFACT_SUGGESTION : undefined) ??
         serviceKeyHomeSuggestion(path, parsed) ??
+        mountKeySuggestion(path, parsed) ??
         composeSuggestedFix(issue) ??
         issue.suggestion ??
         `Remove the unknown key${key === undefined ? "" : ` "${String(key)}"`}; it is not part of the canonical Landofile schema.`

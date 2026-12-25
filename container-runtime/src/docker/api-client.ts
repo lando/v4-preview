@@ -356,8 +356,8 @@ const curlRequestArgs = (socketPath: string, prefix: string, input: DockerHttpRe
     "--include",
     "--unix-socket",
     socketPath,
-    "--request",
-    input.method,
+    // `--request HEAD` would leave curl waiting for the body length that a HEAD answer only states.
+    ...(input.method === "HEAD" ? ["--head"] : ["--request", input.method]),
     "--write-out",
     "\n%{http_code}",
   ];

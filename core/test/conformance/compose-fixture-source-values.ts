@@ -129,10 +129,14 @@ export const normalizedSourceValue = (request: {
     }
     case "artifact-ref":
       return service.image;
-    case "configs": {
-      if (match.matrixPath === "configs") return service.configs;
-      const grant = service.configs?.[matchedIndex(match, "configs")];
-      return valueAt(grant, relativePath.replace(/^configs\[\d+\]\./u, ""));
+    case "configs":
+    case "secrets": {
+      const grants = service[assertion];
+      if (match.matrixPath === assertion) return grants;
+      return valueAt(
+        grants?.[matchedIndex(match, assertion)],
+        relativePath.replace(/^(?:configs|secrets)\[\d+\]\./u, ""),
+      );
     }
     case "dependencies": {
       if (match.matrixPath === "depends_on") return service.depends_on;

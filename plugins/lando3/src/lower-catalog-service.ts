@@ -51,7 +51,7 @@ export const lowerCatalogService = (
       return lowerListenPort(
         mergePatches(
           common,
-          lowerTypeOptions(resolution.id, options, ctx),
+          lowerTypeOptions(resolution.id, options, ctx, resolution.version),
           resolution.id === "php"
             ? lowerPhpOptions(options, ctx, resolution.version)
             : { patch: {}, diagnostics: [] },

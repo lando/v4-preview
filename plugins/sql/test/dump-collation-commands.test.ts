@@ -265,6 +265,24 @@ test("db:seed names the collation to write instead, like db:import", async () =>
 });
 
 test.each([
+  ["ERROR 1153 (08S01) at line 38: Got a packet bigger than 'max_allowed_packet' bytes\n"],
+  ["ERROR 2006 (HY000) at line 38: Server has gone away\n"],
+  ["ERROR 2006 (HY000) at line 38: MySQL server has gone away\n"],
+  ["ERROR 2013 (HY000) at line 38: Lost connection to MySQL server during query\n"],
+])("names max_allowed_packet when the server drops a load: %j", async (stderrTail) => {
+  const harness = await setup("SELECT 1;");
+  const transfer = () => Effect.fail(loadError({ stderrTail }));
+  for (const action of ["import", "seed"] as const) {
+    const error = failureOf(await run({ ...harness.deps, transfer }, action));
+    if (!(error instanceof DataTransferError)) throw new Error("expected a transfer failure");
+    expect(error).toMatchObject({ operation: "exec", reason: "exit", exitCode: 1, stderrTail });
+    expect(error.message).toContain("max_allowed_packet");
+    expect(error.remediation).toContain("lando app:config:set services.database.cnf.max_allowed_packet 1G");
+    expect(error.remediation).toContain("lando logs -s database");
+  }
+});
+
+test.each([
   ["another error", loadError({ stderrTail: "ERROR 1064 (42000) at line 1: Unknown collation: 'x'\n" })],
   [
     "text inside another message",
@@ -294,7 +312,9 @@ test.each([
 ])("%s stays a transfer failure", async (_label, failure) => {
   const harness = await setup("SELECT 1;");
   const exit = await run({ ...harness.deps, transfer: () => Effect.fail(failure) }, "import");
-  expect(failureOf(exit)).toBeInstanceOf(DataTransferError);
+  const error = failureOf(exit);
+  expect(error).toBeInstanceOf(DataTransferError);
+  expect(error).toMatchObject({ remediation: expect.not.stringContaining("max_allowed_packet") });
 });
 
 test("a cleanup failure that names a collation stays a transfer failure", async () => {

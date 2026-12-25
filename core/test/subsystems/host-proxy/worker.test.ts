@@ -1092,9 +1092,9 @@ console.log(JSON.stringify({
       expect(output).not.toContain(first.sessionId);
       expect(output).not.toContain(first.controlToken);
       await second.close();
-      // Closing the session retires the worker but keeps the directory running containers bind, and its generation.
+      // Closing the session retires the worker but keeps what containers bind: the shim, and the directory with its generation.
       const runDir = dirname(workerStatePath(app, options.paths));
-      expect(await readdir(runDir)).toEqual(["container"]);
+      expect((await readdir(runDir)).sort()).toEqual(["container", "lando"]);
       expect(await readdir(join(runDir, "container"))).toEqual([".generation"]);
     } finally {
       await first.close();

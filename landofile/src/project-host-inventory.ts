@@ -39,6 +39,7 @@ export type ProjectHostItem = Location & {
     | "script"
     | "typescript"
     | "bind-mount"
+    | "secret-file"
     | "container-security"
     | "agent-forwarding"
     | "agent-sandbox"
@@ -110,6 +111,7 @@ const hasTemplate = (value: string | undefined) => value?.includes("{{") === tru
 const composeVolume = Schema.decodeUnknownResult(ServiceConfig.fields.volumes);
 const decodeReadiness = Schema.decodeUnknownResult(ServiceConfig.fields.readiness);
 const decodeConfigGrant = Schema.decodeUnknownResult(ServiceConfig.fields.configs);
+const decodeSecretGrant = Schema.decodeUnknownResult(ServiceConfig.fields.secrets);
 const decodeAppMount = Schema.decodeUnknownResult(AppMountInput);
 const decodeMount = Schema.decodeUnknownResult(MountInput);
 const decodePrivileged = Schema.decodeUnknownResult(ComposeBooleanOrStringField);
@@ -124,6 +126,7 @@ const mountKind = (entry: unknown, field: "mounts" | "volumes") => {
   const mount = Result.getOrUndefined(decodeMount(entry, strict));
   if (mount === undefined) return undefined;
   if (typeof mount !== "string") {
+    if (mount.type === "inline") return mount.type;
     if (hasTemplate(mount.source) || ((mount.type === undefined || mount.type === "bind") && !mount.source))
       return undefined;
     return mount.type ?? "bind";
@@ -228,18 +231,21 @@ const serviceItems = (
   const binds = evidence?.binds;
   const canonical = (path: unknown) =>
     typeof path === "string" && isAbsolute(path) && normalize(path) === path;
-  const bind = (path: ValidationIssuePath, related?: readonly ValidationIssuePath[]) => {
+  const bind = (
+    path: ValidationIssuePath,
+    related?: readonly ValidationIssuePath[],
+    kind: "bind-mount" | "secret-file" = "bind-mount",
+  ) => {
     const observation = binds?.observations.get(JSON.stringify(path));
-    if (observation?.selection === "inactive") report("bind-mount", path, related, "declared");
+    if (observation?.selection === "inactive") report(kind, path, related, "declared");
     else if (
       observation === undefined ||
       binds === undefined ||
       !canonical(binds.canonicalAppRoot) ||
       !canonical(observation.canonicalSource)
     )
-      report("bind-mount", path, related, "unresolved");
-    else if (!isPathWithin(binds.canonicalAppRoot, observation.canonicalSource))
-      report("bind-mount", path, related);
+      report(kind, path, related, "unresolved");
+    else if (!isPathWithin(binds.canonicalAppRoot, observation.canonicalSource)) report(kind, path, related);
   };
   // An explicit include beneath a shadow can become a separate host bind.
   const reopens = (mount: Readonly<Record<string, unknown>>, path: ValidationIssuePath) => {
@@ -282,15 +288,41 @@ const serviceItems = (
       const grantPath = [...path, "configs", index];
       const configPath = name === undefined ? undefined : ["configs", name, "file"];
       const definition = name === undefined ? {} : record(valueAtPath(document, ["configs", name]));
+      const { content, file, external } = definition;
+      if (typeof content === "string" && file === undefined && external !== true) continue;
       if (
         configPath === undefined ||
-        definition.external === true ||
-        typeof definition.file !== "string" ||
-        definition.file.length === 0 ||
-        hasTemplate(definition.file)
+        external === true ||
+        content !== undefined ||
+        typeof file !== "string" ||
+        file.length === 0 ||
+        hasTemplate(file)
       )
         report("bind-mount", grantPath, configPath && [configPath], "unresolved");
       else bind(grantPath, [configPath]);
+    }
+    const buildSecrets = record(service.build).secrets;
+    for (const [grants, grantsPath] of [
+      [service.secrets, [...path, "secrets"]],
+      [buildSecrets, [...path, "build", "secrets"]],
+    ] as const) {
+      if (grants !== undefined && !Array.isArray(grants)) report("secret-file", grantsPath, [], "unresolved");
+      for (const [index, grant] of list(grants).entries()) {
+        const name = Result.getOrUndefined(decodeSecretGrant([grant], strict))?.[0]?.source;
+        const grantPath = [...grantsPath, index];
+        if (name === undefined) {
+          report("secret-file", grantPath, [], "unresolved");
+          continue;
+        }
+        const secret = record(valueAtPath(document, ["secrets", name]));
+        // Content and environment sources read no host file.
+        if (secret.file === undefined && (secret.content !== undefined || secret.environment !== undefined))
+          continue;
+        const filePath = ["secrets", name, "file"];
+        if (typeof secret.file !== "string" || secret.file.length === 0 || hasTemplate(secret.file))
+          report("secret-file", grantPath, [filePath], "unresolved");
+        else bind(grantPath, [filePath], "secret-file");
+      }
     }
     if (service.privileged !== undefined) {
       const privileged = decodePrivileged(service.privileged, strict);

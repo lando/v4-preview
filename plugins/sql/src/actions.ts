@@ -44,6 +44,7 @@ import {
   mssqlPrepareBackupCommand,
   mssqlRestoreCommand,
 } from "./mssql.ts";
+import { packetLimitError } from "./packet-limit.ts";
 import type { SqlPlan, SqlPlanService } from "./views.ts";
 import { requireDatabaseMount, volumeRefForMount } from "./volume-target.ts";
 
@@ -197,7 +198,9 @@ export const runImport = Effect.fn("Sql.import")(function* (
         return failure?._tag === "DataTransferError" &&
           failure.operation === "exec" &&
           failure.reason === "exit"
-          ? (rejectedDumpError(input.service, family, failure, input.dumpTarget?.server) ?? error)
+          ? (rejectedDumpError(input.service, family, failure, input.dumpTarget?.server) ??
+              packetLimitError(input.service, failure) ??
+              error)
           : error;
       }),
     );

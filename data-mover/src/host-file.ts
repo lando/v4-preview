@@ -60,27 +60,38 @@ const requireCovered = async (
 };
 
 /**
- * Judges the open file or folder, not the path: whoever can write the project can swap a link between any
- * two lookups of it. Linux names what a descriptor holds. Elsewhere the path is resolved again and has to
- * lead to the same place. `judged` turns that location into the one the scope has to cover.
+ * The real path of what an open file or folder holds, not of the path it was opened by: whoever can
+ * write the project can swap a link between any two lookups of a path. Linux names what a descriptor
+ * holds. Elsewhere the path is resolved again and has to lead to the same place. `replaced` means
+ * something else is at that location by now.
  */
+export const locateOpened = async ({
+  handle,
+  path,
+}: {
+  readonly handle: FileHandle;
+  readonly path: string;
+}): Promise<{ readonly location: string; readonly replaced: boolean }> => {
+  const location =
+    process.platform === "linux" ? await readlink(`/proc/self/fd/${handle.fd}`) : await realpath(path);
+  const [held, found] = await Promise.all([
+    handle.stat({ bigint: true }),
+    // Not `stat`: `location` holds no links, so one there now was swapped in after the lookup.
+    lstat(location, { bigint: true }).catch(() => undefined),
+  ]);
+  return { location, replaced: held.dev !== found?.dev || held.ino !== found.ino };
+};
+
+/** `judged` turns the location of an open file or folder into the one the scope has to cover. */
 const requireInScope = async (
   opened: { readonly handle: FileHandle; readonly path: string },
   scope: HostFileScope,
   refuse: (location?: string) => DataTransferError,
   judged = (location: string) => location,
 ) => {
-  const location =
-    process.platform === "linux"
-      ? await readlink(`/proc/self/fd/${opened.handle.fd}`)
-      : await realpath(opened.path);
+  const { location, replaced } = await locateOpened(opened);
   await requireCovered(judged(location), scope, refuse);
-  const [held, found] = await Promise.all([
-    opened.handle.stat({ bigint: true }),
-    // Not `stat`: `location` holds no links, so one there now was swapped in after the lookup.
-    lstat(location, { bigint: true }).catch(() => undefined),
-  ]);
-  if (held.dev !== found?.dev || held.ino !== found.ino) throw refuse();
+  if (replaced) throw refuse();
 };
 
 /**

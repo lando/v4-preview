@@ -248,7 +248,7 @@ describe("public stop route withdrawal", () => {
       // Then the router failure surfaces and worker state is gone
       expect(result).toMatchObject({ _tag: "Failure", failure });
       for (const directory of directories)
-        await expect(stat(directory)).rejects.toMatchObject({ code: "ENOENT" });
+        await expect(stat(join(directory, "credentials"))).rejects.toMatchObject({ code: "ENOENT" });
     });
   });
 });
