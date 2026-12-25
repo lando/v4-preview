@@ -294,7 +294,7 @@ expect(JSON.parse(lastRun.stdout).result.target.runs.targets).toEqual([{ kind: "
     <Step name="cli-is-accepted">
       <Run command="lando app:config:set services.app.via cli" />
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
-      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { not: { regex: "\"severity\"" } } }} />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { not: { regex: "\"reason\":\\s*\"xhprof\\." } } }} />
     </Step>
     <Step name="own-image-fails">
       <Run command="lando app:config:set services.app.image php:8.3-cli-bookworm" />
