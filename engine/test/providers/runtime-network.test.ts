@@ -115,20 +115,20 @@ test.each([
   },
 );
 
-test("a provider failure never shows the configured proxy password", async () => {
+test("a provider failure never shows the configured proxy password, and a short user name spoils no word", async () => {
   const password = "s3cret-proxy-word";
   const result = await Effect.runPromise(
     Effect.flatMap(RuntimeProviderRegistry, (registry) => Effect.result(registry.select(plan))).pipe(
       Effect.provide(
         registryLayer(TestRuntimeProvider, {
-          config: { outboundProxy: { https: `http://user:${password}@proxy.corp:8080` } },
+          config: { outboundProxy: { https: `http://me:${password}@proxy.corp:8080` } },
           contribution: {
             make: () =>
               Effect.fail(
                 new ProviderUnavailableError({
                   providerId: plan.provider,
                   operation: "make",
-                  message: `the proxy refused ${password}`,
+                  message: `the runtime proxy refused ${password}`,
                   remediation: "Retry.",
                 }),
               ),
@@ -138,5 +138,5 @@ test("a provider failure never shows the configured proxy password", async () =>
     ),
   );
   if (Result.isSuccess(result)) throw new Error("Expected provider failure");
-  expect(result.failure.message).toBe("the proxy refused [redacted]");
+  expect(result.failure.message).toBe("the runtime proxy refused [redacted]");
 });

@@ -1,6 +1,7 @@
 import {
   type NetworkTrustPlan,
   isLexicalLoopbackHost,
+  parseProxyUrl,
   resolveNetworkTrustPlan,
 } from "@lando/sdk/network-trust";
 import type { LandoCommandWarning } from "@lando/sdk/schema";
@@ -8,7 +9,6 @@ import type { ConfigService } from "@lando/sdk/services";
 import { type Context, Effect } from "effect";
 import { hostConfigReadPolicy } from "./config.ts";
 import { containerNoProxy } from "./no-proxy.ts";
-import { parseProxyUrl } from "./service-proxy.ts";
 
 export interface BuildProxy {
   /** The proxy image builds use, or undefined when none is configured that a build can reach. */

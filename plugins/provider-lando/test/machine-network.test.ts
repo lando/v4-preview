@@ -291,6 +291,7 @@ test.skipIf(process.platform === "win32")(
 test.each([
   ["http://localhost:3128", "http://host.containers.internal:3128"],
   ["http://user:pw@127.0.0.1", "http://user:pw@host.containers.internal"],
+  ["http://user:pw@[::1]:3128", "http://user:pw@host.containers.internal:3128"],
   ["localhost:3128", "host.containers.internal:3128"],
   ["http://localhost.corp.example:3128", "http://localhost.corp.example:3128"],
   ["http://proxy.corp:3128", "http://proxy.corp:3128"],

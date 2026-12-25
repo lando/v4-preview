@@ -1,6 +1,11 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import type { NetworkTrustPlan } from "@lando/sdk/network-trust";
+import {
+  type NetworkTrustPlan,
+  isLexicalLoopbackHost,
+  parseProxyUrl,
+  proxyUrlWithHost,
+} from "@lando/sdk/network-trust";
 import type { PluginStateStore } from "@lando/sdk/plugins";
 import { type HostPlatform, hostPlatformFamily } from "@lando/sdk/schema";
 import type { ProcessRunner } from "@lando/sdk/services";
@@ -29,14 +34,13 @@ const CA_ONLY_BUNDLE = "/etc/lando/ca/ca-bundle.pem";
 const MIRRORS = "/etc/containers/registries.conf.d/999-lando-mirrors.conf";
 
 /**
- * A proxy on the host's loopback is another machine to the guest. Podman's own start does the same,
- * and leaves WSL alone because that name does not resolve there.
+ * A proxy on the host's loopback is another machine to the guest. Podman's own start does the same
+ * for localhost, and leaves WSL alone because that name does not resolve there.
  */
 const guestProxyUrl = (url: string): string =>
-  url.replace(
-    /^((?:[^/]*:\/\/)?(?:[^@/]*@)?)(?:localhost|127\.0\.0\.1|\[::1\])(?=[:/]|$)/iu,
-    "$1host.containers.internal",
-  );
+  isLexicalLoopbackHost(parseProxyUrl(url)?.hostname ?? "")
+    ? proxyUrlWithHost(url, "host.containers.internal")
+    : url;
 
 const guestProxy = (proxy: NetworkTrustPlan["proxy"], wsl: boolean): NetworkTrustPlan["proxy"] =>
   wsl

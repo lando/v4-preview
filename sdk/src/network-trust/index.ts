@@ -17,6 +17,7 @@ import type { OutboundProxyConfig, OutboundRedirectsConfig, TlsConfig } from "..
 import { matchesIpPattern } from "./ip-match.ts";
 
 export { type IpAddressClass, classifyIpLiteral, isLexicalLoopbackHost } from "./ip-match.ts";
+export { parseProxyUrl, proxyUrlWithHost } from "./proxy-url.ts";
 
 /** Already-resolved, already-loaded outbound network trust applied to a fetch. */
 export interface ResolvedNetworkTrust {

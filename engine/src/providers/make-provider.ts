@@ -81,6 +81,8 @@ export const makeProviderFactory = (services: ProviderRuntimeContext) => {
     if (Option.isSome(redaction))
       yield* redaction.value.registerValues(
         proxyCredentialRedactions([http, https].filter((url) => url !== undefined)),
+        // Every command registers these, and a short user name is part of many ordinary words.
+        { match: "whole-token" },
       );
     return settings;
   });

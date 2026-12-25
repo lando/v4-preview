@@ -1415,6 +1415,8 @@
       "fetchInitForNetwork",
       "hasConfiguredProxy",
       "isLexicalLoopbackHost",
+      "parseProxyUrl",
+      "proxyUrlWithHost",
       "proxyVariables",
       "resolveNetworkTrustPlan",
       "shouldBypassProxy"
