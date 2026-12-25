@@ -1,6 +1,7 @@
 import { isIP } from "node:net";
 import { isAbsolute, normalize } from "node:path";
 import { isPathWithin } from "@lando/paths";
+import { parseLandofileValueEither } from "@lando/sdk/expressions";
 import { isPlainRecord, valueOriginAt } from "@lando/sdk/landofile";
 import {
   AppMountInput,
@@ -108,6 +109,20 @@ const entries = (value: unknown) => (isPlainRecord(value) ? Object.entries(value
 const list = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
 const record = (value: unknown): Readonly<Record<string, unknown>> => (isPlainRecord(value) ? value : {});
 const strict = { onExcessProperty: "error" } as const;
+/** Text with a `${secret:...}` reference, or an expression that is one: a secret read from a store. */
+const holdsSecretReference = (value: string) =>
+  Result.match(parseLandofileValueEither(value, { filePath: "" }), {
+    onFailure: () => false,
+    onSuccess: ({ whole, segments }) =>
+      segments.some(
+        (segment) =>
+          segment.kind === "SecretRefSegment" ||
+          (whole &&
+            segment.kind === "InterpolationSegment" &&
+            segment.expression.kind === "Path" &&
+            segment.expression.head === "secrets"),
+      ),
+  });
 const hasTemplate = (value: string | undefined) => value?.includes("{{") === true;
 
 const composeVolume = Schema.decodeUnknownResult(ServiceConfig.fields.volumes);
@@ -323,6 +338,8 @@ const serviceItems = (
       if (grants !== undefined && !Array.isArray(grants)) report("secret-file", grantsPath, [], "unresolved");
       for (const [index, grant] of list(grants).entries()) {
         const name = Result.getOrUndefined(decodeSecretGrant([grant], strict))?.[0]?.source;
+        // A store reference reads no host file.
+        if (name !== undefined && (typeof name !== "string" || holdsSecretReference(name))) continue;
         const grantPath = [...grantsPath, index];
         if (name === undefined) {
           report("secret-file", grantPath, [], "unresolved");

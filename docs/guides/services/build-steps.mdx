@@ -66,7 +66,7 @@ services:
 
 The Dockerfile, the files in its build context, and every step are build inputs. Change the Dockerfile and the next `lando start` builds a new image, replaces the container, and runs the `build.app` steps again.
 
-When the Dockerfile or a `build.artifact` step needs a token, don't pass it as a build arg, which the image's history can keep. List a secret under `build.secrets` and read it with `RUN --mount=type=secret,id=<name>` in the Dockerfile, or from `/run/secrets/<name>` in a step. [Download with a token during the build](#download-with-a-token-during-the-build) shows a step, and [Use a secret in an image build](../config/secret-stores.mdx#use-a-secret-in-an-image-build) has a Dockerfile.
+When the Dockerfile or a `build.artifact` step needs a token, don't pass it as a build arg, which the image's history can keep. List a secret under `build.secrets` and read it with `RUN --mount=type=secret,id=<name>` in the Dockerfile, or from `/run/secrets/<name>` in a step. [Download with a token during the build](#download-with-a-token-during-the-build) shows a step, and [Use a secret in an image build](../config/build-secrets.mdx) has a Dockerfile.
 
 ## Choose where setup work runs
 
@@ -99,7 +99,7 @@ lando start
 lando logs -s app-prepare
 ```
 
-Lando runs the steps in a job named `<service>-prepare`, `app-prepare` here. The job shares the service's image, mounts, environment, [secret files](../config/secret-stores.mdx#put-a-secret-in-a-file), and user mapping. It runs as the [project user](./file-ownership.mdx) if there is one. Otherwise it uses the service's `user:` or the image's default user.
+Lando runs the steps in a job named `<service>-prepare`, `app-prepare` here. The job shares the service's image, mounts, environment, [secret files](../config/secret-files.mdx), and user mapping. It runs as the [project user](./file-ownership.mdx) if there is one. Otherwise it uses the service's `user:` or the image's default user.
 
 Set `user:` on the steps to run the job as a different user. If you set a numeric `user:`, the job uses those exact IDs, even if Lando mapped the service's user to your host IDs.
 
@@ -272,22 +272,19 @@ When the image is built again depends on `ref`. A full commit SHA is part of the
 
 ### Download with a token during the build
 
-A host that takes a token over HTTPS, such as a package registry or the GitHub API, works inside an image build. Declare the token under top-level `secrets:` and list it under the service's `build.secrets`. Every `build.artifact` step then finds it at `/run/secrets/<name>` while the step runs:
+A host that takes a token over HTTPS, such as a package registry or the GitHub API, works inside an image build. List the token under the service's `build.secrets`. Every `build.artifact` step then finds it at `/run/secrets/<name>` while the step runs:
 
 ```yaml fixture="build-steps-https-token/.lando.yml"
 name: build-steps-https-token
 primary: app
-secrets:
-  github_token:
-    content: '${secret:GITHUB_TOKEN}'
 services:
   app:
     type: "node:22"
     build:
       secrets:
-        - github_token
+        - '${secret:GITHUB_TOKEN}'
       artifact:
-        - run: 'mkdir -p /opt/tool && curl -fsSL -H "Authorization: Bearer $(cat /run/secrets/github_token)" https://api.github.com/repos/acme/tool/tarball/v1.2.0 | tar -xz -C /opt/tool --strip-components=1'
+        - run: 'mkdir -p /opt/tool && curl -fsSL -H "Authorization: Bearer $(cat /run/secrets/GITHUB_TOKEN)" https://api.github.com/repos/acme/tool/tarball/v1.2.0 | tar -xz -C /opt/tool --strip-components=1'
           user: root
 ```
 
@@ -300,7 +297,7 @@ lando start
 
 The token is in a file for that step only. It doesn't reach the image, its history, or the build output. Keep it out of anything the step saves: a `git clone` with the token in the URL would write it to `.git/config` inside the image.
 
-The `lando` and `podman` providers support `build.secrets`; `docker` doesn't, so use `build.app` there. Changing the stored token doesn't rebuild the image, so run `lando rebuild` when the build needs the new one. [Use a secret in an image build](../config/secret-stores.mdx#use-a-secret-in-an-image-build) covers Dockerfiles, npm registries, and the other rules.
+The `lando` and `podman` providers support `build.secrets`; `docker` doesn't, so use `build.app` there. Changing the stored token doesn't rebuild the image, so run `lando rebuild` when the build needs the new one. [Use a secret in an image build](../config/build-secrets.mdx) covers Dockerfiles, npm registries, and the other rules.
 
 ### Clone after the service starts
 

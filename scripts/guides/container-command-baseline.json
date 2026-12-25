@@ -44,7 +44,6 @@
     "lando exec web -- getent hosts cache",
     "lando exec web -- getent hosts mail"
   ],
-  "docs/guides/config/secret-stores.mdx": ["lando deploy"],
   "docs/guides/events/task-events.mdx": ["lando build"],
   "docs/guides/install/wsl.mdx": ["lando xdebug status"],
   "docs/guides/plugins/github-actions-inspection.mdx": [
