@@ -8,11 +8,6 @@ import { toolingInputRedactionTokens } from "@lando/landofile/tooling-input-reda
 import { classifyLoweredEnvRedaction, planRedactionValues } from "@lando/redaction/plan-values";
 import { RedactionService } from "@lando/redaction/service";
 import * as RendererOutput from "@lando/renderer/output";
-import {
-  FailureRoleAnnotation,
-  commandFailureCause,
-  failureOutcomeFromCause,
-} from "@lando/sdk/command-result";
 import { RENDERER_CAPABILITIES_NONE } from "@lando/sdk/renderer";
 import { collectSensitiveInputTokens } from "@lando/sdk/secrets";
 import { InteractionService, Renderer, RuntimeCwd, StreamFrameSink } from "@lando/sdk/services";
@@ -295,17 +290,7 @@ export const makeEventCommandExecutor = (
           };
         }
         if (Cause.hasInterruptsOnly(exit.cause)) return yield* Effect.interrupt;
-        const failure = failureOutcomeFromCause(exit.cause);
-        const [reason] = exit.cause.reasons;
-        // Only a lone, unscoped defect is converted for event-step mapping; mixed Causes stay fatal.
-        return yield* Effect.failCause(
-          failure.kind === "defect" &&
-            reason !== undefined &&
-            exit.cause.reasons.length === 1 &&
-            Context.getOrUndefined(Cause.reasonAnnotations(reason), FailureRoleAnnotation) === undefined
-            ? commandFailureCause(exit.cause)
-            : exit.cause,
-        );
+        return yield* Effect.failCause(exit.cause);
       }).pipe(Effect.provide(RedactionService.layer), Effect.provide(mergedContext));
     }),
   });
