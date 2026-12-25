@@ -57,7 +57,12 @@ import { type ArtifactDownload, ProviderBundleChecksumError } from "./runtime-bu
 import { writeManagedRuntimeContainersConf } from "./runtime-config.ts";
 import { installRuntimeBundle } from "./runtime-extract.ts";
 import { prepareWindowsDockerCli } from "./windows-docker-cli.ts";
-import { WslUnresponsiveError, isDroppedWslCall, makeWslQueryRetry } from "./windows-wsl-calls.ts";
+import {
+  WslUnresponsiveError,
+  isUnexplainedWslExit,
+  isWslTimeout,
+  makeWslQueryRetry,
+} from "./windows-wsl-calls.ts";
 
 export { providerStatePath } from "./setup-machine-ownership.ts";
 
@@ -408,7 +413,6 @@ const machineFailure = (
   redactor: ReturnType<typeof standaloneSecretsRedactor>,
 ): ProviderUnavailableError => {
   const family = hostPlatformFamily(platform);
-  if (family === "win32" && isDroppedWslCall(cause)) return new WslUnresponsiveError(operation, cause);
   const output =
     typeof cause === "object" && cause !== null
       ? ["stdout" in cause ? cause.stdout : undefined, "stderr" in cause ? cause.stderr : undefined]
@@ -417,6 +421,7 @@ const machineFailure = (
       : cause;
   const normalizedOutput = typeof output === "string" ? output.replaceAll("\0", "") : output;
   const diagnostics = typeof normalizedOutput === "string" ? normalizedOutput.trim() : "";
+  if (family === "win32" && isWslTimeout(diagnostics)) return new WslUnresponsiveError(operation, cause);
   const missingHelper =
     family === "win32" && typeof normalizedOutput === "string"
       ? WINDOWS_MACHINE_HELPERS.find(
@@ -443,6 +448,8 @@ const machineFailure = (
   ) {
     return new WindowsMachinePrerequisiteError(cause);
   }
+  if (family === "win32" && isUnexplainedWslExit(diagnostics))
+    return new WslUnresponsiveError(operation, cause);
   if (
     family === "darwin" &&
     typeof normalizedOutput === "string" &&

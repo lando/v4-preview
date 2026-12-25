@@ -182,6 +182,25 @@ test("any other query failure is final", async () => {
   expect(calls).toHaveLength(1);
 });
 
+test("a machine import that WSL dropped names WSL, not missing virtualization", async () => {
+  const { runner } = scripted([
+    { ...DROPPED_DIRECT, stderr: `Error: the WSL import of guest OS failed: ${DROPPED.stderr}` },
+  ]);
+  const result = await run(runner.create);
+  expect(Result.isFailure(result) && result.failure.message).toContain("(WSL) stopped answering");
+});
+
+test("a WSL failure with its own error code is shown and not called a dropped call", async () => {
+  const code = "Wsl/Service/CreateInstance/MountVhd/ERROR_FILE_NOT_FOUND";
+  const { runner, calls } = scripted([
+    { ...DROPPED, stdout: [...`The system cannot find the file.\r\nError code: ${code}\r\n`].join("\0") },
+    INSPECTED,
+  ]);
+  const result = await run(runner.inspect);
+  expect(Result.isFailure(result) && result.failure.message).toContain(code);
+  expect(calls).toHaveLength(1);
+});
+
 test("a command that changes the machine never runs twice", async () => {
   const { runner, calls } = scripted([DROPPED, INSPECTED]);
   expect(Result.isFailure(await run(runner.teardown))).toBe(true);
