@@ -13,6 +13,7 @@ import type { Effect, Scope, Stream } from "effect";
 
 import type {
   AppDataIdentityError,
+  AppIdCollisionError,
   AppIdReservedError,
   AppLockTimeoutError,
   AppPlacementError,
@@ -112,6 +113,7 @@ import type {
   ExecAppResult,
   InfoAppResult,
   LandofileShape,
+  PreviewAppResult,
   ProviderId,
   RebuildAppResult,
   RemoteConfig,
@@ -147,6 +149,7 @@ export type {
   InfoAppResult,
   InfoAppliedStateIssue,
   LandofileEventsOutcome,
+  PreviewAppResult,
   RebuildAppResult,
   RestartAppResult,
   ServiceConnection,
@@ -279,6 +282,7 @@ export interface StartAppOptions {
 export type AppPlanResolutionError = UserLandofileError | ProviderSelectionError | AppPlannerError;
 
 export type StartAppError =
+  | AppIdCollisionError
   | AppPlacementError
   | AppResolveError
   | CaError
@@ -378,6 +382,19 @@ export interface RestartAppOptions {
 }
 
 export type RestartAppError = StartAppError | AppResolveError | ProviderError;
+
+/** The start, restart, or rebuild to preview, with the options that change what it does. */
+export interface PreviewAppOptions {
+  readonly operation: PreviewAppResult["operation"];
+  /** The same selection the real operation takes; omitted or empty covers the whole app. */
+  readonly services?: ReadonlyArray<ServiceName>;
+  /** Preview a parked start. Only for `start`. */
+  readonly park?: boolean;
+  /** Preview a start or restart that replaces every container. A rebuild always does. */
+  readonly reconcile?: boolean;
+}
+
+export type PreviewAppError = RestartAppError;
 
 export interface RebuildAppOptions {
   /** Skip physical database restore points before in-place upgrades. */
@@ -704,6 +721,11 @@ export interface App {
   readonly plan: Effect.Effect<AppPlan | AppliedAppPlan, AppResolveError>;
   readonly start: (options?: StartAppOptions) => Effect.Effect<StartAppResult, StartAppError>;
   readonly stop: (options?: StopAppOptions) => Effect.Effect<StopAppResult, StopAppError>;
+  /**
+   * What `start`, `restart`, or `rebuild` would change, by the decisions the real operation makes.
+   * Starts, builds, pulls, writes, and asks nothing; what cannot be known ahead is reported as open.
+   */
+  readonly previewChanges: (options: PreviewAppOptions) => Effect.Effect<PreviewAppResult, PreviewAppError>;
   readonly restart: (options?: RestartAppOptions) => Effect.Effect<RestartAppResult, RestartAppError>;
   readonly rebuild: (options?: RebuildAppOptions) => Effect.Effect<RebuildAppResult, RebuildAppError>;
   readonly destroy: (options?: DestroyAppOptions) => Effect.Effect<DestroyAppResult, DestroyAppError>;

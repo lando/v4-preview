@@ -100,6 +100,7 @@ export const runtimeProviderService: Context.Service.Shape<typeof RuntimeProvide
   getVersions: Effect.fail(unsupportedProviderOperation("getVersions")),
   buildArtifact: () => Effect.fail(unsupportedProviderOperation("buildArtifact")),
   pullArtifact: () => Effect.fail(unsupportedProviderOperation("pullArtifact")),
+  findArtifact: () => Effect.fail(unsupportedProviderOperation("findArtifact")),
   removeArtifact: () => Effect.fail(unsupportedProviderOperation("removeArtifact")),
   listArtifacts: () => Effect.fail(unsupportedProviderOperation("listArtifacts")),
   apply: () => Effect.fail(unsupportedProviderOperation("apply")),

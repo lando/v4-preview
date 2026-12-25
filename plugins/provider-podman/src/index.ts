@@ -568,6 +568,7 @@ export interface ProviderLayerOptions {
   ) => Effect.Effect<void, ProviderLandoConflictError | ProviderLandoStateError>;
   readonly eventService?: BringUpOptions["eventService"];
   readonly logFileAccess?: LogFileAccess;
+  readonly locateContainerHelper?: ResolveContainerHelper;
   readonly resolveContainerHelper?: ResolveContainerHelper;
   readonly sanitizeAppliedPlan?: (plan: AppPlanBase) => AppPlanBase;
 }
@@ -792,6 +793,9 @@ const assembleRuntimeProvider = (
       env: effectiveEnv,
       ...(options.eventService === undefined ? {} : { eventService: options.eventService }),
       ...(options.logFileAccess === undefined ? {} : { logFileAccess: options.logFileAccess }),
+      ...(options.locateContainerHelper === undefined
+        ? {}
+        : { locateContainerHelper: options.locateContainerHelper }),
       ...(options.resolveContainerHelper === undefined
         ? {}
         : { resolveContainerHelper: options.resolveContainerHelper }),
@@ -971,13 +975,21 @@ export const plugin = definePlugin({
         readAppliedPlanStrict: (ctx, appId) => loadAppliedPlanStrict(ctx.stateStore, appId),
         pruneAppliedPlan: (ctx, target) => pruneAppliedPlan(ctx.stateStore, target),
         make: Effect.fn("RuntimeProvider.make")(function* (ctx) {
-          const { paths, platform, env, resolveContainerHelper, sanitizeAppliedPlan, eventService } =
-            yield* providerHostInputs;
+          const {
+            paths,
+            platform,
+            env,
+            locateContainerHelper,
+            resolveContainerHelper,
+            sanitizeAppliedPlan,
+            eventService,
+          } = yield* providerHostInputs;
           return yield* makeRuntimeProvider({
             platform,
             env,
             stateDir: `${paths.roots.userDataRoot}/providers`,
             appliedPlanState: ctx.stateStore,
+            locateContainerHelper,
             resolveContainerHelper,
             sanitizeAppliedPlan,
             userDataRoot: paths.roots.userDataRoot,

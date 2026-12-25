@@ -6,11 +6,12 @@ import {
   BuildPrepareStamp,
   GPG_AGENT_SOCKET_NAME,
   SSH_AGENT_SOCKET_NAME,
+  type ServiceChangeFact,
   type ServicePlan,
   isCoreServiceEnvKey,
   landoServiceNetworkAttachments,
 } from "@lando/sdk/schema";
-import { Result, Schema } from "effect";
+import { Predicate, Result, Schema } from "effect";
 import { processOwnedKnobs, serviceProcessIdentity, serviceProcessIntent } from "./command-supervision.ts";
 import { acceleratedMountVolume } from "./container-mounts.ts";
 import { containerHealthcheck } from "./create-values.ts";
@@ -28,6 +29,7 @@ import { physicalListenerPorts, physicalPublications } from "./physical-publicat
 import { composeKnobIdentity } from "./podman/compose-knobs.ts";
 import { fileModeMountIdentity, inlineMountDigest } from "./private-file-mounts.ts";
 import { serviceProjectUserMapping } from "./project-user-realization.ts";
+import { isRouteText } from "./recorded-route-urls.ts";
 import { hasSecretFiles } from "./secret-files.ts";
 import { createUser } from "./service-create-lowering.ts";
 import { ServiceLoweringError } from "./service-lowering-error.ts";
@@ -97,17 +99,28 @@ export const retainCreateArtifactIdentity = (source: ServicePlan, realized: Serv
   },
 });
 
+const GPG_KEYRING_TARGET = "/run/lando/gpg-agent-keys";
+
 const agentEnvironment: Readonly<Record<string, string>> = {
   SSH_AUTH_SOCK: `${AGENT_SOCKET_CONTAINER_DIR.ssh}/${SSH_AGENT_SOCKET_NAME}`,
   GNUPGHOME: "/tmp/lando-gnupg",
   LANDO_GPG_AGENT_SOCKET: `${AGENT_SOCKET_CONTAINER_DIR.gpg}/${GPG_AGENT_SOCKET_NAME}`,
-  LANDO_GPG_KEYRING: "/run/lando/gpg-agent-keys",
+  LANDO_GPG_KEYRING: GPG_KEYRING_TARGET,
 };
-export const createConfigFingerprint = (
+
+/** Mounts that a start session adds. They never enter the create config while their session is active. */
+export const isSessionMountTarget = (target: string): boolean =>
+  target === AGENT_SOCKET_CONTAINER_DIR.ssh ||
+  target === AGENT_SOCKET_CONTAINER_DIR.gpg ||
+  target === GPG_KEYRING_TARGET ||
+  HOST_PROXY_MOUNT_TARGETS.has(target);
+
+/** Everything a container is created with that makes it this container and not another. */
+const createConfigProjection = (
   plan: AppPlanBase,
   service: ServicePlan,
   labels: Readonly<Record<string, string>>,
-): Result.Result<string, ServiceLoweringError> =>
+) =>
   Result.gen(function* () {
     const process = yield* serviceProcessIntent(service, "prepared");
     const parked = process.entrypoint.source === "parked";
@@ -124,7 +137,7 @@ export const createConfigFingerprint = (
     }
     if (gpgAgentActive) {
       sessionMountTargets.add(AGENT_SOCKET_CONTAINER_DIR.gpg);
-      sessionMountTargets.add("/run/lando/gpg-agent-keys");
+      sessionMountTargets.add(GPG_KEYRING_TARGET);
     }
     if (integrationLabels[HOST_PROXY_CONTRACT_LABEL] !== undefined) {
       for (const target of HOST_PROXY_MOUNT_TARGETS) sessionMountTargets.add(target);
@@ -138,7 +151,7 @@ export const createConfigFingerprint = (
       service.projectUser !== undefined &&
       serviceProjectUserMapping(service) === "image-renumber" &&
       /^[0-9]+$/u.test(service.projectUser.name);
-    const projection = {
+    return {
       artifactProvenance: createArtifactIdentity(service),
       artifact: artifactIdentity(service.artifact),
       // Supervision and parking change the create request's entrypoint and stop contract;
@@ -271,5 +284,162 @@ export const createConfigFingerprint = (
       ),
       knobs,
     };
-    return `v4:${sha256Hex(canonicalJson(projection))}`;
   });
+
+export const createConfigFingerprint = (
+  plan: AppPlanBase,
+  service: ServicePlan,
+  labels: Readonly<Record<string, string>>,
+): Result.Result<string, ServiceLoweringError> =>
+  Result.map(
+    createConfigProjection(plan, service, labels),
+    (projection) => `v4:${sha256Hex(canonicalJson(projection))}`,
+  );
+
+const same = (left: unknown, right: unknown): boolean =>
+  canonicalJson(left ?? null) === canonicalJson(right ?? null);
+
+const changedKeys = (left: unknown, right: unknown): ReadonlyArray<string> => {
+  const entries = (value: unknown) => new Map(Object.entries(Predicate.isObject(value) ? value : {}));
+  const [before, after] = [entries(left), entries(right)];
+  return [...new Set([...before.keys(), ...after.keys()])].filter(
+    (key) => !same(before.get(key), after.get(key)),
+  );
+};
+
+const byName = <T>(items: ReadonlyArray<T> | undefined, name: (item: T) => string) =>
+  Object.fromEntries((items ?? []).map((item) => [name(item), item]));
+
+const isBuilt = ({ artifact }: ServicePlan) =>
+  artifact?.kind === "build" || (artifact?.kind === "ref" && artifact.origin === "build");
+
+const isUserMount = (service: ServicePlan) => {
+  const lando = new Set(
+    service.mounts.flatMap(({ origin, target }) =>
+      origin === undefined || origin === "authored" ? [] : [target],
+    ),
+  );
+  return ({ target }: { readonly target: ServicePlan["mounts"][number]["target"] }) => !lando.has(target);
+};
+
+const ENVIRONMENT_SETTINGS_EXTENSION_KEY = "@lando/core/environment-settings";
+const EnvironmentSettings = Schema.Struct({ keys: Schema.Array(Schema.String) });
+
+/** Records in a service plan which variables `environment` and `env_file` gave the service. */
+export const environmentSettingsExtension = (keys: ReadonlyArray<string>): ServicePlan["extensions"] =>
+  keys.length === 0 ? {} : { [ENVIRONMENT_SETTINGS_EXTENSION_KEY]: { keys: keys.toSorted() } };
+
+export const environmentSettings = ({
+  extensions,
+}: Pick<ServicePlan, "extensions">): ReadonlyArray<string> => {
+  const recorded = extensions[ENVIRONMENT_SETTINGS_EXTENSION_KEY];
+  return Schema.is(EnvironmentSettings)(recorded) ? recorded.keys : [];
+};
+
+interface PlannedService {
+  readonly plan: AppPlanBase;
+  readonly service: ServicePlan;
+}
+
+/**
+ * The Landofile settings whose create config differs between two plans of one service, by name only.
+ * Labels, mounts, and variables that Lando adds have no setting to name, so they are left out.
+ */
+export const changedCreateSettings = (
+  previous: PlannedService,
+  desired: PlannedService,
+): ReadonlyArray<string> =>
+  Result.gen(function* () {
+    const before = yield* createConfigProjection(previous.plan, previous.service, {});
+    const after = yield* createConfigProjection(desired.plan, desired.service, {});
+    const differs = (...keys: ReadonlyArray<keyof typeof before>) =>
+      keys.some((key) => !same(before[key], after[key]));
+    const [oldMounts, newMounts] = [isUserMount(previous.service), isUserMount(desired.service)];
+    const environment = new Set([previous.service, desired.service].flatMap(environmentSettings));
+    const image =
+      differs("artifact") && !(isBuilt(previous.service) && isBuilt(desired.service)) ? "image" : "build";
+    return [
+      ...(differs("artifact", "artifactProvenance") ? [image] : []),
+      ...("command" in before && "command" in after
+        ? [
+            ...(same(before.command, after.command) ? [] : ["command"]),
+            ...(same(before.entrypoint, after.entrypoint) ? [] : ["entrypoint"]),
+            ...(before.supervision === undefined || after.supervision === undefined
+              ? []
+              : [
+                  ...(before.supervision.stopSignal === after.supervision.stopSignal ? [] : ["stop_signal"]),
+                  ...(before.supervision.stopTimeout === after.supervision.stopTimeout
+                    ? []
+                    : ["stop_grace_period"]),
+                ]),
+          ]
+        : []),
+      ...(differs("init") ? ["init"] : []),
+      ...(differs("prepare") ? ["build.prepare"] : []),
+      ...(differs("user") ? ["user"] : []),
+      ...(differs("projectUser") ? ["projectUser"] : []),
+      ...(differs("workingDirectory") ? ["working_dir"] : []),
+      ...changedKeys(before.dotenv?.values, after.dotenv?.values).map((key) => `dotenv.${key}`),
+      ...(before.dotenv?.file === after.dotenv?.file ? [] : ["dotenv.file"]),
+      ...changedKeys(before.environment, after.environment)
+        .filter((key) => environment.has(key))
+        .map((key) => `environment.${key}`),
+      ...changedKeys(
+        byName(before.mounts.filter(oldMounts), ({ target }) => target),
+        byName(after.mounts.filter(newMounts), ({ target }) => target),
+      ).map((target) => `mounts.${target}`),
+      ...changedKeys(
+        byName(before.secretFiles, ({ name }) => name),
+        byName(after.secretFiles, ({ name }) => name),
+      ).map((name) => `secrets.${name}`),
+      ...(differs("healthcheck") ? ["healthcheck"] : []),
+      ...(differs("readiness") ? ["readiness"] : []),
+      ...(differs("exposedPorts", "publications") ? ["endpoints"] : []),
+      ...(differs("hostAliases") ? ["extra_hosts"] : []),
+      ...(differs("networks") ? ["networks"] : []),
+      ...changedKeys(before.knobs, after.knobs),
+    ];
+  }).pipe(Result.getOrElse((): ReadonlyArray<string> => []));
+
+export interface LabelledService extends PlannedService {
+  readonly labels: Readonly<Record<string, string>>;
+}
+
+/**
+ * Whether two plans of one service give it different create configs, whatever the `open` facts turn out
+ * to be. Two values of a variable are not compared while the desired one still reads a route URL.
+ */
+export const createConfigDiffers = (
+  previous: LabelledService,
+  desired: LabelledService,
+  open: ReadonlySet<ServiceChangeFact>,
+): boolean => {
+  // Without an agent the service starts without the mounts its overlay adds.
+  const mayGo = new Set(
+    open.has("agent-forwarding")
+      ? desired.service.mounts.flatMap(({ origin, target }) => (origin === "integration" ? [target] : []))
+      : [],
+  );
+  const unknown = new Set(
+    Object.entries(desired.service.environment).flatMap(([key, value]) =>
+      isRouteText(value) && Object.hasOwn(previous.service.environment, key) ? [key] : [],
+    ),
+  );
+  const settled = ({ plan, service, labels }: LabelledService) =>
+    Result.map(createConfigProjection(plan, service, labels), (projection) => ({
+      ...projection,
+      ...(open.has("image-build")
+        ? { artifact: undefined, artifactProvenance: undefined, prepare: undefined }
+        : {}),
+      environment: Object.fromEntries(
+        Object.entries(projection.environment).filter(([key]) => !unknown.has(key)),
+      ),
+      mounts: open.has("private-file-copies")
+        ? undefined
+        : projection.mounts.filter(({ target }) => !mayGo.has(target)),
+    }));
+  return Result.match(Result.all([settled(previous), settled(desired)]), {
+    onFailure: () => false,
+    onSuccess: ([before, after]) => !same(before, after),
+  });
+};

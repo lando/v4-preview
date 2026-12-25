@@ -152,6 +152,9 @@ export const ScannerConfig = Schema.Union([
 });
 export type ScannerConfig = typeof ScannerConfig.Type;
 
+/** The `User-Agent` of Lando's own URL checks, so an app and its access log can tell them from visitors. */
+export const URL_CHECK_USER_AGENT = "Lando URL check";
+
 export const ScanPlan = Schema.Struct({
   enabled: Schema.Boolean.annotate({ description: "Whether to scan this service after start." }),
   path: Schema.String.annotate({ description: "Resolved URL path to probe." }),

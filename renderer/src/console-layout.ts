@@ -333,10 +333,12 @@ const hardBreakToken = (token: string, width: number): ReadonlyArray<string> => 
 export const wrapToWidth = (text: string, width: number): ReadonlyArray<string> => {
   if (!hasLineBreak(text)) return wrapLineToWidth(text, width);
   // Each embedded line break starts a new physical row; blank rows are dropped
-  // so callers that indent every row never emit whitespace-only lines.
-  const lines = text
-    .split(LINE_BREAKS)
-    .flatMap((line) => (line.trim().length === 0 ? [] : wrapLineToWidth(line, width)));
+  // so callers that indent every row never emit whitespace-only lines. A row
+  // that is indented itself keeps that when it wraps.
+  const lines = text.split(LINE_BREAKS).flatMap((line) => {
+    if (line.trim().length === 0) return [];
+    return line.startsWith(" ") ? wrapIndentedToWidth(line, width) : wrapLineToWidth(line, width);
+  });
   return lines.length === 0 ? [""] : lines;
 };
 
@@ -448,6 +450,21 @@ export const wrapVerbatimToWidth = (line: string, width: number): ReadonlyArray<
   if (normalized.trim().length === 0) return trimmed;
   const firstNonEmpty = trimmed.findIndex((segment) => segment.length > 0);
   return firstNonEmpty <= 0 ? trimmed : trimmed.slice(firstNonEmpty);
+};
+
+/**
+ * Wrap one preformatted line whose indentation says whose words it holds. What does not fit goes on below
+ * it, indented deeper than the line itself, so it can never pass for a line of its own.
+ */
+export const wrapIndentedToWidth = (line: string, width: number): ReadonlyArray<string> => {
+  if (displayWidth(line) <= width) return [line];
+  const indent = line.length - line.trimStart().length;
+  const hang = " ".repeat(Math.min(Math.max(indent + 4, 6), Math.floor(width / 2)));
+  const [first = ""] = wrapFieldValueToWidth(line, width);
+  return [
+    first,
+    ...wrapFieldValueToWidth(line.slice(first.length), width - hang.length).map((rest) => `${hang}${rest}`),
+  ];
 };
 
 /** Each embedded line break in a field value starts a new physical row. */

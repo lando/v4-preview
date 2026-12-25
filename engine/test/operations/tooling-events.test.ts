@@ -441,8 +441,14 @@ test("one prompt lists and covers everything a new event step reaches", async ()
   expect(Exit.isSuccess(exit), JSON.stringify(exit)).toBe(true);
   expect(h.executed).toEqual(reachedOrder);
   expect(prompts).toHaveLength(1);
-  const [, ...lines] = prompts[0]?.split("\n") ?? [];
-  expect(lines).toEqual(reachedItems.map((item) => expect.stringContaining(item)));
+  const places = prompts[0]?.split("\n").filter((line) => line.startsWith("    from ")) ?? [];
+  expect(places).toEqual(
+    reachedItems.map((item) => expect.stringContaining(item.replace(/\.(\d+)(?=\.|$)/gu, "[$1]"))),
+  );
+  // The new step's own item is enough to judge it, even when what it reaches was approved before.
+  const [, step] = prompts[0]?.split("\n\n") ?? [];
+  for (const command of ["pre-host", "leaf-body", "nested-host", "lando greet", "post-host"])
+    expect(step).toContain(command);
 });
 
 test("a refused event step lists everything it reaches and runs none of it", async () => {

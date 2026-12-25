@@ -1,6 +1,6 @@
 import { annotateFailureRole, mapFailures } from "@lando/sdk/command-result";
 import {
-  ServiceName,
+  type ServiceName,
   type ServicePlan,
   type StartedServiceArtifact,
   clonedServiceParent,
@@ -8,33 +8,40 @@ import {
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import {
   BuildOrchestrator,
+  ConfigService,
   EnvironmentValueResolver,
   EventService,
   PathsService,
   RuntimeProviderRegistry,
   StateStore,
 } from "@lando/sdk/services";
-import { Cause, Context, Effect, Exit, Layer } from "effect";
+import { Cause, Context, Effect, Exit, Layer, Option } from "effect";
 import { buildPrepareJobConsumer } from "../planner/build-prepare.ts";
-import { derivedServiceSource } from "../planner/derived-source.ts";
 import { captureHostProbeRunners, validateHealthcheckExecution } from "../subsystems/healthcheck/attempt.ts";
 import { runAppBuild } from "./build-app-runner.ts";
 import { buildStepFor } from "./build-artifact-cache.ts";
 import { publishArtifactBuildStepSkip, redactedBuildContext } from "./build-artifact-events.ts";
 import { artifactBuildStoreKey } from "./build-artifact-name.ts";
 import { ArtifactOutcomesRef, artifactOutcomesForPlan } from "./build-artifact-outcomes.ts";
+import { projectArtifacts } from "./build-artifact-projection.ts";
 import { sweepBuiltArtifacts } from "./build-artifact-reclamation.ts";
 import { openArtifactBuildResults } from "./build-artifact-results.ts";
-import { serviceWithArtifact } from "./build-artifact-runner.ts";
 import { buildService } from "./build-artifact-service.ts";
-import { sameArtifactBuild } from "./build-key.ts";
+import {
+  type PlannedServices,
+  artifactBuildTargets,
+  sharedBuildSource,
+  withSharedArtifacts,
+} from "./build-artifact-sharing.ts";
 import { BuildOwner } from "./build-owner.ts";
+import { resolveBuildProxy } from "./build-proxy.ts";
 import { registerBuildRedaction } from "./build-redaction.ts";
 import { buildResultsError } from "./build-results.ts";
 import { openBuildSecrets } from "./build-secrets.ts";
 import { BuildSourceStore } from "./build-source-store.ts";
 import { makeBuildTaskProgress } from "./build-task-progress.ts";
 import { sweepAppBuildTranscripts } from "./build-transcript-cleanup.ts";
+import { reportAllUnavailable } from "./needed-secrets.ts";
 
 const SelectedProvider = Context.Reference<RuntimeProviderShape | undefined>(
   "@lando/engine/SelectedBuildProvider",
@@ -70,10 +77,8 @@ export const withBuildProvider = <A, E, R>(
   provider: RuntimeProviderShape,
 ): Effect.Effect<A, E, R> => effect.pipe(Effect.provideService(SelectedProvider, provider));
 
-type Services = Readonly<Record<string, ServicePlan>>;
-
-const AppServices = Context.Reference<Services | undefined>("@lando/engine/AppBuildServices", {
-  defaultValue: (): Services | undefined => undefined,
+const AppServices = Context.Reference<PlannedServices | undefined>("@lando/engine/AppBuildServices", {
+  defaultValue: (): PlannedServices | undefined => undefined,
 });
 
 /**
@@ -82,39 +87,12 @@ const AppServices = Context.Reference<Services | undefined>("@lando/engine/AppBu
  */
 export const withAppServices = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
-  services: Services,
+  services: PlannedServices,
 ): Effect.Effect<A, E, R> => effect.pipe(Effect.provideService(AppServices, services));
-
-/** The service whose artifact build `service` shares: its own inputs would build the same image. */
-const sharedBuildSource = (service: ServicePlan, app: Services): string | undefined => {
-  const parentName = clonedServiceParent(service);
-  const parent = parentName === undefined ? undefined : app[parentName];
-  // The app's own copy of the service is compared, because a selected one can carry start overlays.
-  if (parent === undefined || !sameArtifactBuild(app[service.name] ?? service, parent))
-    return derivedServiceSource(service);
-  return derivedServiceSource(parent) ?? parent.name;
-};
-
-const artifactBuildTargets = (selected: Services, app: Services) => {
-  const targets = new Map<string, ServicePlan>();
-  for (const service of Object.values(selected)) {
-    if (buildPrepareJobConsumer(service) !== undefined) continue;
-    const source = sharedBuildSource(service, app);
-    if (source === undefined) {
-      targets.set(service.name, service);
-    } else if (!Object.hasOwn(selected, source) && !targets.has(source)) {
-      // A selection without the source carries the finalized image inputs. Build under the
-      // source's name for the provider, build key and receipt, never for apply.
-      const { provenance: _provenance, ...inputs } = service;
-      targets.set(source, { ...inputs, name: ServiceName.make(source) });
-    }
-  }
-  return Object.fromEntries(targets);
-};
 
 const buildWaves = (
   services: ReadonlyArray<ServicePlan>,
-  selected: Services,
+  selected: PlannedServices,
 ): ReadonlyArray<ReadonlyArray<ServicePlan>> => {
   const waitsForParent = (service: ServicePlan): boolean => {
     const parent = clonedServiceParent(service);
@@ -125,31 +103,6 @@ const buildWaves = (
   );
 };
 
-/** Only the artifact crosses from a build target to a worker, companion, or prepare job. */
-const withSharedArtifacts = (
-  selected: Services,
-  app: Services,
-  realized: ReadonlyMap<string, ServicePlan>,
-): Record<string, ServicePlan> =>
-  Object.fromEntries(
-    Object.entries(selected).map(([name, service]) => {
-      const own = realized.get(name);
-      if (own !== undefined) return [name, own];
-      const source = buildPrepareJobConsumer(service) ?? sharedBuildSource(service, app);
-      const artifact = source === undefined ? undefined : realized.get(source)?.artifact;
-      if (artifact?.kind !== "ref") return [name, service];
-      return [
-        name,
-        serviceWithArtifact(service, {
-          providerId: service.provider,
-          ref: artifact.ref,
-          ...(artifact.digest === undefined ? {} : { digest: artifact.digest }),
-          ...(artifact.origin === undefined ? {} : { origin: artifact.origin }),
-        }),
-      ];
-    }),
-  );
-
 export const layer = Layer.effect(
   BuildOrchestrator,
   Effect.gen(function* () {
@@ -158,6 +111,7 @@ export const layer = Layer.effect(
     const registry = yield* RuntimeProviderRegistry;
     const stateStore = yield* StateStore;
     const sourceStore = yield* Effect.serviceOption(BuildSourceStore);
+    const config = Option.getOrUndefined(yield* Effect.serviceOption(ConfigService));
     const secretResolver = yield* Effect.serviceOption(EnvironmentValueResolver);
     const hostProbeRunners = yield* captureHostProbeRunners;
 
@@ -169,7 +123,8 @@ export const layer = Layer.effect(
         const operationKeys = operation?.refresh === refresh ? operation.built : undefined;
         const artifacts = artifactOutcomesForPlan(yield* ArtifactOutcomesRef, plan.id);
         const provider = (yield* SelectedProvider) ?? (yield* registry.select(plan));
-        const redaction = yield* registerBuildRedaction(plan);
+        const buildProxy = yield* resolveBuildProxy(config);
+        const redaction = yield* registerBuildRedaction(plan, buildProxy.proxy);
         const app = (yield* AppServices) ?? plan.services;
         const targets = artifactBuildTargets(plan.services, app);
         const progress = makeBuildTaskProgress(events, { ...plan, services: targets });
@@ -199,6 +154,7 @@ export const layer = Layer.effect(
                   previousBuildKey: operationKeys?.get(service.name),
                   plan,
                   redaction,
+                  buildProxy,
                   service,
                   stateStore,
                   sourceStore,
@@ -212,7 +168,23 @@ export const layer = Layer.effect(
             );
           const built = yield* Effect.forEach(buildWaves(Object.values(targets), plan.services), buildBatch, {
             concurrency: 1,
-          }).pipe(Effect.map((waves) => waves.flat()));
+          }).pipe(
+            Effect.map((waves) => waves.flat()),
+            // The first missing secret ends the phase, so name what the other images need as well.
+            reportAllUnavailable(
+              Effect.suspend(() => {
+                const withSecrets = Object.values(targets).filter(
+                  (service) => (service.buildSecrets?.length ?? 0) > 0,
+                );
+                return refresh
+                  ? buildSecrets.unavailable(withSecrets)
+                  : projectArtifacts(
+                      { provider, plan, app, stateStore, storeKey },
+                      new Set(withSecrets.map(({ name }) => name)),
+                    ).pipe(Effect.flatMap(({ builds }) => buildSecrets.unavailable(builds)));
+              }),
+            ),
+          );
           const realized = new Map<string, ServicePlan>();
           for (const { service, buildKey, outcome } of built) {
             realized.set(service.name, service);

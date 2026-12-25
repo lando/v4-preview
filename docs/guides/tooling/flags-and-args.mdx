@@ -147,6 +147,8 @@ Lando binds invocation values as data through generated environment entries name
 
 Each input is forwarded only if the task has not already read it. In `cmd: echo "{{ flags.name }}"`, `name` is consumed, but an unrelated declared `--verbose` still reaches the last command. Reads in var definitions and step `env`, `dir`, `user`, or `service` also consume their inputs. Selecting `service: ":target"` consumes `--target` itself. Computed or whole-group reads consume that whole input group. Unconsumed arguments retain declaration order; a missing positional already handled by interpolation no longer leaves a forwarding gap. Tasks without bindings keep their normal forwarding.
 
+In a `cmd: |` block, the last command is the one that ends the block. A comment after it doesn't matter. Nothing can follow a here-document or a closed `if` or loop, so Lando refuses a block that ends in one with `ToolingCompileError` when it has input to add, before anything runs. Read the input by name, or end the block with the command that takes it.
+
 For a task with no declared flags or args, `{{ raw }}` inserts the passthrough tail as separate arguments, each through its own generated environment entry. Use it alone in an unquoted argument word after the executable, never inside quotes, another word, or a redirection. Shell word boundaries are spaces, tabs, newlines, and the operators around a word. A nonbreaking space (U+00A0) is an ordinary word character, so a raw interpolation with one between it and `pre` or `post` refuses. Empty elements remain empty arguments. With argv-list `cmd`, an element exactly equal to `{{ raw }}` splices the tail; the resulting list still needs a nonempty executable. Reading `raw` consumes the tail so Lando does not append it again.
 
 `task` exposes `name`, `subnamespace`, `commandNamespace`, and `canonicalId`. For `app:db:dump`, these are `db:dump`, `db`, `app`, and `app:db:dump`. A task with no subnamespace gets an empty `subnamespace`. These values are data too.
@@ -596,7 +598,9 @@ A var can't have a `default:` or `prompt:` key. Lando rejects them at load with 
 
 ## Fix an unavailable task
 
-A task whose declaration contradicts itself doesn't take the app down with it. Two flags sharing an alias, a default outside its choices, a wrapper with two commands, an `env` key starting with `LANDO_`, and a `service: ":<flag>"` selector with no such flag all count. Unrelated tasks and `lando start` keep working unless a lifecycle hook calls the malformed task. That call follows the usual event failure policy: a failing pre-event stops the operation, while a post-event failure produces a warning. Both retain the task's diagnostic and correction.
+A task whose declaration contradicts itself doesn't take the app down with it. Two flags sharing an alias, a default outside its choices, a wrapper with two commands, a reserved `env` key, and a `service: ":<flag>"` selector with no such flag all count. Unrelated tasks and `lando start` keep working unless a lifecycle hook calls the malformed task. That call follows the usual event failure policy: a failing pre-event stops the operation, while a post-event failure produces a warning. Both retain the task's diagnostic and correction.
+
+The reserved `env` keys are `LANDO` and every name that starts with `LANDO_`, except names that start with `LANDO_EVENT_`. Any task can set those, whether or not an event runs it. They're meant for [event data](../landofile/events.mdx), but they hold whatever you write. When you run the task by hand, there is no event, so a value that reads `event.*` fails the task unless it has a fallback, such as `"{{ default(event.app.root, '') }}"`.
 
 `lando --help` lists the broken task with an `[unavailable]` marker, and `lando help --format=json` carries the reason as `loadError` on its row. The task itself refuses every request with `ToolingCompileError` before any command runs:
 
@@ -1089,6 +1093,42 @@ expect(JSON.parse(lastRun.stdout).result.value).toEqual([":node-install-run", "s
     </Step>
     <Step name="cleanup-malformed-task">
       <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="add-unread-input-to-a-host-block" render={false} reason="Regression for #4238: unread input joins the last command of a block instead of running as its own command">
+    <Step name="prepare-host-blocks">
+      <UseFixture name="block-input" />
+      <Run command="lando app:trust --format=json" />
+    </Step>
+    <Step name="run-host-blocks">
+      <Verify command="lando host-say --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"first\\\\non host:\\\\n\"" } }} />
+      <Verify command="lando host-say hello --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"first\\\\non host: hello\\\\n\"" } }} />
+      <Verify command="lando host-say --tone=warm --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"first\\\\non host: --tone=warm\\\\n\"" } }} />
+      <Verify command="lando host-branch --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"ran\\\\n\"" } }} />
+      <Verify command="lando host-branch hello --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"ToolingCompileError\"[\\s\\S]*ends with `fi`" } }} />
+    </Step>
+    <Step name="cleanup-host-blocks">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="add-unread-input-to-a-container-block" layer="e2e" timeout={300000} render={false} reason="Regression for #4238: the container shell passes unread input to the last command of a block, and a here-document or a one-line command that no word can follow still runs without any, as a task and an event step">
+    <Step name="start-block-container">
+      <UseFixture name="block-input" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="run-container-blocks">
+      <Verify command="lando say --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"first\\\\nin app:\\\\n\"" } }} />
+      <Verify command="lando say hello --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"first\\\\nin app: hello\\\\n\"" } }} />
+      <Verify command="lando note --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"a note\\\\n\"" } }} />
+      <Verify command="lando where --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"/tmp\\\\n\"" } }} />
+      <Verify command="lando started --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"ready\\\\n\"" } }} />
+      <Verify command="lando note hello --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"ToolingCompileError\"[\\s\\S]*ends with a here-document" } }} />
+    </Step>
+    <Step name="cleanup-block-container">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 

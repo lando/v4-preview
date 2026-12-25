@@ -1,3 +1,7 @@
+import {
+  environmentSettings,
+  environmentSettingsExtension,
+} from "@lando/container-runtime/create-fingerprint";
 import { PROJECT_USER_MAPPING_EXTENSION_KEY } from "@lando/container-runtime/project-user-realization";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { LandofileValidationError } from "@lando/sdk/errors";
@@ -20,7 +24,7 @@ import {
 } from "@lando/sdk/schema";
 import { Effect, Predicate, Schema } from "effect";
 import { selectCommandIdentity } from "../services/execution-identity.ts";
-import { dnsNameClaims } from "./dns-name-validation.ts";
+import { plannedDnsNameClaims } from "./dns-name-validation.ts";
 import {
   SERVICE_FEATURES_EXTENSION_KEY,
   serviceFeatureBuildSteps,
@@ -80,12 +84,10 @@ export const createBuildPrepareJobs = Effect.fn("AppPlanner.buildPrepareJobs")(f
     });
   const slug = input.nativeSlug ?? input.appSlug;
   const claimed = new Map(
-    dnsNameClaims({
-      services: Object.fromEntries(
-        input.plannedServiceDrafts.map((entry) => [entry.name, entry.draft.normalizedConfig]),
-      ),
-      appSlug: input.appSlug,
-    }).map((claim) => [claim.name.toLowerCase(), claim.service]),
+    plannedDnsNameClaims(input.plannedServiceDrafts, input.appSlug).map((claim) => [
+      claim.name.toLowerCase(),
+      claim.service,
+    ]),
   );
   for (const name of services.keys()) {
     claimed.set(name.toLowerCase(), name);
@@ -187,6 +189,7 @@ export const createBuildPrepareJobs = Effect.fn("AppPlanner.buildPrepareJobs")(f
           buildSteps: serviceFeatureBuildSteps(consumer.extensions).filter((step) => step.phase !== "app"),
         },
         ...(mapping === undefined ? {} : { [PROJECT_USER_MAPPING_EXTENSION_KEY]: mapping }),
+        ...environmentSettingsExtension(environmentSettings(consumer)),
         [BUILD_PREPARE_JOB_EXTENSION_KEY]: {
           consumer: entry.name,
           digest,

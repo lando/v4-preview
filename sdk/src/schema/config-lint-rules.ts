@@ -157,7 +157,7 @@ export const CONFIG_LINT_RULES = {
     stages: ["resolve", "planning"],
     severities: ["error"],
     summary:
-      "Service configuration: an unknown app primary service, native port variables, reserved ports, unsupported versions, storage scopes, duplicate log source ids, `appMount`, `webroot`, `ini`, `cnf`, `conf`, or `extensions` on a type without support, settings a service type cannot render, and endpoint declarations.",
+      "Service configuration: an unknown app primary service, native port variables, reserved ports, unsupported versions, storage scopes, duplicate log source ids, `appMount`, `webroot`, `ini`, `cnf`, `conf`, `extensions`, or `xhprof` on a type without support, settings a service type cannot render, and endpoint declarations.",
     examplePaths: [
       "services.db.environment.PGPORT",
       "services.web.endpoints",
@@ -192,7 +192,7 @@ export const CONFIG_LINT_RULES = {
       {
         id: "settings.managed-key",
         summary:
-          "A settings key Lando manages through another field, such as `xdebug.mode` while `xdebug:` is enabled.",
+          "A settings key Lando manages through another field, such as `xdebug.mode` while `xdebug:` is enabled or `auto_prepend_file` while `xhprof:` is.",
       },
       {
         id: "settings.reserved-mount",
@@ -219,6 +219,16 @@ export const CONFIG_LINT_RULES = {
         id: "extensions.author-owned-runtime",
         summary:
           "`extensions` on a service with its own image or build. Lando installs PHP extensions only in its own PHP image.",
+      },
+      {
+        id: "xhprof.author-owned-runtime",
+        summary:
+          "`xhprof:` on a service with its own image or build. Lando sets up XHProf only in its own PHP image.",
+      },
+      {
+        id: "xhprof.open-basedir",
+        summary:
+          "`ini.open_basedir` leaves out a directory PHP must read while `xhprof:` is set, so every web request would fail.",
       },
     ],
   },
@@ -429,6 +439,11 @@ export const CONFIG_LINT_RULES = {
         id: "refused-command",
         summary:
           "A `command` step names a command that exists but that Lando refuses here: one no event step can run, such as `db:creds:apply`, or one that would start the event it runs in again, such as `app:start` or `app:restart` in `post-start`.",
+      },
+      {
+        id: "host-choice",
+        summary:
+          'A step that runs on your computer uses `event.*` where only text belongs, and so could run something you never approved. It may use `event.*` in `if`, in `for`, and in `env` variables whose names start with `LANDO_EVENT_`, and `event.plan` only in `if`. The same goes for every part of a task the step runs, if any part of it runs on your computer, for a `task` or `command` name that the `for` items don\'t settle, and for a `for` item that is `":host"`. Lando does not start or trust the app until you fix it.',
       },
       {
         id: "container-step-unavailable",

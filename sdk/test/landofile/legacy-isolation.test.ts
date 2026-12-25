@@ -36,8 +36,8 @@ describe("legacy mode leaves the v4 parser restrictions alone", () => {
     }
   });
 
-  test("v4 accepts block scalars while still rejecting flow maps", () => {
-    const rejected = ["a:\n  b: {c: d}\n"];
+  test("v4 accepts block scalars while still rejecting spaced plain keys", () => {
+    const rejected = ["a:\n  b: {c d: e}\n"];
 
     for (const content of rejected) {
       expect(Exit.isFailure(parseV4(content))).toBe(true);

@@ -7,7 +7,9 @@ import rootManifest from "../../../package.json";
 import { CI_PLATFORMS } from "../../../scripts/ci-platforms.ts";
 import {
   CI_JOB_TIERS,
+  WINDOWS_APP_PATHS,
   arm64PlanningPaths,
+  capMergeGroupSelection,
   jobSelected,
   resultFailures,
   selectPaths,
@@ -125,7 +127,48 @@ describe("CI selection", () => {
       reason: "Bun toolchain change",
       providerChanges,
       arm64PlanningChanges: false,
+      windowsAppChanges: providerChanges,
     });
+  });
+
+  test.each([
+    "container-runtime/src/podman/exec-transport.ts",
+    "plugins/provider-lando/src/setup.ts",
+    "plugins/ca-mkcert/src/root.ts",
+    "core/container-helper/main.go",
+    "engine/src/operations/uninstall.ts",
+    "engine/src/subsystems/host-proxy/run-directory.ts",
+    "engine/src/subsystems/proxy/registry.ts",
+    "engine/src/subsystems/detached-worker/claim.ts",
+    "engine/src/operations/destroy-file-sync.ts",
+    "engine/src/planner/file-sync.ts",
+    "engine/src/plugins/file-sync-policy.ts",
+    "engine/src/lifecycle/service-certificates.ts",
+    "engine/src/update/windows.ts",
+    "scripts/assemble-runtime-bundle.ts",
+    "scripts/build-runtime-bundle.ts",
+    "scripts/runtime-bundle-sources.ts",
+    "core/test/live/native-app-lifecycle-live.integration.test.ts",
+    ".github/workflows/ci.yml",
+  ])("starts an app on Windows for %s, but never in the merge queue", (path) => {
+    const windows = { "provider-integration-windows-x64": { result: "skipped" } };
+    const queued = capMergeGroupSelection("merge_group", selectPaths([path]));
+    expect(resultFailures(pullRequest([path]), windows)).not.toEqual([]);
+    expect(resultFailures({ ...queued, mergeQueue: true }, windows)).toEqual([]);
+  });
+
+  test("names only paths that exist in the rule for starting an app on Windows", async () => {
+    const tracked = (await Bun.$`git ls-files`.cwd(TEST_ROOT).text()).split("\n");
+    const stale = WINDOWS_APP_PATHS.filter(
+      // An alternation could hide a branch that matches nothing.
+      (pattern) => pattern.source.includes("|") || !tracked.some((path) => pattern.test(path)),
+    );
+    expect(stale.map(String)).toEqual([]);
+  });
+
+  test("does not start an app on Windows for an unrelated change", () => {
+    const windows = { "provider-integration-windows-x64": { result: "skipped" } };
+    expect(resultFailures(pullRequest(["core/src/cli/run.ts"]), windows)).toEqual([]);
   });
 
   test("selects every existing platform tier for a Bun toolchain change", () => {
@@ -325,6 +368,7 @@ describe("CI selection", () => {
       broad: false,
       providerChanges: true,
       arm64PlanningChanges: true,
+      windowsAppChanges: event === "pull_request",
       mergeQueue: event === "merge_group",
     });
   });
@@ -450,6 +494,7 @@ describe("CI selection", () => {
         reason: "changed paths",
         providerChanges: false,
         arm64PlanningChanges: false,
+        windowsAppChanges: false,
         mergeQueue: false,
       });
     } finally {
@@ -485,12 +530,20 @@ describe("CI selection", () => {
   test.each(
     (["docs", "guides", "runtime", "providers", "broad"] as const).flatMap((profile) =>
       [false, true].flatMap((mergeQueue) =>
-        [false, true].map((arm64PlanningChanges) => ({ profile, mergeQueue, arm64PlanningChanges })),
+        [false, true].flatMap((arm64PlanningChanges) =>
+          // Every path that affects starting an app on Windows selects at least the runtime profile.
+          (profile === "docs" || profile === "guides" ? [false] : [false, true]).map((windowsAppChanges) => ({
+            profile,
+            mergeQueue,
+            arm64PlanningChanges,
+            windowsAppChanges,
+          })),
+        ),
       ),
     ),
   )(
     "executes the %o graph without cascading policy-intended skips",
-    async ({ profile, mergeQueue, arm64PlanningChanges }) => {
+    async ({ profile, mergeQueue, arm64PlanningChanges, windowsAppChanges }) => {
       const jobs = Schema.decodeUnknownSync(
         Schema.Struct({
           jobs: Schema.Record(Schema.String, Schema.Struct({ if: Schema.optional(Schema.String) })),
@@ -519,13 +572,21 @@ describe("CI selection", () => {
       const providers = [...runtime, "provider-integration-linux-x64-runner"];
       // Linux arm64 guide scenarios run for architecture-sensitive changes or in the merge queue.
       const linuxArm64Guides = ["container-helper-arm64", "guide-scenarios-linux-arm64"];
-      const withArm64 = (selected: readonly string[]) =>
-        mergeQueue || arm64PlanningChanges ? [...selected, ...linuxArm64Guides] : selected;
+      const windowsApp = [
+        "build-windows-x64",
+        "runtime-bundle-win32-x64",
+        "provider-integration-windows-x64",
+      ];
+      const withConditional = (selected: readonly string[]) => [
+        ...selected,
+        ...(mergeQueue || arm64PlanningChanges ? linuxArm64Guides : []),
+        ...(windowsAppChanges ? windowsApp : []),
+      ];
       const expected = {
         docs,
-        guides: withArm64(guides),
-        runtime: withArm64(runtime),
-        providers: withArm64(providers),
+        guides: withConditional(guides),
+        runtime: withConditional(runtime),
+        providers: withConditional(providers),
         broad: Object.keys(CI_JOB_TIERS),
       }[profile];
       expect(Object.keys(jobs)).toEqual(expect.arrayContaining(expected));
@@ -534,6 +595,7 @@ describe("CI selection", () => {
         broad: profile === "broad",
         mergeQueue,
         arm64PlanningChanges,
+        windowsAppChanges,
         reason: "graph",
       } as const;
       const needs = {
@@ -550,6 +612,7 @@ describe("CI selection", () => {
             broad: String(selection.broad),
             merge_queue: String(mergeQueue),
             arm64_planning_changes: String(arm64PlanningChanges),
+            windows_app_changes: String(windowsAppChanges),
           },
         },
       };
@@ -566,7 +629,7 @@ describe("CI selection", () => {
         expect({ id, selected: actual }).toEqual({ id, selected: expected.includes(id) });
       }
       expect(resultFailures(selection, needs)).toEqual([]);
-      for (const id of linuxArm64Guides) {
+      for (const id of [...linuxArm64Guides, ...windowsApp]) {
         const verdict = resultFailures(selection, { [id]: { result: "skipped" } });
         expect({ id, verdict }).toEqual({ id, verdict: expected.includes(id) ? [`${id}: skipped`] : [] });
       }
@@ -747,6 +810,7 @@ describe("platform build path selection", () => {
       reason: "platform build path",
       providerChanges: false,
       arm64PlanningChanges: false,
+      windowsAppChanges: expect.any(Boolean),
       mergeQueue: false,
     });
     for (const { id } of CI_PLATFORMS) {
@@ -780,6 +844,7 @@ describe("platform build path selection", () => {
       reason: "platform build path",
       providerChanges: true,
       arm64PlanningChanges: false,
+      windowsAppChanges: true,
     });
   });
 });

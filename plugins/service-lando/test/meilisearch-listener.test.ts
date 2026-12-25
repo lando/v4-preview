@@ -23,6 +23,7 @@ test.each(["0.0.0.0:7702", "bad", "127.0.0.1:7701", "[::1]:7701", ":0", ":65536"
     // When
     const result = await Effect.runPromise(
       validate({
+        appName: "myapp",
         serviceName: "search",
         serviceType: "meilisearch",
         appRoot: "/srv/apps/search",

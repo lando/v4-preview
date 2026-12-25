@@ -39,7 +39,7 @@ const fullView = { path: Schema.optionalKey(Schema.Never), subcommand: Schema.op
 export const AppConfigResultSchema = Schema.Union([
   ConfigDescribeResultSchema,
   Schema.Struct({
-    app: metadata.app,
+    app: Schema.String,
     source: Schema.Literal("resolved"),
     landofile: LandofileShape,
     sources: metadata.sources,
@@ -49,6 +49,7 @@ export const AppConfigResultSchema = Schema.Union([
   Schema.Struct({
     ...metadata,
     ...fullView,
+    app: Schema.String,
     source: Schema.Literal("merged"),
     landofile: LandofileSourceTree,
   }),

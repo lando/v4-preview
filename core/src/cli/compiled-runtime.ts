@@ -55,7 +55,7 @@ export const commandErrorMessage = (
   failure: ProjectedFailure,
   commandId = "cli:unknown",
   redactor?: Redactor,
-  invocation?: Pick<CliInvocationContext, "env" | "coldConfig">,
+  invocation?: Pick<CliInvocationContext, "env" | "coldConfig" | "io">,
   usage = false,
   rendererMode: RendererMode = DEFAULT_RENDERER_MODE,
 ): string => {
@@ -65,7 +65,7 @@ export const commandErrorMessage = (
     context,
     rendererMode,
     ...(redactor === undefined ? {} : { redactor }),
-    ...(invocation === undefined ? {} : { hostEnv: invocation.env }),
+    ...(invocation === undefined ? {} : { hostEnv: invocation.env, io: invocation.io }),
     ...(usage ? { usage } : {}),
   });
 };

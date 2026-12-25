@@ -121,7 +121,7 @@ test("carries the stable reason for a semantic env refusal", async () => {
 
 test("reports YAML errors in physical script coordinates", async () => {
   const { result } = await lint({
-    "bad.bun.sh": "#!/usr/bin/env bun\n\n# ---\n# desc: valid\n# flags: {invalid: true}\n# ---\necho hi",
+    "bad.bun.sh": "#!/usr/bin/env bun\n\n# ---\n# desc: valid\n# flags: {invalid: true\n# ---\necho hi",
   });
   expect(defects(result)).toEqual([
     expect.objectContaining({ rule: "script.front-matter", line: 5, column: 10 }),
@@ -202,7 +202,7 @@ test.each([
 test("retains script metadata and body findings when the Landofile cannot load", async () => {
   const { result } = await lint(
     { "bad.bun.sh": "echo hi", "body.bun.sh": "# ---\n# desc: x\n# ---\necho ${HOME}" },
-    "name: {invalid: true}\n",
+    "name: {invalid: true\n",
   );
   expect(result.valid).toBe(false);
   expect(
@@ -252,7 +252,8 @@ test("reports host script presence once, without script contents or a change to 
       severity: "info",
       path: [],
       source: { layer: "script", file: join(root, ".lando", "scripts", "ops", "demo.bun.sh"), path: [] },
-      message: "Project declares a host script.",
+      message: "Lando asks before it does this on your computer:",
+      detail: ["Run this script when you use `lando ops:demo`", "  A change to it asks again."],
     },
   ]);
 });

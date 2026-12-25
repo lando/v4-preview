@@ -44,7 +44,7 @@ A service-type finding is reported at the field that is wrong, with the remediat
 
 Lint checks the fields and expression sites in [each variant](./your-landofile.mdx#switch-images-with-a-variant), even when `when` is false. For example, a literal `$TAG` in an image name can produce a warning at `variants[0].config.services.web.image` even if the variant doesn't apply.
 
-Lint lists what needs your approval before it reaches the host as `landofile.host-access`, with `severity: "info"`. These findings leave `valid` true and stay in the report after you run `lando app:trust`. Each tooling command and event step is reported where `lando app:trust` approves it: an event step at `events.<event>[<index>]`, including one whose target depends on an expression, a plugin's command, or a task a service type adds. A finding for a file that leads outside the project names that file. A mount or secret outside the project is reported the same way: when `./data` is a link, the message says which folder it leads to. See [when Lando asks before an event step runs](./events.mdx) for which steps need approval.
+Lint lists what needs your approval before it reaches the host as `landofile.host-access`, with `severity: "info"`. These findings leave `valid` true and stay in the report after you run `lando app:trust`. Each tooling command and event step is reported where `lando app:trust` approves it: an event step at `events.<event>[<index>]`, including one whose target depends on an expression, a plugin's command, or a task a service type adds. Its `detail` is the text Lando asks you about: what happens on your computer, and the exact command, folder, or setting. For a file, mount, or secret that leads outside the project, it names the real path, so when `./data` is a link, it says which folder that is. See [when Lando asks before an event step runs](./events.mdx) for which steps need approval.
 
 An include failure points at the entry that declared it: `path` is `["includes", <index>]` and `source.file` is the file holding that list, so a fragment that fails inside a nested include names the fragment and the layer that pulled it in, not your root Landofile. Tooling includes work the same way. A `kind: tooling` entry reports `["includes", <index>]`, and a `toolingIncludes:` entry reports `["toolingIncludes", <namespace>]`, with the file and layer that declared it.
 
@@ -152,12 +152,14 @@ JSON output is a stable `ConfigLintResult` for editor integrations:
 ```
 {
   app, file, landofile, valid,
-  violations: [{ rule, reason?, severity, path, message, scopes?, source?, suggestion?, related?, line?, column? }],
+  violations: [{ rule, reason?, severity, path, message, detail?, scopes?, source?, suggestion?, related?, line?, column? }],
   skipped?: [{ stage, reason, path?, source?: { file, layer, path }, message }]
 }
 ```
 
 `file` is the primary finding's file: the first non-script error's source file when errors exist, otherwise the first non-script warning's file, or the discovered Landofile. `landofile` is always the discovered root Landofile path. When findings span more than one file, text output notes the distinct file count in the header (for example, `(across 3 files)`). Each finding extends `ValidationIssue` with a stable `rule` and a `severity` of `error` or `warning`. `valid` means there are no error-severity findings; warnings alone leave it true. `path` is an array of keys and indexes, `["services", "web", "ports", 0, "target"]`, so a consumer walks it without splitting on dots or guessing whether `0` was a key or an index. `message` says what is wrong. `suggestion`, when present, says how to fix it. A `landofile.load` finding also carries `reason`, a stable id for the cause: the failing issue's own rule, such as `unsupported-secret-reference` or `unsupported-expression`, or the failure's error tag, such as `LandofileIncludeError`. A [tooling declaration finding](#read-tooling-declaration-findings) carries one too, such as `alias-collision`. Match on `reason` instead of parsing `message`. `related`, when present, lists the other declarations that explain a conflict. It holds locations only, never the values written there.
+
+`detail` holds more lines about the finding. A `landofile.host-access` finding lists there what Lando would ask you to approve, with each line of a command as its own entry.
 
 `skipped` lists checks lint couldn't run. Match on `stage` and `reason`, not on `message`. For missing content, `effective` / `load-failure` means full effective validation, service resolution and planning were skipped, even if a proven literal produced a finding. An isolated failure can skip checks on one entry (`resolve` / `unavailable`). If an expression error stops the resolve pass, lint reports the expression finding and records the remaining resolve checks as skipped (`resolve` / `earlier-errors`). Follow `path` to the effective value and `source`, when present, to the authored failure. Final planning can be skipped because of `earlier-errors`, a `diagnostic-document`, or `capabilities-undeclared`. An absent or empty list means lint recorded no omissions. Skips don't change `valid`.
 
@@ -297,7 +299,9 @@ A `task:` step can name a `.bun.sh` script by its name or its id, such as `hello
 
 If a [variant](./your-landofile.mdx#switch-images-with-a-variant) defines the missing service or task but its `when` is false, the finding says so. A wrong `toolingDefaults.service` is one finding at `toolingDefaults.service`, however many tasks inherit it.
 
-These mistakes don't stop Lando from planning the app. Only the step or task with the wrong name fails, and what that means for `lando start` depends on the event; see [Handle a failed step](./events.mdx#handle-a-failed-step). `lando app:cache:refresh` and `lando start` print each wrong event step as a `LANDO_EVENT_TARGET_INVALID` warning. They don't report wrong `service` values in tooling tasks.
+These mistakes don't stop Lando from planning the app, with one exception. Suppose a step passes `event.*`, in `vars`, `flags`, `args`, or `raw`, to a `task` that doesn't exist, or to an unknown `command` with a colon in its id, such as `app:biuld`. The name could belong to a script or a plugin command that runs on your computer, so lint also reports `host-choice`, and `lando start` refuses to run until you fix it. See [Run tasks at app lifecycle events](./events.mdx) for where a step can use `event.*`.
+
+Otherwise, only the step or task with the wrong name fails, and what that means for `lando start` depends on the event; see [Handle a failed step](./events.mdx#handle-a-failed-step). `lando app:cache:refresh` and `lando start` print each wrong event step as a `LANDO_EVENT_TARGET_INVALID` warning. They don't report wrong `service` values in tooling tasks.
 
 A step with `ignoreError: true` can hide the failure. The finding is then a warning, and its message says so. It stays an error when the event fails anyway, which `ignoreError` can't prevent: a step that needs approval, a command that would start its own event again, and a `command:` id that Lando refuses before the first step runs. Lando can't check that id early when the step's `flags`, `args`, or `raw` contain a `{{ }}` expression, so there `ignoreError` does hide it.
 
@@ -415,7 +419,7 @@ A task can pass the schema and still contradict itself. Lint reports each of the
 - a `default` outside its `choices`, a `required` input with a `default`, or a boolean flag with `choices`
 - args that mix ordered and unordered declarations, repeat an `order`, or put a required arg after an optional one
 - a `wrapper: true` task with more than one command, declared flags or args, or `arguments: false`
-- an `env` key named `LANDO` or starting with `LANDO_`
+- an `env` key named `LANDO` or starting with `LANDO_`, except `LANDO_EVENT_`, which any task can use
 - a `service: ":<flag>"` selector whose flag the task doesn't declare
 
 One run lists every affected task, not only the first. Fix them in any order.

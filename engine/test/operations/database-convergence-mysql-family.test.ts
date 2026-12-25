@@ -270,8 +270,8 @@ describe("mysqlFamily delta", () => {
       ["database"],
       ["user", "password"],
       ["user"],
-      ["user"],
-      ["user"],
+      [],
+      [],
     ]);
     const sql = stdinOf(steps).join("\n");
     expect(sql).toContain("CREATE DATABASE `appdb`;");
@@ -312,7 +312,7 @@ describe("mysqlFamily delta", () => {
     );
     const steps = await runAdmin(observedDelta(adapter, admin));
     expect(steps).toHaveLength(3);
-    expect(steps.map((step) => [...step.members])).toEqual([["user"], ["user"], ["user"]]);
+    expect(steps.map((step) => [...step.members])).toEqual([["user"], [], []]);
     expect(stdinOf(steps)[0]).toContain("GRANT ALL PRIVILEGES ON `appdb`.* TO `lando`@`%`;");
     expect(stdinOf(steps)[1]).toContain("GRANT ALL PRIVILEGES ON `appdb\\_test%`.* TO `lando`@`%`;");
     expect(stdinOf(steps)[2]).toContain("GRANT ALL PRIVILEGES ON `test\\_appdb%`.* TO `lando`@`%`;");
@@ -331,7 +331,7 @@ describe("mysqlFamily delta", () => {
     );
     const steps = await runAdmin(observedDelta(adapter, admin));
     expect(steps).toHaveLength(2);
-    expect(steps.map((step) => [...step.members])).toEqual([["user"], ["user"]]);
+    expect(steps.map((step) => [...step.members])).toEqual([[], []]);
     expect(stdinOf(steps)[0]).toContain("GRANT ALL PRIVILEGES ON `appdb\\_test%`.* TO `lando`@`%`;");
     expect(stdinOf(steps)[1]).toContain("GRANT ALL PRIVILEGES ON `test\\_appdb%`.* TO `lando`@`%`;");
   });

@@ -1,4 +1,5 @@
 import {
+  AbsolutePath,
   type EndpointDeclaration,
   type GeneratedCertificateEndpoint,
   PortNumber,
@@ -27,7 +28,8 @@ export const generatedTlsServerName = (input: {
   readonly serviceName: string;
   readonly appName: string;
   readonly appRoot: string;
-}): string => serviceInternalAlias(input.serviceName, normalizeAppSlug(input.appName, input.appRoot));
+}): string =>
+  serviceInternalAlias(input.serviceName, normalizeAppSlug(input.appName, AbsolutePath.make(input.appRoot)));
 
 /** Whether the effective service asks for a generated leaf certificate. */
 export const generatedCertificateRequested = (config: { readonly certs?: unknown }): boolean =>

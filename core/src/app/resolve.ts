@@ -111,7 +111,7 @@ const planFromShape = Effect.fnUntraced(function* (
     { appRoot, file: sourcePath },
     yield* scopedLandofileRuntimeInputs,
   );
-  yield* assertUserAppIdNotReserved(landofile.document);
+  yield* assertUserAppIdNotReserved(landofile);
   yield* assertLandoVersionConstraint(landofile.document, provenanceOf(landofile), { sourcePath });
   return yield* planResolvedLandofile(landofile, appRoot);
 }, mapFailures(toAppResolveError));

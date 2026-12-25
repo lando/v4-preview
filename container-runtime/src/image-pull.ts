@@ -194,6 +194,7 @@ type PullFailureInput = {
   readonly ctx: ProviderErrorContext;
   readonly reference: string;
   readonly message: string;
+  readonly operation?: "pullArtifact" | "findArtifact";
   readonly status?: number;
   readonly source?: PullFailureSource;
   readonly signature?: PullFailureSignature;
@@ -206,8 +207,11 @@ const pullFailureFields = (input: PullFailureInput, failureKind: PullFailureKind
   const redactor = redactorFor(input.ctx);
   return {
     providerId: input.ctx.providerId,
-    operation: "pullArtifact",
-    message: redactString(`Container image pull failed: ${input.message}`, redactor),
+    operation: input.operation ?? "pullArtifact",
+    message: redactString(
+      `Container image ${input.operation === "findArtifact" ? "lookup" : "pull"} failed: ${input.message}`,
+      redactor,
+    ),
     details: redactDetails(
       input.source === undefined
         ? {
@@ -273,6 +277,62 @@ const pullFailureFromTransport = (
     : new ProviderUnavailableError(pullFailureFields(input, failureKind));
 };
 
+/** Reads the image the engine already has under `reference`; `undefined` when it has none. */
+const inspectLocalImage = Effect.fnUntraced(function* (
+  api: EngineHttpApi,
+  reference: string,
+  { ctx, dialect }: Pick<PullImageOptions, "ctx" | "dialect">,
+  operation: "pullArtifact" | "findArtifact",
+  redactor: ReturnType<typeof redactorFor>,
+): Effect.fn.Return<
+  PulledImage | undefined,
+  ProviderUnavailableError | ProviderConfigError | ProviderInternalError
+> {
+  const request = api.request;
+  if (request === undefined) {
+    return yield* Effect.fail(
+      missingApi(
+        ctx,
+        operation,
+        `provider-${ctx.providerId} ${operation} inspect requires a container engine API client.`,
+      ),
+    );
+  }
+  const response = yield* request(inspectRequest(dialect, reference));
+  if (response.status === 404) return undefined;
+  if (response.status !== 200) {
+    const message = withApiReason(
+      `${operation === "pullArtifact" ? "pre-pull" : "image"} inspect HTTP ${response.status}.`,
+      response,
+      redactor,
+    );
+    const details = httpResponseDetails(response);
+    return yield* Effect.fail(
+      pullFailure({ ctx, reference, operation, status: response.status, message, details }),
+    );
+  }
+  const inspect = dialect.inspect;
+  if (inspect === undefined) return { ref: reference };
+  const decoded = yield* parseEngineJson(response, ctx, operation, {
+    message: "Container engine API returned malformed JSON.",
+    details: redactResponseDetails(response, redactor),
+  });
+  const digest = inspect.decodeDigest(decoded, reference);
+  return { ref: reference, ...(digest === undefined ? {} : { digest }) };
+});
+
+/** The engine's copy of an image, or `undefined`. Never contacts a registry. */
+export const findImage = Effect.fn("RuntimeProvider.findImage")(function* (
+  api: EngineHttpApi,
+  reference: string,
+  options: Pick<PullImageOptions, "ctx" | "dialect">,
+) {
+  if (!isValidImageReference(reference)) {
+    return yield* Effect.fail(invalidImageReferenceError(options.ctx, "findArtifact", reference));
+  }
+  return yield* inspectLocalImage(api, reference, options, "findArtifact", redactorFor(options.ctx));
+});
+
 export const pullImage = Effect.fn("RuntimeProvider.pull")(function* <E = never>(
   api: EngineHttpApi,
   reference: string,
@@ -284,38 +344,8 @@ export const pullImage = Effect.fn("RuntimeProvider.pull")(function* <E = never>
   // Cache once per pull; never construct a redactor per progress/error line.
   const redactor = redactorFor(options.ctx);
   if (options.policy === "missing" || options.policy === "never") {
-    const request = api.request;
-    if (request === undefined) {
-      return yield* Effect.fail(
-        missingApi(
-          options.ctx,
-          "pullArtifact",
-          `provider-${options.ctx.providerId} pullArtifact inspect requires a container engine API client.`,
-        ),
-      );
-    }
-    const response = yield* request(inspectRequest(options.dialect, reference));
-    if (response.status === 200) {
-      const inspect = options.dialect.inspect;
-      if (inspect === undefined) return { ref: reference };
-      const decoded = yield* parseEngineJson(response, options.ctx, "pullArtifact", {
-        message: "Container engine API returned malformed JSON.",
-        details: redactResponseDetails(response, redactor),
-      });
-      const digest = inspect.decodeDigest(decoded, reference);
-      return { ref: reference, ...(digest === undefined ? {} : { digest }) };
-    }
-    if (response.status !== 404) {
-      return yield* Effect.fail(
-        pullFailure({
-          ctx: options.ctx,
-          reference,
-          status: response.status,
-          message: withApiReason(`pre-pull inspect HTTP ${response.status}.`, response, redactor),
-          details: httpResponseDetails(response),
-        }),
-      );
-    }
+    const local = yield* inspectLocalImage(api, reference, options, "pullArtifact", redactor);
+    if (local !== undefined) return local;
     if (options.policy === "never") {
       return yield* Effect.fail(
         new ProviderUnavailableError({

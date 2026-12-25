@@ -82,7 +82,7 @@ test.each([
   { handledServiceFields: ["framework"] },
   { handledServiceFields: ["cnf"] },
   { handledServiceFields: ["conf"] },
-  { handledServiceFields: ["extensions"] },
+  { handledServiceFields: ["extensions", "xhprof"] },
   { handledServiceFields: ["webroot", "consolePort", "allowOverride", "framework"] },
 ])("decodes successful effective field claims %j", ({ handledServiceFields }) => {
   // Given / When

@@ -1,9 +1,10 @@
+import { landofileNameSource } from "@lando/landofile/app-name";
 import { versionConstraintsFor } from "@lando/landofile/provenance";
 import { hasSkippedUnsatisfiedVersionConstraint } from "@lando/landofile/version-constraint";
 import { makeLandoPaths } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
 import {
-  AbsolutePath,
+  type AbsolutePath,
   AppId,
   type AppIdentity,
   type AppRef,
@@ -97,7 +98,7 @@ interface AssembleInput {
   readonly dataName?: string;
   readonly kind?: AppRef["kind"];
   readonly landofile: LoadScopedLandofile;
-  readonly appRoot: string;
+  readonly appRoot: AbsolutePath;
   readonly mode?: "validate";
   readonly readOnly?: boolean;
   readonly purpose: AppPlanPurpose;
@@ -135,6 +136,7 @@ function* assemblePlan(
     toolingResolution,
     provenance: landofileProvenance,
     invocationSites,
+    environmentSites,
     appRoot,
     appName,
     landofilePath,
@@ -177,12 +179,7 @@ function* assemblePlan(
     configured: globalConfig?.defaultRouterService,
     platform: policyOwner.platform,
   });
-  const { networkPlan, globalCas } = yield* planGlobalNetworkTrust({
-    network: globalConfig?.network,
-    env: authoredLandofile.context.env,
-    appRoot,
-    landofilePath,
-  });
+  const { networkPlan, globalCas } = yield* planGlobalNetworkTrust(known, authoredLandofile.context.env);
   const fileSyncPolicy = {
     platform: policyOwner.platform,
     bindMountPerformance:
@@ -229,7 +226,7 @@ function* assemblePlan(
     fileSystem,
     capabilities: providerCapabilities,
   });
-  const trust = appRouteTrust(known, routerEnabled && router.selected !== undefined);
+  const trust = appRouteTrust(known, networkPlan, routerEnabled && router.selected !== undefined);
   const resolvedServices: ResolvedService[] = [];
   for (const seed of seeds) {
     const {
@@ -264,7 +261,6 @@ function* assemblePlan(
             serviceName: name,
             security: pinnedService.security,
             network: globalConfig?.network,
-            env: authoredLandofile.context.env,
             networkPlan,
             globalCas,
             fileSystem,
@@ -340,6 +336,7 @@ function* assemblePlan(
     hostEvents: skipHostEvents ? undefined : hostEvents,
     env: authoredLandofile.context.env,
   });
+  const invocationAuthority = { sites: executableSites, environmentSites };
   const eventContext = { landofile, primary, hostEvents, skipHostEvents, invocationSites: executableSites };
   const { sshAgent: _sshAgent, gpgAgent: _gpgAgent, ...cacheLandofile } = landofile;
   const host = input.host ?? resolveHostFacts();
@@ -425,7 +422,7 @@ function* assemblePlan(
       return attachProjectFileSnapshot(
         attachCompiledInvocationPlan(
           attachResolutionTooling(proven, toolingResolution),
-          executableSites,
+          invocationAuthority,
           cachedEvents,
         ),
         resolvedServices,
@@ -480,6 +477,7 @@ function* assemblePlan(
     }),
     fileSystem,
     localCaSource: localCaSource(trust, leafLocation),
+    serviceNoProxy: trust.noProxy,
   });
   if (primary !== undefined && !Object.hasOwn(finalized.services, primary))
     return yield* Effect.die(
@@ -513,7 +511,7 @@ function* assemblePlan(
         valueModel: 1,
         name: appName,
         slug: appSlug,
-        root: input.identity?.appRoot ?? AbsolutePath.make(appRoot),
+        root: input.identity?.appRoot ?? appRoot,
         ...(input.identity === undefined ? {} : { identity: input.identity }),
         provider,
         router: router.field(finalized.routes.length),
@@ -530,6 +528,7 @@ function* assemblePlan(
           sshAgent: sshAgentExtension,
           gpgForward: gpgAgentIntent.forward,
           capabilities: providerCapabilities,
+          folderNamed: landofileNameSource(authoredLandofile).kind === "folder",
         }),
         ...(requiredGlobalServices.length === 0
           ? {}
@@ -542,7 +541,7 @@ function* assemblePlan(
       ),
       toolingResolution,
     ),
-    executableSites,
+    invocationAuthority,
     compiledEvents,
   );
   yield* assertPlanCreateAdmission({

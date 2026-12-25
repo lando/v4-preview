@@ -196,7 +196,7 @@ export const teardownResolutionAtRoot = <E, R>(
           );
           const app: AppRef = {
             kind: "user",
-            id: normalizeAppSlug(loaded.document.name ?? "app", root),
+            id: normalizeAppSlug(loaded.document.name, root),
             root,
           };
           const registry = yield* RuntimeProviderRegistry;

@@ -76,7 +76,7 @@ export type BindMountPlan = typeof BindMountPlan.Type;
 export const VolumeRootInitialization = Schema.Union([
   Schema.Struct({
     owner: Schema.Literal("each-writer").annotate({
-      description: "Initialize the root as 0:0 mode 1777 so every writer creates its own subdirectory.",
+      description: "Initialize the root as 0:0 mode 1777 so any process can create entries in it.",
     }),
   }),
   Schema.Struct({

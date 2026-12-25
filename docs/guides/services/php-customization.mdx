@@ -46,7 +46,7 @@ The [PHP extension reference](../../reference/php-extensions.mdx) lists every na
 - Write names the way `php -m` prints them, in lower case: `redis`, not `ext-redis` or `php-redis`.
 - Lando installs what an extension needs to load. `event` brings `sockets`, for example. You don't install Debian packages yourself.
 - A name PHP already loads, such as `mbstring`, is accepted and changes nothing, so you can list everything your `composer.json` requires without checking which ones are built in.
-- Xdebug has its own key, because it needs more than the extension. Use [`xdebug:`](#turn-on-xdebug).
+- Xdebug and XHProf have their own keys, because they need more than the extension. Use [`xdebug:`](#turn-on-xdebug) and [`xhprof:`](../tooling/xhprof-xhgui.mdx).
 - Some extensions have no release for the newest PHP version yet. Lando tells you which versions have the one you asked for.
 
 ### Add an extension on your machine only
@@ -95,7 +95,7 @@ The first command adds `redis` to the `extensions:` list in your Landofile, and 
 
 `lando composer require` without a version can succeed with an older release that doesn't need the extension. Composer names the extension in its output, and Lando prints nothing. To get the newer release, ask for its version, such as `lando composer require 'wsdltophp/packagebase:^5'`. Composer then stops, and you get the commands.
 
-If several extensions are missing, you get one line for each. An extension Lando can't install gets a link to [the build step](#install-an-extension-lando-doesnt-list) instead. After a failed `lando composer create-project`, Composer doesn't pass on which extension it needed, so replace `<extension>` in Lando's command with the name from Composer's message.
+If several extensions are missing, you get one line for each. Xdebug and XHProf get the command for their own key. An extension Lando can't install gets a link to [the build step](#install-an-extension-lando-doesnt-list) instead. After a failed `lando composer create-project`, Composer doesn't pass on which extension it needed, so replace `<extension>` in Lando's command with the name from Composer's message.
 
 ### Fix a refused extension
 
@@ -413,7 +413,7 @@ FPM startup, not a Lando-generated PHP launcher.
 For both custom images and contextual builds, Lando skips its PHP prerequisite
 packages, built-in extension compilation, Composer binary install, database
 clients, the PHP baseline, WordPress WP-CLI, and Xdebug extension install. It
-refuses `extensions:` on such a service, because the image
+refuses `extensions:` and `xhprof:` on such a service, because the image
 owns its extensions: install them in your Dockerfile, as `pdo_mysql` is above. It also
 skips generated Apache, FPM, and CLI launchers. Your image's `CMD`/`ENTRYPOINT`
 runs unless you author `command:` or `entrypoint:`. For custom Apache, configure

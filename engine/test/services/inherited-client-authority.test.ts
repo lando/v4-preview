@@ -45,6 +45,7 @@ const resolveChild = async (
   );
   const value = await Effect.runPromise(
     composed.resolve({
+      appName: "myapp",
       name: "db",
       service: {},
       appRoot: "/app",
@@ -224,6 +225,7 @@ test("keeps revoked claims explicit over another inheritance hop", async () => {
   );
   const value = await Effect.runPromise(
     result.resolve({
+      appName: "myapp",
       name: "db",
       service: {},
       appRoot: "/app",
@@ -262,6 +264,7 @@ test("nearest explicit factory wins as a whole across multiple raw hops", async 
   );
   const value = await Effect.runPromise(
     composed.resolve({
+      appName: "myapp",
       name: "db",
       service: {},
       appRoot: "/app",

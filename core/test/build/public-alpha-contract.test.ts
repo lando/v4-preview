@@ -216,7 +216,7 @@ describe("public alpha contract", () => {
     expect(scope).toContain("platform-readiness");
     expect(scope).toContain("drupal-journey");
     expect(scope).toContain("rails-journey");
-    expect(scope).toContain("deferred until those runners exist");
+    expect(scope).toContain("starts an app on Windows");
     expect(scope).not.toContain("lando-virt");
     expect(scope).not.toContain("a missing runner is an error, not a skip");
   });

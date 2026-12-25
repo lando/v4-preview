@@ -1,4 +1,5 @@
 import { sha256Hex } from "../digest/index.ts";
+import type { AbsolutePath } from "./primitives.ts";
 
 export const LANDO_DATA_ROOT_LABEL = "dev.lando.data-root" as const;
 export const LANDO_NETWORK_ROLE_LABEL = "dev.lando.network-role" as const;
@@ -87,9 +88,12 @@ export const landoServiceContainerName = (slug: string, service: string): string
 export const landoServiceStoreName = (slug: string, service: string, role: string): string =>
   `${landoServiceContainerName(slug, service)}--${segment(role, DNS_LABEL_MAX_LENGTH) || "data"}`;
 
+/** The words of an app name as a slug, or an empty string for a name without ASCII letters or digits. */
+export const asciiAppSlug = (name: string): string => segment(name, APP_SLUG_MAX_LENGTH);
+
 /** Shared app slug normalization, including a root-derived name when no words remain. */
-export const normalizeAppSlug = (name: string, appRoot: string): string =>
-  segment(name, APP_SLUG_MAX_LENGTH) || sha256Hex(appRoot).slice(0, HASH_LENGTH);
+export const normalizeAppSlug = (name: string, appRoot: AbsolutePath): string =>
+  asciiAppSlug(name) || sha256Hex(appRoot).slice(0, HASH_LENGTH);
 
 export const defaultRouteHostname = (service: string, appSlug: string, domain: string): string => {
   const lower = service.toLowerCase();

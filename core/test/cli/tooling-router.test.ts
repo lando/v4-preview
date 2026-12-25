@@ -13,7 +13,7 @@ import { writeAppCommandCacheStrict } from "@lando/engine/cache/command-index-wr
 import { appToolingCompilationCachePath } from "@lando/engine/cache/paths";
 import type { CommandAliasPolicy } from "@lando/engine/commands/alias-policy";
 import { normalizeToolingInput } from "@lando/landofile/tooling-input-normalize";
-import type { LandofileShape } from "@lando/sdk/schema";
+import type { NamedLandofile } from "@lando/sdk/schema";
 import { Context, Effect, Result, Schema } from "effect";
 import { resolveBuiltInCommand } from "../../src/cli/built-in-command-registry.ts";
 import { ownerPolicy } from "../../src/cli/invocation-owner.ts";
@@ -146,7 +146,7 @@ const writeFreshCache = async (
   root: string,
   cacheRoot: string,
   entries: ReadonlyArray<CommandIndexEntry>,
-  source: { readonly yaml: string; readonly landofile: LandofileShape } = {
+  source: { readonly yaml: string; readonly landofile: NamedLandofile } = {
     yaml: "name: router-test\n",
     landofile: { name: "router-test" },
   },

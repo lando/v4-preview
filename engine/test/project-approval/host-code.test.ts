@@ -10,6 +10,7 @@ import { TestRuntimeProvider } from "@lando/sdk/test";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Context, Effect, Layer, Schema } from "effect";
 import { withHostStepApproval } from "../../src/operations/event-host-admission.ts";
+import { eventStepSites } from "../../src/planner/invocation-authority.ts";
 import { PluginContributionGraph } from "../../src/plugins/contribution-graph.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import { projectEventApprovalLayer, requireProjectEvent } from "../../src/project-approval/events.ts";
@@ -45,7 +46,12 @@ const compose = async (content: string) => {
   );
 };
 const grants = async (content: string, scripts: readonly string[] = []) =>
-  projectHostCodeGrants({ document: await compose(content), file, scripts, outsideFiles: new Map() });
+  projectHostCodeGrants({
+    document: { ...(await compose(content)), sites: [], environmentSites: [] },
+    file,
+    scripts,
+    outsideFiles: new Map(),
+  });
 const scopes = async (...input: Parameters<typeof grants>) =>
   (await grants(...input)).map(({ scope }) => scope);
 
@@ -54,12 +60,19 @@ describe("projectHostCodeGrants", () => {
     const before = await grants(base);
     const after = await grants(base + event("task: deploy"));
     expect(before.map(({ scope }) => scope)).toEqual(["tooling:deploy"]);
-    expect(after.slice(0, 1)).toEqual([...before]);
+    expect(after[0]?.digest).toBe(before[0]?.digest);
     expect(after.slice(1)).toEqual([
       {
         scope: "event:post-start:0",
         digest: expect.stringMatching(/^[0-9a-f]{64}$/u),
-        items: [{ kind: "event-command", file, path: ["events", "post-start", 0] }],
+        items: [
+          {
+            kind: "event-command",
+            file,
+            path: ["events", "post-start", 0],
+            describe: expect.any(Function),
+          },
+        ],
       },
     ]);
   });
@@ -128,7 +141,10 @@ describe("projectHostCodeGrants", () => {
       const stored = await Effect.runPromise(
         Effect.gen(function* () {
           const loaded = yield* loadLandofileFile(landofile);
-          expect(yield* admitProjectHostCode(loaded)).toEqual({ files: [landofile], outsideFiles: [] });
+          expect(yield* admitProjectHostCode(loaded)).toMatchObject([
+            { kind: "tooling-command", file: landofile },
+            { kind: "event-command", file: landofile },
+          ]);
           const bucket = yield* store.open({
             root: "userConf",
             key: "host-approvals.json",
@@ -239,9 +255,10 @@ events:
                     event: "post-start",
                     index: at,
                     step,
+                    ...eventStepSites(plan, "post-start", at),
                     ...(reached === undefined ? {} : { reached }),
                   }),
-                Effect.void,
+                () => Effect.void,
               ).pipe(Effect.result);
             });
             return results.flatMap(({ _tag }, index) => (_tag === "Failure" ? [index] : []));

@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { sitesUnder } from "@lando/landofile/compiled-sites";
 import { LANDOFILE_NAME, findAppRoot } from "@lando/landofile/discovery";
 import { requiresProvider } from "@lando/landofile/tooling-normalize";
 import { RedactionService } from "@lando/redaction/service";
@@ -43,7 +44,7 @@ import {
   userAppRef,
 } from "../landofile/app-resolution.ts";
 import { resolveConnectionClientTask } from "../planner/connection-client-task.ts";
-import { invocationToolingForPlan, sitesUnder } from "../planner/invocation-authority.ts";
+import { invocationToolingForPlan } from "../planner/invocation-authority.ts";
 import { materializeLandofileScopesForPlan } from "../planner/landofile-scopes.ts";
 import { scratchNamedLandofile } from "../scratch-app/identity.ts";
 import { InlineScratchInvocation } from "../services/event-command-executor.ts";
@@ -185,7 +186,7 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
     plan,
   );
   const landofile = serviceScoped.document;
-  const { tooling, sites, toolingSource } = yield* invocationToolingForPlan(
+  const { tooling, sites, environmentSites, toolingSource } = yield* invocationToolingForPlan(
     serviceScoped,
     plan,
     readProxyDefaultDomain(globalConfig),
@@ -246,7 +247,12 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
     source,
     agentEnvAllowlist,
   };
-  const compiled = yield* prepareToolingInvocation({ plan, options: compileOptions, sites: client.sites });
+  const compiled = yield* prepareToolingInvocation({
+    plan,
+    options: compileOptions,
+    sites: client.sites,
+    environmentSites: sitesUnder(environmentSites, ["tooling", toolingLookupKey]),
+  });
   const invocations = compiled.invocations;
   const planValues = yield* registerPlanRedaction(
     plan,

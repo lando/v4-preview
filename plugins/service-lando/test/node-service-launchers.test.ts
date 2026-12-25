@@ -151,6 +151,7 @@ describe("Node ServiceType resolution launchers", () => {
   test("catalog node with pnpm pin contributes both launchers", async () => {
     const resolution = await Effect.runPromise(
       nodeServiceType.resolve({
+        appName: "myapp",
         name: "web",
         service: { type: "node" },
         appRoot: "/srv/apps/node-launchers",
@@ -170,6 +171,7 @@ describe("Node ServiceType resolution launchers", () => {
   test("catalog node with yarn pin uses yarn run / yarn install-run", async () => {
     const resolution = await Effect.runPromise(
       nodeLtsServiceType.resolve({
+        appName: "myapp",
         name: "web",
         service: { type: "node:lts" },
         appRoot: "/srv/apps/node-launchers",
@@ -185,6 +187,7 @@ describe("Node ServiceType resolution launchers", () => {
   test("catalog node with bun pin keeps only :node-local npm-exec fallback", async () => {
     const resolution = await Effect.runPromise(
       nodeServiceType.resolve({
+        appName: "myapp",
         name: "web",
         service: { type: "node" },
         appRoot: "/srv/apps/node-launchers",
@@ -203,6 +206,7 @@ describe("Node ServiceType resolution launchers", () => {
   test("BYO (no project files) keeps only :node-local", async () => {
     const resolution = await Effect.runPromise(
       nodeLtsServiceType.resolve({
+        appName: "myapp",
         name: "web",
         service: { type: "node:lts", image: "node:22-alpine" },
         appRoot: "/srv/apps/node-launchers",
@@ -217,6 +221,7 @@ describe("Node ServiceType resolution launchers", () => {
   test("catalog node with no packageManager declaration uses npm install-run forms", async () => {
     const resolution = await Effect.runPromise(
       nodeLtsServiceType.resolve({
+        appName: "myapp",
         name: "web",
         service: { type: "node:lts" },
         appRoot: "/srv/apps/node-launchers",

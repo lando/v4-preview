@@ -820,7 +820,7 @@ const bs = String.fromCharCode(92);
 yield* Effect.promise(() => fs.mkdir(join(conf, "config.d"), { recursive: true }));
 const cases = [
   { text: "logLevel: |2\n  debug-canary\n", line: 1, column: 11, detail: "Block scalar indentation indicators are not supported", fix: /indentation digit/ },
-  { text: 'router: {"httpPort":"canary"}\n', line: 1, column: 9, detail: "Inline objects are not supported", fix: /indented block mapping/ },
+  { text: "router: { httpPort: {{ canary }} }\n", line: 1, column: 21, detail: "expression as a nested inline mapping at line 1, column 21", fix: /Quote the whole value/ },
   { text: "router:\n  httpPort: 8080\n   httpsPort: 8443\n", line: 3, column: 4, detail: "Malformed YAML indentation at line 3, column 4", fix: /lando config edit/ },
   { text: "hostEvents:\n  post-start:\n    -   cmd: a\n      shell: b\n", line: 4, column: 7, detail: "Malformed YAML indentation at line 4, column 7", fix: /lando config edit/ },
   { text: "router:\n\thttpPort: 8080\n", line: 2, column: 1, detail: "Tabs are not allowed in YAML indentation at line 2, column 1", fix: /Indent with spaces/ },

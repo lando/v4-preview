@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { findReservedAppName, reservedAppNameError } from "@lando/landofile/app-resolution";
+import { findReservedAppName, reservedLandofileNameError } from "@lando/landofile/app-resolution";
 import { configEditRecoveryDir } from "@lando/paths";
 import {
   type AppIdReservedError,
@@ -125,9 +125,7 @@ export const appConfigDocument = <ERead, EWrite, RRead>(
           ? warnUnusedRecipeOption(landofile, editedKey, file)
           : Effect.void,
       ),
-      Effect.map(({ document: { name } }) =>
-        reservedNameIssues(name === undefined ? undefined : reservedAppNameError(name)),
-      ),
+      Effect.map((landofile) => reservedNameIssues(reservedLandofileNameError(landofile))),
       Effect.catchTag("LandofileWriteValidationError", (error) =>
         invalidCandidateNameIssues(appRoot, file, content).pipe(
           Effect.map((reserved) => [...error.issues, ...reserved]),

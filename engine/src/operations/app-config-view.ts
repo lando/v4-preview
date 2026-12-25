@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+import { folderAppName } from "@lando/landofile/app-name";
 import { authoredSourceDocument } from "@lando/landofile/authored-literal";
 import { landofileLayerPaths } from "@lando/landofile/layers";
 import { provenanceOf } from "@lando/landofile/provenance";
@@ -170,6 +171,10 @@ export const appConfigView = Effect.fn("AppOperation.configView")(function* (opt
       if (selector === undefined)
         return {
           source,
+          app:
+            typeof composed.merged.value.name === "string"
+              ? composed.merged.value.name
+              : yield* folderAppName(appRoot),
           landofile,
           redactionTokens,
           layerFiles: composed.sources.map(({ source }) => basename(source.file)),
@@ -192,7 +197,7 @@ export const appConfigView = Effect.fn("AppOperation.configView")(function* (opt
       const provenance = provenanceOf(loadedLandofile);
       const { substring: redactionTokens } = yield* registerResolvedLandofileRedaction(loadedLandofile);
       const metadata = {
-        app: landofile.name ?? "",
+        app: landofile.name,
         sources: provenance?.includeSources ?? [],
         redactionTokens,
       };

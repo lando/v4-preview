@@ -12,7 +12,7 @@ import {
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { nonEmpty } from "./heuristic-values.ts";
-import { collectUrlCredentialValues } from "./service.ts";
+import { collectProxyCredentialValues } from "./service.ts";
 
 type Candidate = {
   readonly path: ReadonlyArray<string | number>;
@@ -168,7 +168,7 @@ export const planRedactionValues = (
     else substring.add(value);
   }
   for (const service of Object.values(plan.services)) {
-    for (const value of collectUrlCredentialValues(collectProxyUrls(service.environment))) {
+    for (const value of collectProxyCredentialValues(collectProxyUrls(service.environment))) {
       if (isPublicDefaultCredential(value) || publicValues.has(value)) continue;
       if (!isUsableExactRedactionValue(value)) continue;
       substring.add(value);
@@ -217,7 +217,7 @@ export const classifyLoweredEnvRedaction = (
     if (options?.wholeToken?.has(value)) wholeToken.add(value);
     else substring.add(value);
   }
-  for (const value of collectUrlCredentialValues(collectProxyUrls(env))) {
+  for (const value of collectProxyCredentialValues(collectProxyUrls(env))) {
     if (!isUsableExactRedactionValue(value)) continue;
     if (isPublicDefaultCredential(value) || publicValues.has(value)) continue;
     substring.add(value);

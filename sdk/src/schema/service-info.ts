@@ -59,24 +59,28 @@ export const ServiceInfoLogSource = Schema.Union([
 ]);
 export type ServiceInfoLogSource = typeof ServiceInfoLogSource.Type;
 
+export const ServiceReplacementReason = Schema.Literals([
+  "reconcile",
+  "config",
+  "park",
+  "unpark",
+  "publish-port",
+  "bind-source",
+  "network",
+  "host-port",
+  "secret-file",
+  "data-root",
+]);
+export type ServiceReplacementReason = typeof ServiceReplacementReason.Type;
+
 export const ServiceContainerChange = Schema.Struct({
   action: Schema.Literals(["kept", "started", "replaced", "created"]).annotate({
     description: "What apply did to the service container: kept, started in place, replaced, or created.",
   }),
   reason: Schema.optionalKey(
-    Schema.Literals([
-      "reconcile",
-      "config",
-      "park",
-      "unpark",
-      "publish-port",
-      "bind-source",
-      "network",
-      "host-port",
-      "secret-file",
-    ]).annotate({
+    ServiceReplacementReason.annotate({
       description:
-        "Why an existing container was replaced: reconcile, create-config drift, parking the service (park) or running a parked service's own process again (unpark) when nothing else in its create config changed, published ports, a bind source, a missing network, a taken host port, or a secret file whose value differs from the one the container holds. Absent for kept, started, and created containers.",
+        "Why an existing container was replaced: reconcile, create-config drift, parking the service (park) or running a parked service's own process again (unpark) when nothing else in its create config changed, published ports, a bind source, a missing network, a taken host port, a secret file whose value differs from the one the container holds, or a container from before Lando recorded which data root owns it. Absent for kept, started, and created containers.",
     }),
   ),
   anonymousVolumes: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
