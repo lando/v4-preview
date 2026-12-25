@@ -20,7 +20,7 @@ import {
 } from "../planner/authored.ts";
 import { declaredCapabilitiesFrom, planWithCapabilitySource } from "../planner/capability-source.ts";
 import { readAppDataIdentity } from "../planner/data-identity.ts";
-import { DEFAULT_APP_NAME, DEFAULT_PROXY_DOMAIN } from "../planner/naming.ts";
+import { DEFAULT_PROXY_DOMAIN } from "../planner/naming.ts";
 import { FileSyncPolicy } from "../plugins/file-sync-policy.ts";
 import { ReserveProjectApprovalPrompt, pinProjectApprovalRoot } from "../project-approval/authorize.ts";
 import { isUnsafeScratchId, scratchPathsFor } from "../scratch-app/identity.ts";
@@ -49,10 +49,7 @@ export const layer = Layer.effect(
         const kind = options.kind ?? "user";
         const projectRoot = landofile.context.appRoot;
         const scratchName = landofile.document.name;
-        const scratchId =
-          kind === "scratch" && scratchName !== undefined && !isUnsafeScratchId(scratchName)
-            ? scratchName
-            : undefined;
+        const scratchId = kind === "scratch" && !isUnsafeScratchId(scratchName) ? scratchName : undefined;
         if (kind === "scratch" && scratchId === undefined)
           return yield* Effect.fail(
             new LandofileValidationError({
@@ -90,7 +87,7 @@ export const layer = Layer.effect(
               });
         const record =
           kind === "user" ? yield* readAppDataIdentity(identity).pipe(Effect.provide(context)) : null;
-        const dataName = options.dataName ?? record?.name ?? landofile.document.name ?? DEFAULT_APP_NAME;
+        const dataName = options.dataName ?? record?.name ?? landofile.document.name;
         const dataRoot = yield* canonicalMissingAppRoot(paths.roots.userDataRoot).pipe(
           mapFailures(
             () =>

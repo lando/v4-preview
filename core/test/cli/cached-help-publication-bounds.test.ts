@@ -8,7 +8,7 @@ import {
   writeAppCommandCacheStrict,
 } from "@lando/engine/cache/command-index-writer";
 import { ToolingCompileError } from "@lando/sdk/errors";
-import { LandofileShape } from "@lando/sdk/schema";
+import { NamedLandofile } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Schema } from "effect";
 import { HelpCatalogResult } from "../../src/cli/help-catalog";
@@ -41,7 +41,7 @@ test.each(["json", "yaml"] as const)(
         LANDO_USER_DATA_ROOT: join(root, "data"),
         LANDO_USER_CONF_ROOT: join(root, "conf"),
       };
-      const landofile = Schema.decodeUnknownSync(LandofileShape)(authored);
+      const landofile = Schema.decodeUnknownSync(NamedLandofile)(authored);
       const provenance = fixtureProvenance({ environmentDependencies: { _tag: "Names", names: [] } });
       await Effect.runPromise(
         writeAppCommandCacheStrict({

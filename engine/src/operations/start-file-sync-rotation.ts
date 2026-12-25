@@ -102,6 +102,8 @@ export const rotateChangedFileSync = Effect.fn("AppOperation.rotateChangedFileSy
   const stateStore = yield* StateStore;
   yield* withLaunchVolumeCoordination({
     plan: old,
+    // The new settings may add a volume another app owns; refuse it before replacing anything.
+    additionalPlans: [target.plan],
     provider: oldProvider,
     stateStore,
     body: Effect.fnUntraced(function* () {

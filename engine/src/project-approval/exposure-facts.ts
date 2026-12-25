@@ -523,7 +523,7 @@ const landofileBinds = (
   const compiled = compileAuthoredMounts(
     {
       appRoot: root,
-      appSlug: document.name ?? "project",
+      appSlug: document.name,
       serviceName,
       ...(document.configs === undefined ? {} : { configs: document.configs }),
     },

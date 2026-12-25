@@ -4,7 +4,7 @@ import { serviceContainerName } from "@lando/container-runtime/plan";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { bringDown, bringUp, exec } from "@lando/provider-lando";
-import { ServiceName, appIdentityKey, normalizeAppSlug } from "@lando/sdk/schema";
+import { AbsolutePath, ServiceName, appIdentityKey, normalizeAppSlug } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { rabbitmqServiceType } from "../src/services/rabbitmq.ts";
 import { composeCatalogConfigPlan } from "./support/catalog-config-app.ts";
@@ -32,7 +32,7 @@ describe("RabbitMQ data across container recreation", () => {
           Effect.gen(function* () {
             // Given: a broker holding a persistent message in a durable queue.
             const appRoot = yield* acquireTempAppRoot("lando-rabbit-recreate-");
-            const slug = normalizeAppSlug(basename(appRoot), appRoot);
+            const slug = normalizeAppSlug(basename(appRoot), AbsolutePath.make(appRoot));
             const plan = yield* composeCatalogConfigPlan({
               serviceType: rabbitmqServiceType,
               slug,

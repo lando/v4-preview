@@ -86,7 +86,7 @@ const POSTGRES_EXTRA_ARGS = extraArgsCommandOptions([
 ]);
 
 const credsFor = (input: {
-  readonly appName?: string | undefined;
+  readonly appName: string;
   readonly dataName?: string | undefined;
   readonly appRoot: string;
   readonly service: ServiceConfig;

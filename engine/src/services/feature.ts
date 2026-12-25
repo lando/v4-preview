@@ -1,6 +1,11 @@
 import { ServiceFeatureError } from "@lando/sdk/errors";
 import type { EndpointPlan, ServiceConfig, ServicePlan } from "@lando/sdk/schema";
-import { DependencyEnvironmentIntent, landoServiceStoreName, normalizeAppSlug } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  DependencyEnvironmentIntent,
+  landoServiceStoreName,
+  normalizeAppSlug,
+} from "@lando/sdk/schema";
 import type { ServiceFeatureContext, ServiceFeatureDefinition } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { invalidAcquisitionError } from "./build-step-acquisitions.ts";
@@ -31,7 +36,7 @@ export interface ComposeServiceFeature {
 export interface ComposeServiceInput {
   readonly base: BaseSeed;
   readonly baseKind: ServiceFeatureContext["base"];
-  readonly appName?: string | undefined;
+  readonly appName: string;
   readonly dataName?: string | undefined;
   readonly appSlug: string;
   readonly appRoot: ServiceFeatureContext["appRoot"];
@@ -67,7 +72,9 @@ const makeContext = (
   },
   serviceStoreName: (role) =>
     landoServiceStoreName(
-      input.dataName === undefined ? input.appSlug : normalizeAppSlug(input.dataName, input.appRoot),
+      input.dataName === undefined
+        ? input.appSlug
+        : normalizeAppSlug(input.dataName, AbsolutePath.make(input.appRoot)),
       draft.name,
       role,
     ),

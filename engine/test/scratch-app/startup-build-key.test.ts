@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import * as DataMoverLive from "@lando/data-mover/service";
 import { makeLandoPaths } from "@lando/paths";
 import { AbsolutePath, AppId } from "@lando/sdk/schema";
 import { AppPlanner, BuildOrchestrator, ScratchAppService } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
-import { DEFAULT_APP_NAME } from "../../src/planner/naming.ts";
+import { FOLDER_NAMED_PLAN_EXTENSION_KEY } from "../../src/planner/naming.ts";
 import { rememberProjectExposure } from "../../src/project-approval/exposure.ts";
 import { scratchPathsFor } from "../../src/scratch-app/identity.ts";
 import * as Scratch from "../../src/scratch-app/service.ts";
@@ -92,7 +92,10 @@ test.each([
           ).pipe(Effect.scoped, Effect.provide(layer)),
         );
         const source = await Effect.runPromise(
-          buildKey(planProject(name ?? DEFAULT_APP_NAME, sourceRoot, sourceRoot)),
+          buildKey({
+            ...planProject(name ?? basename(sourceRoot), sourceRoot, sourceRoot),
+            ...(name === undefined ? { extensions: { [FOLDER_NAMED_PLAN_EXTENSION_KEY]: true } } : {}),
+          }),
         );
         expect(built).toEqual([source]);
       },

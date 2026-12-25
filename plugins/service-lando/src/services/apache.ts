@@ -329,7 +329,7 @@ const applyApacheFeature = (ctx: ServiceFeatureContext): void => {
           ? nativeTlsListener({
               plainPort: port,
               serviceName: ctx.serviceName,
-              appName: ctx.appName ?? "app",
+              appName: ctx.appName,
               appRoot: ctx.appRoot,
             })
           : undefined,

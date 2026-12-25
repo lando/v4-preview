@@ -38,7 +38,7 @@ describe("Redis authentication and persistence", () => {
     const service = Schema.decodeUnknownSync(ServiceConfig)({ type: "redis", creds: { password } });
     // When
     const result = await Effect.runPromise(
-      redisServiceType.resolve({ name: "cache", service, appRoot: "/srv/demo", metadata }),
+      redisServiceType.resolve({ appName: "myapp", name: "cache", service, appRoot: "/srv/demo", metadata }),
     );
     // Then
     expect(result.normalizedConfig.creds?.password).toBe(password);

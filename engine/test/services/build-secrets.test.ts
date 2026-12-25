@@ -21,7 +21,7 @@ import {
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
 import { Effect, Layer, Redacted } from "effect";
-import { DEFAULT_APP_NAME } from "../../src/planner/naming.ts";
+import { FOLDER_NAMED_PLAN_EXTENSION_KEY } from "../../src/planner/naming.ts";
 import * as BuildOrchestratorLayer from "../../src/services/build-orchestrator.ts";
 import * as EnvironmentValueResolverLayer from "../../src/services/environment-value-resolver.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
@@ -61,14 +61,21 @@ const planWith = (buildSecret: BuildSecretPlan, services = [web]) =>
   });
 
 test.each<
-  [label: string, first: string, second: string, source: "app" | "absolute" | "environment", shared: boolean]
+  [
+    label: string,
+    first: string,
+    second: string,
+    source: "app" | "absolute" | "environment",
+    shared: boolean,
+    folderNamed: boolean,
+  ]
 >([
-  ["copies of one app share a project file", "shop", "shop", "app", true],
-  ["two apps never share a project file at the same path", "shop", "blog", "app", false],
-  ["two apps without a name never share a project file", DEFAULT_APP_NAME, DEFAULT_APP_NAME, "app", false],
-  ["an absolute path names one host's file", "shop", "shop", "absolute", false],
-  ["two apps share a host variable", "shop", "blog", "environment", true],
-])("an image built with a secret: %s", async (_label, first, second, kind, shared) => {
+  ["copies of one app share a project file", "shop", "shop", "app", true, false],
+  ["two apps never share a project file at the same path", "shop", "blog", "app", false, false],
+  ["two apps named by like-named folders never share a project file", "web", "web", "app", false, true],
+  ["an absolute path names one host's file", "shop", "shop", "absolute", false, false],
+  ["two apps share a host variable", "shop", "blog", "environment", true, false],
+])("an image built with a secret: %s", async (_label, first, second, kind, shared, folderNamed) => {
   const { run, builds } = setup();
   const root = await realpath(await mkdtemp(join(tmpdir(), "lando-build-secret-roots-")));
   try {
@@ -83,7 +90,14 @@ test.each<
           ? { kind, variable: "PATH" }
           : { kind: "file", path, ...(kind === "app" ? { relativeTo: "app" } : {}) };
       const plan = planWith(secret("UNUSED", { source }));
-      await run(build({ ...plan, name, root: AbsolutePath.make(join(root, directory)) }));
+      await run(
+        build({
+          ...plan,
+          name,
+          root: AbsolutePath.make(join(root, directory)),
+          ...(folderNamed ? { extensions: { [FOLDER_NAMED_PLAN_EXTENSION_KEY]: true } } : {}),
+        }),
+      );
     }
     expect(builds).toHaveLength(shared ? 1 : 2);
     expect(new Set(builds.map(({ buildKey }) => buildKey)).size).toBe(builds.length);

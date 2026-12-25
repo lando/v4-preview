@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { chmod } from "node:fs/promises";
 import { join } from "node:path";
 import { migrateAppliedPlan } from "@lando/container-runtime/applied-state";
+import { folderAppName, landofileNameSource } from "@lando/landofile/app-name";
 import type { DesiredAppTarget, UserAppResolution } from "@lando/landofile/app-resolution";
 import { OperationDiscovery, discoveryCwd, withDiscoveryCwd } from "@lando/landofile/operation-discovery";
 import type { LandofileRuntimeInputs } from "@lando/landofile/ports";
@@ -399,7 +400,7 @@ const applyScratchStartFlags = Effect.fnUntraced(function* <P extends AppPlanBas
   const final = yield* finalizeScratchPlan(
     next,
     projectRoot,
-    projectIdentity(landofile.document.name, canonicalSource),
+    projectIdentity(landofile, canonicalSource),
     input,
   );
   if (cwdTarget !== undefined) {
@@ -959,7 +960,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
         const final = yield* finalizeScratchPlan(
           placement?.plan ?? plan,
           appRoot,
-          projectIdentity(prepared.landofile.document.name, appRoot),
+          projectIdentity(prepared.landofile, appRoot),
           {},
         ).pipe(Effect.provide(context));
         const admitWorkspacePlan =
@@ -1034,6 +1035,12 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
             )
         ).pipe(
           Effect.tap(assertScratchForkLandofile),
+          // An unnamed config has no folder of its own to be named after, only the scratch id.
+          Effect.map((landofile) =>
+            landofileNameSource(landofile).kind === "folder"
+              ? scratchNamedLandofile(landofile, id)
+              : landofile,
+          ),
           Effect.map((landofile) => ({
             landofile,
             ...(workspace === undefined ? {} : { workspace }),
@@ -1128,7 +1135,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
             Effect.orElseSucceed(() => undefined),
           )
         : sourceConfig.document.name) ??
-      "app";
+      (yield* folderAppName(selection.appRoot));
     yield* verify;
     const scratchId = yield* synthesizeId(base);
     const scratchPaths = yield* paths(scratchId);

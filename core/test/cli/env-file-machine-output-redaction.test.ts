@@ -40,6 +40,7 @@ const dispatchDeps = (entry: McpCommandEntry): McpDispatchDeps => ({
     Effect.succeed({
       _tag: "success",
       value: {
+        app: "demo",
         source: "resolved" as const,
         landofile: authoredLandofile,
       },

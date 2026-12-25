@@ -106,7 +106,6 @@ const authoredMetadata = (landofile: unknown) => {
       ? mapping.recipe.version
       : undefined;
   return {
-    name: typeof mapping.name === "string" ? mapping.name : undefined,
     services: Object.keys(isPlainRecord(mapping.services) ? mapping.services : {}),
     recipe: typeof recipe === "string" ? recipe : undefined,
     recipeVersion,
@@ -144,7 +143,8 @@ const summaryResult = (items: UiKvItem[], subtitle: string, footer: string) =>
   );
 
 const presentAppConfigView = (
-  result: Extract<AppConfigResult, { readonly source: "resolved" | "merged" | "raw" }> & LayerMetadata,
+  result: Extract<AppConfigResult, { readonly landofile: unknown } | { readonly layers: unknown }> &
+    LayerMetadata,
   summary: boolean,
   redact: NonNullable<RenderContext["redact"]>,
 ): UiDocumentResult | ResultUiDocument => {
@@ -185,12 +185,9 @@ const presentAppConfigView = (
     );
   }
 
-  const authored = authoredMetadata("landofile" in result ? result.landofile : undefined);
-  const app = field(("app" in result ? result.app : undefined) ?? authored.name ?? "");
+  const authored = authoredMetadata(result.landofile);
   const { services } = authored;
-  const kv: UiKvItem[] = [
-    app.length > 0 ? { label: "App", value: app } : { label: "App", value: "(none)", muted: true },
-  ];
+  const kv: UiKvItem[] = [{ label: "App", value: field(result.app) }];
   if (authored.recipe !== undefined) {
     const recipe = field(authored.recipe);
     const version = authored.recipeVersion === undefined ? undefined : field(authored.recipeVersion).trim();
@@ -267,9 +264,11 @@ const tableText = (result: AppConfigResult & LayerMetadata): string => {
       )
       .join("\n");
   const authored = authoredMetadata("landofile" in result ? result.landofile : undefined);
-  const app = ("app" in result ? result.app : undefined) ?? authored.name ?? "";
   const { services } = authored;
-  const lines = [`app\t${app}`, `services\t${services.length === 0 ? "(none)" : services.join(", ")}`];
+  const lines = [
+    `app\t${("app" in result ? result.app : undefined) ?? ""}`,
+    `services\t${services.length === 0 ? "(none)" : services.join(", ")}`,
+  ];
   if (authored.recipe !== undefined) lines.push(`recipe\t${authored.recipe}`);
   if (result.layerFiles?.length) lines.push(`layers\t${result.layerFiles.join(", ")}`);
   lines.push(...renderHostEventStatuses("hostEvents" in result ? (result.hostEvents ?? []) : []));
@@ -320,7 +319,7 @@ export const presentAppConfigResult = (
   if (format === "yaml" && result.source === "resolved" && "landofile" in result)
     return resolvedLandofileDocument;
   if (format !== "table") return presentTable(result);
-  if ("path" in result && !("layers" in result)) return "value" in result ? presentTable(result) : "";
+  if (!("landofile" in result) && !("layers" in result)) return "value" in result ? presentTable(result) : "";
   return presentAppConfigView(result, summary && !("path" in result), redact);
 };
 
@@ -366,7 +365,7 @@ export const appConfig = Effect.fn("AppConfig.run")(function* (options: AppConfi
       };
       if (!("source" in result) || result.source !== "resolved" || !("landofile" in result)) return result;
       const hostEvents = yield* hostEventStatusesForPlan({
-        name: result.landofile.name ?? "",
+        name: result.app,
         root: (yield* findAppRoot(options.cwd)) ?? (yield* discoveryCwd()),
         services: result.landofile.services ?? {},
         primary: result.landofile.primary,

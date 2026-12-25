@@ -469,6 +469,7 @@ const surfaces: ReadonlyArray<{
       renderAppConfigResult(
         {
           source: "merged",
+          app: "demo",
           landofile: { name: "demo", services: { [ServiceName.make("web")]: { type: "node:22" } } },
         },
         "table",
@@ -1714,6 +1715,7 @@ describe("app:config, global:config, and config edge cases and redaction", () =>
   test("keeps ordered layers visible in both the full panel and a bounded app:config summary", () => {
     const result = {
       source: "resolved" as const,
+      app: "large",
       layerFiles: [".lando.dist.ts", ".lando.yml", ".lando.local.yml"],
       landofile: {
         name: "large",
@@ -1742,6 +1744,7 @@ describe("app:config, global:config, and config edge cases and redaction", () =>
     const preview = appConfigPanel(
       {
         source: "merged",
+        app: "sample",
         landofile: {
           name: "sample",
           services: { "two\nlines": {}, "private-service": {}, ["x".repeat(60)]: {} },
@@ -1765,6 +1768,7 @@ describe("app:config, global:config, and config edge cases and redaction", () =>
     const ctx = { ...ttyCtx(), redact: (value: string) => (value === token ? "[redacted]" : value) };
     const value = {
       source: "merged" as const,
+      app: "sample\tapp",
       layerFiles: ["one\ntwo", token],
       landofile: {
         name: "sample\tapp",

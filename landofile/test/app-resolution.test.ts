@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { makeUserAppResolution } from "@lando/landofile/app-resolution";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
 
-import { AbsolutePath, type LandofileShape, LoadScopedLandofile } from "@lando/sdk/schema";
+import { AbsolutePath, LoadScopedLandofile, type NamedLandofile } from "@lando/sdk/schema";
 import type { LandofileService } from "@lando/sdk/services";
 import { type Context, Effect } from "effect";
 
@@ -14,14 +14,14 @@ const makeResolution = () =>
     assertVersionConstraint: () => Effect.void,
   });
 
-const compiled = (document: LandofileShape) =>
+const compiled = (document: NamedLandofile) =>
   LoadScopedLandofile.make({
     stage: "load-scoped",
     document,
     pendingSites: [],
     context: { appRoot: AbsolutePath.make(process.cwd()), env: {} },
   });
-const serviceFor = (shape: LandofileShape): Context.Service.Shape<typeof LandofileService> => ({
+const serviceFor = (shape: NamedLandofile): Context.Service.Shape<typeof LandofileService> => ({
   discover: Effect.succeed(compiled(shape)),
 });
 

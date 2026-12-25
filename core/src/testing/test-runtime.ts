@@ -16,8 +16,8 @@ import {
   type FileSyncSessionInfo,
   FileSyncSessionRef,
   GlobalConfig,
-  LandofileShape,
   LoadScopedLandofile,
+  NamedLandofile,
   type PlanMetadata,
   ProviderId,
   ServiceName,
@@ -291,7 +291,7 @@ const makeAppPlan = (input: {
 };
 
 const makeLandofile = (providerId: ProviderId) =>
-  Schema.decodeUnknownSync(LandofileShape)({
+  Schema.decodeUnknownSync(NamedLandofile)({
     name: "test-runtime-app",
     runtime: 4,
     provider: providerId,
@@ -692,7 +692,7 @@ export function makeTestRuntime(options: TestRuntimeOptions = {}): TestRuntime {
     plan: (landofile) =>
       Effect.succeed(
         makeAppPlan({
-          name: landofile.document.name ?? "test-runtime-app",
+          name: landofile.document.name,
           root: "/test-runtime/app",
           providerId: landofile.document.provider ?? providerId,
         }),
