@@ -200,7 +200,7 @@ If only the named service uses the environment, `lando storage:reset -s app` res
 
 ### Install from a private index
 
-Stock Python installs `requirements.txt` with uv, which reads its index settings from the file that `UV_CONFIG_FILE` names. Give the service that file as a [secret file](../config/secret-stores.mdx#put-a-secret-in-a-file). Add these two blocks to your Landofile, with your own index in place of `pypi.example.com`:
+Stock Python installs `requirements.txt` with uv, which reads its index settings from the file that `UV_CONFIG_FILE` names. Give the service that file as a [secret file](../config/secret-files.mdx). Add these two blocks to your Landofile, with your own index in place of `pypi.example.com`:
 
 ```yaml
 secrets:

@@ -565,7 +565,7 @@ test.each(["raw", "merged", "resolved"] as const)(
   },
 );
 
-test.each(["raw"] as const)(
+test.each(["raw", "merged"] as const)(
   "the %s view and what it selects show secret references and declared names, not other text",
   async (source) => {
     await withRoot(async (root) => {

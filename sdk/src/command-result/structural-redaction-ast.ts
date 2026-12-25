@@ -150,7 +150,7 @@ const discriminatorsFor = (ast: AST.AST, side: StructuralRedactionSide): readonl
   return result;
 };
 
-const readProperty = (value: object, key: PropertyKey): PropertyRead => {
+export const readProperty = (value: object, key: PropertyKey): PropertyRead => {
   let descriptor: PropertyDescriptor | undefined;
   try {
     descriptor = Object.getOwnPropertyDescriptor(value, key);

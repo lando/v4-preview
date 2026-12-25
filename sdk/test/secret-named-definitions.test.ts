@@ -3,7 +3,6 @@ import { redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-r
 import { encodeLandofileSourceValue, isLandofileOverride, override, reset } from "@lando/sdk/landofile";
 import {
   AppPlan,
-  BoundText,
   BoundTextReference,
   BuildSecretPlan,
   CommandWarningDescriptor,
@@ -26,7 +25,6 @@ import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { SchemaAST as AST, Schema } from "effect";
 import { normalizeCandidates } from "../src/command-result/structural-redaction-ast.ts";
 import { VARIANT_EXCLUDED_FIELDS } from "../src/landofile/variant-path.ts";
-import { declaredSecretName, declaresSecrets } from "../src/schema/declared-names.ts";
 import { isMergeDirectiveMemberAst } from "../src/schema/landofile-directive.ts";
 import { SchemaUserNamedKeysAnnotationId } from "../src/schema/user-named-keys.ts";
 
@@ -426,21 +424,21 @@ describe("the secrets a service or an image build reads", () => {
     expect(JSON.stringify(shown)).not.toContain("registered-name");
   });
 
-  test("a grant list that takes descriptors shows the reference and masks text beside it", () => {
-    const source = Schema.Union([Schema.String.annotate(declaredSecretName), SecretRef, BoundText]);
-    const entry = Schema.Struct({ source: Schema.optionalKey(source) });
-    const schema = Schema.Struct({
-      secrets: Schema.Record(Schema.String, Schema.Unknown),
-      web: Schema.Struct({ secrets: Schema.Array(Schema.Union([source, entry])) }),
-    }).annotate(declaresSecrets);
-    const ref = { _tag: "SecretRef", reference: "NPM_TOKEN" };
+  test("a decoded reference is shown, and text beside one is masked", () => {
+    const ref = { _tag: "SecretRef", reference: "op://vault/item/key" };
     const part = { reference: "NPM_TOKEN", encoding: "raw" };
     const text = (literal: string) => ({ _tag: "BoundText", parts: [literal, part] });
-    const value = (...secrets: unknown[]) => ({ secrets: {}, web: { secrets } });
-    for (const side of [undefined, "type"] as const)
-      expect(
-        show(value(ref, { source: ref }, text("hunter2"), { ...ref, content: "hunter2" }), schema, side),
-      ).toEqual(value(ref, { source: ref }, text(REDACTED), REDACTED));
+    for (const side of [undefined, "type"] as const) {
+      for (const grant of [{ source: ref }, { source: ref, target: "npmrc", uid: 1000 }])
+        expect(show(document(grant), LandofileShape, side)).toEqual(document(grant));
+      expect(show(document({ source: text("hunter2") }), LandofileShape, side)).toEqual(
+        document({ source: text(REDACTED) }),
+      );
+      expect(show(document({ reference: "hunter2" }), LandofileSourceTree, side)).toEqual(document(REDACTED));
+      expect(show(document({ ...ref, content: "hunter2" }), LandofileShape, side)).toEqual(
+        document(REDACTED),
+      );
+    }
   });
 });
 

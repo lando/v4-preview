@@ -144,9 +144,14 @@ const unexplainedNullPaths = (schema: Schema.Top, document: unknown): readonly s
           const union = unionBehind(member);
           const split = (): Alignment =>
             union === undefined ? undefined : align(enqueue(unionMembers(union), rest), at);
+          // The emitter leaves out reserved binding objects, so an object member never sits on text.
+          const branch: unknown = branches[at];
+          const onText = AST.isObjects(member) && Predicate.isObject(branch) && branch.type === "string";
           const result =
             union === undefined
-              ? whole()
+              ? onText
+                ? undefined
+                : whole()
               : wholeUnion(branches[at])
                 ? (whole() ?? split())
                 : (split() ?? whole());

@@ -66,7 +66,7 @@ const permissions = {
 
 export const SecretFilePlan = Schema.Struct({
   name: secretName.annotate({
-    description: "Top-level secrets entry this file comes from.",
+    description: "Name of the top-level secrets entry or inline reference this file comes from.",
     [SchemaNotCredentialAnnotationId]: true,
   }),
   target: PortablePath.annotate({
@@ -84,7 +84,7 @@ export type SecretFilePlan = typeof SecretFilePlan.Type;
 
 export const BuildSecretPlan = Schema.Struct({
   name: secretName.annotate({
-    description: "Top-level secrets entry this build secret comes from.",
+    description: "Name of the top-level secrets entry or inline reference this build secret comes from.",
     [SchemaNotCredentialAnnotationId]: true,
   }),
   id: secretName.annotate({

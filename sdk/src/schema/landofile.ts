@@ -6,11 +6,11 @@ import { BuildBlock } from "./build-block.ts";
 import { CommandAliasesShape } from "./command-aliases.ts";
 import { ToolingWhenStopped } from "./compiled-tooling-task.ts";
 import {
-  ComposeConfigEntry,
   ComposeSecretEntry,
   ExtensionRecord,
   PERMISSION_MODE,
-  composeGrantInput,
+  configGrantInput,
+  secretGrantInput,
 } from "./compose-grants.ts";
 import { HealthcheckInput } from "./compose-healthcheck.ts";
 import { COMPOSE_PORTS_DESCRIPTION, ComposeExposeField, ComposePortsField } from "./compose-ports.ts";
@@ -474,7 +474,7 @@ const COMPOSE_CONFIGS_DESCRIPTION =
   "Service config grants as source-name strings or long entries; capability-checked and normalized into authored read-only file mounts in ServicePlan.mounts, honoring source, target (default /<name>), and numeric or octal-string mode. Lando mounts, storage, and tmpfs take precedence; duplicate Compose volume/config destinations are rejected.";
 
 const COMPOSE_SECRETS_DESCRIPTION =
-  "Secrets this service reads from files, as source-name strings or long entries; each becomes a file in the container, /run/secrets/<name> by default with mode 0444 and owner 0:0, written before the container first starts and never put in the environment.";
+  "Secrets this service reads from files, as secret store references such as ${secret:NAME}, names of top-level secrets, or long entries; each becomes a file in the container, /run/secrets/<name> by default with mode 0444 and owner 0:0, written before the container first starts and never put in the environment.";
 
 const SERVICE_CERTS_DESCRIPTION =
   "Leaf TLS certificate for this service: true issues one from the active certificate authority, false disables issuance, a path supplies a custom certificate, and an object supplies an explicit certificate and key. Separate from security.ca, which adds trusted certificate authorities.";
@@ -884,10 +884,10 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
     networks: Schema.optionalKey(ComposeNetworksInput).annotate({
       description: COMPOSE_NETWORKS_DESCRIPTION,
     }),
-    configs: Schema.optionalKey(composeGrantInput(ComposeConfigEntry, COMPOSE_CONFIGS_DESCRIPTION)).annotate({
+    configs: Schema.optionalKey(configGrantInput(COMPOSE_CONFIGS_DESCRIPTION)).annotate({
       description: COMPOSE_CONFIGS_DESCRIPTION,
     }),
-    secrets: Schema.optionalKey(composeGrantInput(ComposeSecretEntry, COMPOSE_SECRETS_DESCRIPTION)).annotate({
+    secrets: Schema.optionalKey(secretGrantInput(ComposeSecretEntry, COMPOSE_SECRETS_DESCRIPTION)).annotate({
       description: COMPOSE_SECRETS_DESCRIPTION,
     }),
     profiles: Schema.optionalKey(Schema.Array(Schema.String)).annotate({

@@ -48,6 +48,7 @@ import {
   buildDiscriminatorIndex,
   finiteStringSet,
   normalizeCandidates,
+  readProperty,
 } from "./structural-redaction-ast.ts";
 
 export type { StructuralRedactionSide } from "./structural-redaction-ast.ts";
@@ -247,14 +248,11 @@ const describesValue = (candidate: AST.AST, value: object): boolean => {
   return true;
 };
 
-const requiresTag = (ast: AST.AST): boolean =>
-  AST.isObjects(ast) &&
-  ast.propertySignatures.some((signature) => signature.name === "_tag" && !AST.isOptional(signature.type));
+const declaresTag = (ast: AST.AST): boolean =>
+  AST.isObjects(ast) && ast.propertySignatures.some((signature) => signature.name === "_tag");
 
-const knowsTag = (ast: AST.AST): boolean =>
-  !AST.isObjects(ast) ||
-  ast.propertySignatures.some((signature) => signature.name === "_tag") ||
-  indexTypes(ast, "_tag").length > 0;
+/** Any key fits here, so a tag says nothing about it. */
+const isOpenRecord = (ast: AST.AST): boolean => !AST.isObjects(ast) || indexTypes(ast, "_tag").length > 0;
 
 /** Compiled documents kept per node: enough for the layers of one app to alternate without compiling again. */
 const MAX_DOCUMENTS = 16;
@@ -322,9 +320,10 @@ const makeNode = (raw: readonly AST.AST[], inherited: NodeContext): StructuralRe
       // Encoding escapes a mapping that only looks like a directive, so the record beside it is ruled out.
       const directives = live.filter(isMergeDirectiveMemberAst);
       if (directives.length > 0 && describers.length > 0) live = directives;
-      // A tagged value belongs to the members that require its tag, not to one that does not know the key.
-      const tagged = describers.filter(requiresTag);
-      if (tagged.length > 0) live = live.filter((candidate) => requiresTag(candidate) || knowsTag(candidate));
+      // A tag tells apart the members that declare it from those that do not know the key.
+      const tagged = readProperty(value, "_tag").present;
+      if (describers.some((candidate) => declaresTag(candidate) === tagged))
+        live = live.filter((candidate) => declaresTag(candidate) === tagged || isOpenRecord(candidate));
     }
     if (byObject === undefined) byObject = new WeakMap();
     byObject.set(value, live);
