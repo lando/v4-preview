@@ -46,7 +46,6 @@ import { resolvePluginCommandPolicy } from "./plugin-command-policy";
 import { type LandoCommandSpec, resolveTopLevelAliases } from "./spec/command-spec";
 
 const loaderCache = new WeakMap<ExecutableCommandLoader, Promise<ExecutableCommandSpec>>();
-const recordedLoaders = new WeakSet<ExecutableCommandLoader>();
 const commandDeclaration = Schema.Struct({
   type: Schema.Literals(["boolean", "option", "string", "number"]),
   description: Schema.optionalKey(Schema.String),
@@ -374,16 +373,13 @@ const lookupEventCommandTarget = (
     owner === "plugin" ? pluginCommands.find((candidate) => candidate.id === command) : undefined;
   const loadPlugin = (candidate: NonNullable<typeof plugin>) =>
     loadPluginSpec(candidate.id, candidate.pluginName, candidate.load, candidate.descriptor).pipe(
-      Effect.tap((spec) => {
-        // A step resolves its command before the event and again when it runs.
-        if (recordedLoaders.has(candidate.load)) return Effect.void;
-        recordedLoaders.add(candidate.load);
-        return recordLoadedCommandInputs(
+      Effect.tap((spec) =>
+        recordLoadedCommandInputs(
           candidate,
           spec,
           () => Context.getOrUndefined(runtimeContext, PathsService)?.roots.userCacheRoot,
-        );
-      }),
+        ),
+      ),
       Effect.map((spec): EventCommandTarget => ({ kind: "plugin", spec })),
     );
   const toolingName = isToolingTarget(command) ? command.slice(4) : undefined;
