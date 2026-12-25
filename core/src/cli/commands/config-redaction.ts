@@ -11,7 +11,7 @@ import {
   parseConfigSelector,
   parseValidationIssuePath,
 } from "@lando/sdk/schema";
-import { isSecretStructuralName } from "@lando/sdk/secrets";
+import { isSecretStructuralName, isWholeReference } from "@lando/sdk/secrets";
 import { Schema } from "effect";
 
 const collectConfigValues = (
@@ -22,6 +22,7 @@ const collectConfigValues = (
   if (typeof result === "string") {
     const [root, second, third] = path;
     if (root === "tracing" && second === "otlp" && third === "headers") return [result];
+    if (isWholeReference(result)) return [];
     if (root === "serviceDefaults" && (second === "environment" || second === "labels"))
       return collectSecretEnvValues({ [String(third ?? "")]: result });
     const name = sensitive ? "password" : String(path.at(-1) ?? "");

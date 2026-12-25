@@ -1,3 +1,4 @@
+import { isWholeReference } from "./env-placeholder.ts";
 import { inlineMountContentMask } from "./inline-content.ts";
 import { isPublicDefaultCredential } from "./public-default-credentials.ts";
 import { REDACTED } from "./redactor.ts";
@@ -88,6 +89,8 @@ export type SecretFieldRedaction =
  * position as a number, because masking it would turn a typed number into a
  * string and break schema decoding; without that proof it is data. Mask a
  * published development default whole if any of its bytes need redaction.
+ * A string that is wholly one reference names a secret instead of holding one,
+ * so it keeps the ordinary rules and only a registered value masks it.
  * Everything else is masked unless the schema proves the position holds no
  * credential bytes (`{_tag: "SecretRef", ...}`) or declares or indexes every
  * own key of the value.
@@ -104,7 +107,8 @@ export const redactSecretField = (
     // and patterns.
     if (isProvenHarmless(scope, value)) return { kind: "ordinary" };
     if (typeof value === "string") {
-      if (value.length === 0 || scope?.stringIsExempt(value) === true) return { kind: "ordinary" };
+      if (value.length === 0 || scope?.stringIsExempt(value) === true || isWholeReference(value))
+        return { kind: "ordinary" };
       if (isPublicDefaultCredential(value) && redactString(value) === value)
         return { kind: "replace", text: value };
       return { kind: "replace", text: REDACTED };

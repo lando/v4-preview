@@ -96,6 +96,52 @@ describe("one secret-named-field rule", () => {
   });
 });
 
+describe("references under a secret-named key", () => {
+  test.each([
+    "${secret:DB_PASSWORD}",
+    "${secret:op://Dev Vault/Stripe/credential}",
+    "$${secret:DB_PASSWORD}",
+    "${DB_PASSWORD}",
+    "{{ services.database.creds.password }}",
+    "{{env.DB_PASSWORD}}",
+  ])("keeps %s readable beside a masked literal", (reference) => {
+    expect(secrets.redactValue({ environment: { STORE_TOKEN: reference, DB_PASSWORD: "hunter2" } })).toEqual({
+      environment: { STORE_TOKEN: reference, DB_PASSWORD: REDACTED },
+    });
+    expect(secrets.redactValue({ tokens: [reference, "hunter2"] })).toEqual({
+      tokens: [reference, REDACTED],
+    });
+    // A registered value still wins over the reference it happens to equal.
+    const registered = createRedactor("secrets", { values: [reference] });
+    expect(registered.redactValue({ STORE_TOKEN: reference })).toEqual({ STORE_TOKEN: REDACTED });
+  });
+
+  test.each([
+    "$ecret",
+    "$${DB_PASSWORD}",
+    "${DB_PASSWORD?}",
+    "${DB_PASSWORD:-hunter2}",
+    "${DB_PASSWORD-hunter2}",
+    "${DB_PASSWORD:?hunter2}",
+    "${secret:}",
+    "${secret:DB_PASSWORD}hunter2",
+    "hunter2${secret:DB_PASSWORD}",
+    " ${DB_PASSWORD}",
+    "${DB_PASSWORD}\n",
+    "${USER}${DB_PASSWORD}",
+    '"${DB_PASSWORD}"',
+    "{{ hunter2 }}",
+    "{{ 'hunter2' }}",
+    "{{ env['hunter2'] }}",
+    '{{ default(env.DB_PASSWORD, "hunter2") }}',
+    "{{ load('./hunter2.txt') }}",
+    "{{ env.DB_PASSWORD }}hunter2",
+    "{{ env.USER }}{{ env.DB_PASSWORD }}",
+  ])("masks %j, which is not wholly one reference", (value) => {
+    expect(secrets.redactValue({ DB_PASSWORD: value })).toEqual({ DB_PASSWORD: REDACTED });
+  });
+});
+
 // A scope whose every key is declared, so an object keeps its shape under a
 // secret-named key. This is the shape a compiled schema policy exposes.
 const declaredScope = (child?: ValueRedactionScope): ValueRedactionScope => ({

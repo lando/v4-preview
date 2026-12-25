@@ -7,6 +7,7 @@
  * secret values out of user-visible output.
  */
 
+export { isWholeReference } from "./env-placeholder.ts";
 export { inlineMountContentMask } from "./inline-content.ts";
 export { type SensitiveInputFieldSpec, collectSensitiveInputTokens } from "./input-redaction.ts";
 export {

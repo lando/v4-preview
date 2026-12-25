@@ -372,6 +372,42 @@ test("list selectors, secret references and published defaults select what the d
   });
 });
 
+test.each(["raw", "merged"] as const)(
+  "the %s view shows references beside masked literals",
+  async (source) => {
+    await withRoot(async (root) => {
+      const references = {
+        STORE_TOKEN: "${secret:EXISTING}",
+        ESCAPED_TOKEN: "$${secret:EXISTING}",
+        PATH_TOKEN: "{{ services.db.creds.password }}",
+      };
+      await writeDocument(root, {
+        services: {
+          web: { type: "node:22", environment: { ...references, DB_PASSWORD: "literalsecret77" } },
+        },
+      });
+      const service = makeRedactionService();
+      const read = reads.find(({ name }) => name === `app:config get ${source}`);
+      if (read === undefined) throw new Error(`Missing ${source}.`);
+      // Composition reads the escape, so the merged document holds the literal text it stands for.
+      const shown = source === "raw" ? references : { ...references, ESCAPED_TOKEN: "${secret:EXISTING}" };
+      const environment = { ...shown, DB_PASSWORD: "[redacted]" };
+      const whole = read.documentOf(await envelope(root, service, read.spec, read.document));
+      expect(at(whole, ["services", "web", "environment"])).toEqual(environment);
+      const input = read.select("services.web.environment");
+      expect(read.valueOf(await envelope(root, service, read.spec, input))).toEqual(environment);
+      for (const text of await texts(root, service, read.spec, input)) {
+        for (const reference of Object.values(shown)) expect(text).toContain(reference);
+        expect(text).not.toContain("literalsecret77");
+      }
+      const written = { args: { key: "services.web.environment.STORE_TOKEN", value: "${secret:OTHER}" } };
+      expect(await envelope(root, service, appConfigSetSpec, written)).toMatchObject({
+        value: "${secret:OTHER}",
+      });
+    });
+  },
+);
+
 test("the library result keeps the selected value, which a host uses as data", async () => {
   await withRoot(async (root) => {
     await writeDocument(root, { "x-data": { api_token: 80_000_001 } });

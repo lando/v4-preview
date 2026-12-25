@@ -30,6 +30,36 @@ describe("bounded MCP JSON", () => {
     expect(projected).toEqual(JSON.parse(JSON.stringify(redactor.redactValue(value))));
   });
 
+  test("keeps whole references under secret names exactly as value redaction does", async () => {
+    const redactor = createRedactor("secrets", { values: ["${REGISTERED}"] });
+    const environment = {
+      STORE_TOKEN: "${secret:DB_PASSWORD}",
+      ESCAPED_TOKEN: "$${secret:DB_PASSWORD}",
+      SHELL_TOKEN: "${DB_PASSWORD}",
+      PATH_TOKEN: "{{ services.database.creds.password }}",
+    };
+    const value = {
+      environment: {
+        ...environment,
+        BARE_TOKEN: "$ecret",
+        DEFAULT_TOKEN: "${DB_PASSWORD:-hunter2}",
+        REGISTERED_TOKEN: "${REGISTERED}",
+        DB_PASSWORD: "hunter2",
+      },
+    };
+    const projected = await Effect.runPromise(redactBoundedJsonValue(value, redactor, "references"));
+    expect(projected).toEqual({
+      environment: {
+        ...environment,
+        BARE_TOKEN: REDACTED,
+        DEFAULT_TOKEN: REDACTED,
+        REGISTERED_TOKEN: REDACTED,
+        DB_PASSWORD: REDACTED,
+      },
+    });
+    expect(projected).toEqual(JSON.parse(JSON.stringify(redactor.redactValue(value))));
+  });
+
   test("matches native JSON string semantics for astral and surrogate strings", async () => {
     // Given
     const value = {
