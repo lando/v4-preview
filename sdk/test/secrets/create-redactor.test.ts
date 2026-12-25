@@ -1056,3 +1056,30 @@ describe("assignment grammar stays linear on adversarial input (R6)", () => {
     expect(output.endsWith("[redacted]")).toBe(true);
   });
 });
+
+describe("the 256 characters a call may span", () => {
+  const { redactString } = createRedactor("secrets");
+  const call = (length: number): string => `readToken(${"a".repeat(length - 11)})`;
+  const quoted = (length: number): string => `SecretStr("${"a".repeat(length - 13)}")`;
+
+  test.each([";", "", " next", "\n", ".trim();"])("reads a call up to the limit before %j", (after) => {
+    const room = after.startsWith(".") ? ".trim()".length : 0;
+    for (const length of [253, 254, 255, 256]) {
+      const line = `token = ${call(length - room)}${after}`;
+      expect(redactString(line)).toBe(line);
+    }
+    expect(redactString(`token = ${call(257 - room)}${after}`)).toContain(REDACTED);
+  });
+
+  test("masks a call that holds a quote whole up to the limit", () => {
+    for (const length of [254, 255, 256])
+      expect(redactString(`password = ${quoted(length)}; next`)).toBe(`password = ${REDACTED}; next`);
+    expect(redactString(`password = ${quoted(257)}; next`)).not.toBe(`password = ${REDACTED}; next`);
+  });
+
+  test("an opening bracket may end the line at the limit", () => {
+    const opened = (length: number): string => `token = ${"a".repeat(length - 1)}(\n  input,`;
+    for (const length of [254, 255, 256]) expect(redactString(opened(length))).toBe(opened(length));
+    expect(redactString(opened(257))).toContain(REDACTED);
+  });
+});

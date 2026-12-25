@@ -58,14 +58,16 @@ const isCall = (text: string): boolean => {
   if (!matchesAt(PATH, text, 0)) return false;
   let end = PATH.lastIndex;
   while (text.charAt(end) === "(" || text.charAt(end) === "[") {
-    if (isLineEnd(text.charCodeAt(end + 1))) break;
+    if (isLineEnd(text.charCodeAt(end + 1))) {
+      end += 1;
+      break;
+    }
     end = bracketsEnd(text, end);
     if (end === -1) return false;
     matchesAt(MEMBERS, text, end);
     end = MEMBERS.lastIndex;
   }
-  // At the cut, what follows is unknown.
-  if (end + 1 >= MAX_CALL || !CALL_FOLLOWERS.test(text.slice(end, end + 1))) return false;
+  if (end > MAX_CALL || !CALL_FOLLOWERS.test(text.slice(end, end + 1))) return false;
   const call = text.slice(0, end);
   return (
     !NOT_ARGUMENTS.test(call) &&
@@ -82,7 +84,8 @@ export const isCodeValue = (text: string, start: number, end: number): boolean =
   const next = text.charCodeAt(end);
   if (OPENING_BRACKETS.test(value)) return matchesAt(BRACKET_FOLLOWERS, text, end);
   if (KEYWORD.test(value)) return isBlank(next) && !isLineEnd(text.charCodeAt(end + 1));
-  return isCall(text.slice(start, start + MAX_CALL));
+  // One more character says what follows the longest call.
+  return isCall(text.slice(start, start + MAX_CALL + 1));
 };
 
 const QUOTED = /"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|`[^`\r\n]*`/u;
