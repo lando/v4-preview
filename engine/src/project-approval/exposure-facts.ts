@@ -430,7 +430,7 @@ export const projectInventory = (input: ExposureInput, file: string) => {
   });
   const context = loadedScopeContext(input.landofile, input);
   const environmentSites = compileShownSites(provenance.environmentSites ?? [], context);
-  const sites = [...compileShownSites(input.landofile.pendingSites, context), ...environmentSites];
+  const sites = compileShownSites(provenance.environmentSites ?? [], context, input.landofile.pendingSites);
   return { items: inventory.items, provenance, document, ssh, gpg, sites, environmentSites };
 };
 

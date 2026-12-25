@@ -14,7 +14,7 @@ import { survivingSites } from "../compiled-sites.ts";
 import { composeKeyRejectedError, firstComposeRejection } from "../compose/rejections.ts";
 import { decodedPendingSites } from "../decoded-sites.ts";
 import { validateDerivedServices } from "../derived-services.ts";
-import { unionEnvironmentDependencies } from "../environment-dependencies.ts";
+import { unionEnvironmentDependencies, withDerivedEnvironmentSites } from "../environment-dependencies.ts";
 import { prepareDeferredExtraHosts } from "../extra-host-sites.ts";
 import type { LandofileRelaxedRead } from "../include-context.ts";
 import { ownVersionConstraintEntries } from "../include-fragment.ts";
@@ -280,10 +280,11 @@ export const finalizeLandofile = Effect.fn("Landofile.finalize")(function* (
       }),
       ...survivingSites(defaults.addedOrigins, sites),
     ];
+    const pendingSites = decodedSites(scope.pendingSites ?? []);
     const compiled = LoadScopedLandofile.make({
       stage: "load-scoped",
       document,
-      pendingSites: decodedSites(scope.pendingSites ?? []),
+      pendingSites,
       context: { appRoot: AbsolutePath.make(context.appRoot), env: scope.env },
       provenance: {
         ...assembled.provenance,
@@ -294,7 +295,10 @@ export const finalizeLandofile = Effect.fn("Landofile.finalize")(function* (
           assembled.provenance.environmentDependencies,
           ...(scope.environmentRecorder === undefined ? [] : [scope.environmentRecorder.dependencies()]),
         ),
-        environmentSites: decodedSites(scope.environmentRecorder?.sites ?? []),
+        environmentSites: withDerivedEnvironmentSites(
+          decodedSites(scope.environmentRecorder?.sites ?? []),
+          pendingSites,
+        ),
       } satisfies LandofileProvenance,
     });
     return compiled;

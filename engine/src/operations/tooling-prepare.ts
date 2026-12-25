@@ -49,9 +49,9 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
     task: input.options.task,
     sites: input.sites,
     shownSites: [
-      ...input.sites,
       ...(input.environmentSites ??
         sitesUnder(shownSitesForPlan(input.plan), ["tooling", input.options.lookupKey])),
+      ...input.sites,
     ],
     locate: (path: import("@lando/sdk/schema").ValidationIssuePath) => {
       const origin = normalizationSource.locate?.(path);

@@ -40,8 +40,9 @@ export const loadedHostCode = (landofile: LoadScopedLandofile): HostCodeDocument
     landofile: landofile.document,
     taskNames: Object.keys(landofile.document.tooling ?? {}),
     sites: compileShownSites(
-      [...landofile.pendingSites, ...(provenanceOf(landofile)?.environmentSites ?? [])],
+      provenanceOf(landofile)?.environmentSites ?? [],
       loadedScopeContext(landofile),
+      landofile.pendingSites,
     ),
   }),
 });

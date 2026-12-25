@@ -97,7 +97,7 @@ export const folderLine = (text: ApprovalText, dir: string | undefined, start: S
 };
 
 /** The environment a command gets, with each secret as a reference. */
-export const environmentLines = (text: ApprovalText, env: Readonly<Record<string, unknown>>): Lines =>
+const environmentLines = (text: ApprovalText, env: Readonly<Record<string, unknown>>): Lines =>
   listed(Object.entries(env).map(([name, value]) => text.assigned(name, written(filled(value, [], [])))));
 
 /** Only an expression that a run decides needs a line; every other listed command runs on this computer. */

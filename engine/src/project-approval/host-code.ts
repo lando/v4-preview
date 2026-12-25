@@ -214,7 +214,7 @@ export const projectHostCodeGrants = (input: {
   readonly pluginCommands?: ReadonlySet<string> | undefined;
 }): readonly HostCodeGrant[] => {
   const { value, sites, originAt, provenance } = input.document;
-  const shownSites = [...sites, ...input.document.environmentSites];
+  const shownSites = [...input.document.environmentSites, ...sites];
   const locate: LocateHostCode = (path) => {
     const planned = originAt?.(path);
     if (planned !== undefined && "file" in planned && planned.file !== undefined)

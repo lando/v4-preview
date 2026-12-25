@@ -8,8 +8,9 @@ import {
 import { isPlainRecord } from "@lando/sdk/landofile";
 import { LandofileSourceValue, ParsedPendingSite } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
+import { factIsFrom } from "./environment-dependencies.ts";
 import { templateSource } from "./expression-source.ts";
-import { authoredCapturePath, captureTemplate } from "./invocation-captures.ts";
+import { authoredCapturePath, captureTemplate, capturedServiceFact } from "./invocation-captures.ts";
 
 export const InvocationSite = Schema.Struct({
   ...ParsedPendingSite.fields,
@@ -71,23 +72,36 @@ export const compileInvocationSites = (
 
 /**
  * Sites that only show people where a value comes from: evaluated already, and never evaluated again. So
- * they hold no value of the user's environment, and one that cannot be captured keeps its expression.
+ * they hold no value of the user's environment, not even one that a service's credentials pass on, and one
+ * that cannot be captured keeps its expression. `environment` is the provenance's `environmentSites`.
  */
 export const compileShownSites = (
-  sites: readonly ParsedPendingSite[],
+  environment: readonly ParsedPendingSite[],
   context: ExpressionContext,
+  pending: readonly ParsedPendingSite[] = [],
 ): InvocationProgram =>
-  sites.map((site) => {
+  [...environment, ...pending].map((site) => {
+    const authored = { template: site.template, captures: {} };
     const { template, captures } = Result.getOrElse(
       Result.try(() => captureTemplate(site, context)),
-      () => ({ template: site.template, captures: {} }),
+      () => authored,
     );
-    return InvocationSite.make({
-      ...site,
-      template,
-      expression: siteExpression(site),
-      captures: Object.fromEntries(Object.entries(captures).filter(([key]) => !key.startsWith('["env",'))),
+    const known = Object.entries(captures).flatMap(([key, value]) => {
+      if (key.startsWith('["env",')) return [];
+      const read = capturedServiceFact(key);
+      const hidden = read !== undefined && factIsFrom(environment, read.service, read.fact);
+      return [{ key, value, hidden, any: read !== undefined && read.service === undefined }];
     });
+    // A list of every service's fact can't leave one out, so that expression stays whole.
+    const shown = known.some(({ hidden, any }) => hidden && any)
+      ? authored
+      : {
+          template,
+          captures: Object.fromEntries(
+            known.flatMap(({ key, value, hidden }) => (hidden ? [] : [[key, value]])),
+          ),
+        };
+    return InvocationSite.make({ ...site, ...shown, expression: siteExpression(site) });
   });
 
 /**

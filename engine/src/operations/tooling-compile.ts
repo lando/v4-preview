@@ -1,4 +1,4 @@
-import { commandText, environmentLines, folderLine } from "@lando/landofile/host-code-text";
+import { commandText, folderLine } from "@lando/landofile/host-code-text";
 import { resolveServiceRef } from "@lando/landofile/tooling-input";
 import {
   type NormalizedToolingStep,
@@ -368,7 +368,6 @@ const unapprovedTooling = Effect.fnUntraced(function* ({
               return text.lines(step.kind === "shell" ? `${step.source} ${words}`.trimEnd() : words);
             }),
             folderLine(text, invocation.cwd, "caller"),
-            ...environmentLines(text, invocation.env ?? {}),
           ]),
         ],
       },

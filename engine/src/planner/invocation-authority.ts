@@ -38,10 +38,13 @@ export const invocationAuthorityForPlan = (plan: AppPlanBase) => {
   const value = plan.extensions[KEY];
   return value === undefined ? undefined : Schema.decodeUnknownSync(Authority)(value);
 };
-/** The sites that a person reading this plan's host code gets to see. Nothing evaluates them. */
+/**
+ * The sites that a person reading this plan's host code gets to see. Nothing evaluates them. The first site
+ * of a path is the one shown, and `environmentSites` leave out what the others would show of the user's.
+ */
 export const shownSitesForPlan = (plan: AppPlanBase): InvocationProgram => {
   const authority = invocationAuthorityForPlan(plan);
-  return [...(authority?.sites ?? []), ...(authority?.environmentSites ?? [])];
+  return [...(authority?.environmentSites ?? []), ...(authority?.sites ?? [])];
 };
 /** The sites of one project event step, relative to it, for its approval. */
 export const eventStepSites = (plan: AppPlanBase, event: string, index: number) => ({
