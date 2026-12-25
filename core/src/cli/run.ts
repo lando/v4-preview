@@ -332,15 +332,28 @@ const runCompiledCli = async (
     ...(typeof payloadStdoutIntent === "boolean" ? { payloadStdout: payloadStdoutIntent } : {}),
   };
   state.failureOutput = failureOutput;
-  // Dynamic commands own their tail until routing has supplied an argument policy. Approvals routing
-  // held are saved now, except for a command with a preview, which reviews once its flags are read.
+  const saveHeldApprovals = async () => {
+    if (heldProjectApprovals.entries.length === 0) return;
+    const { saveRoutedProjectApprovals } = await import("./project-typescript-approval.ts");
+    const saved = await Effect.runPromiseExit(
+      saveRoutedProjectApprovals(heldProjectApprovals, context),
+      signal === undefined ? undefined : { signal },
+    );
+    if (saved._tag === "Failure") throw saved.cause;
+  };
+  // A command with a preview saves them once its flags are read.
+  if (
+    owner.kind === "tooling" ||
+    owner.kind === "plugin" ||
+    (owner.kind === "built-in" && !hasLifecyclePreview(owner.entry.id))
+  )
+    await saveHeldApprovals();
+  // Dynamic commands own their tail until routing has supplied an argument policy.
   if (
     hostProxy === undefined &&
-    split.globals.includes("--trust-project") &&
-    (owner.kind === "tooling"
-      ? heldProjectApprovals.entries.length > 0 || context.explicitlyTrustedProjectRoot === undefined
-      : heldProjectApprovals.entries.length > 0 &&
-        !(owner.kind === "built-in" && hasLifecyclePreview(owner.entry.id)))
+    owner.kind === "tooling" &&
+    context.explicitlyTrustedProjectRoot === undefined &&
+    split.globals.includes("--trust-project")
   ) {
     await reviewProject(split.globals);
   }
@@ -592,6 +605,7 @@ const runCompiledCli = async (
         }
         // A preview never asks for approval, in routing or in any later phase.
         if (previewsLifecycle) context = { ...context, reserveProjectApprovalPrompt: refusePreviewApproval };
+        else await saveHeldApprovals();
 
         if (selections.jsonControl.mode === "list") {
           const spec = await entry.load();
@@ -632,7 +646,12 @@ const runCompiledCli = async (
           entry.id === "app:includes:update" ||
           entry.id === "app:includes:verify"
         ) {
-          if (entry.id !== "app:trust" && entry.id !== "app:config:explain")
+          // What routing reviewed under --trust-project is not reviewed, and so approved, a second time.
+          if (
+            context.explicitlyTrustedProjectRoot === undefined &&
+            entry.id !== "app:trust" &&
+            entry.id !== "app:config:explain"
+          )
             await reviewProject(split.globals);
         }
         if (

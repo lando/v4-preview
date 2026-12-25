@@ -1,12 +1,14 @@
 import { existsSync } from "node:fs";
 import { configRootFailure } from "@lando/engine/config/roots";
 import {
+  type PendingApprovals,
   ProjectApprovalRootPin,
   ProjectApprovalWrites,
   ReserveProjectApprovalPrompt,
   confirmProjectHostApproval,
   missingProjectApproval,
   pinProjectApprovalRoot,
+  saveHeldProjectApprovals,
   verifyNativeProjectRootPin,
   withProjectApprovalTransaction,
 } from "@lando/engine/project-approval/authorize";
@@ -27,6 +29,14 @@ import type { CliInvocationContext } from "../runtime/invocation-context.ts";
 import { preCommandOutputMode, staticDispatcherSplit } from "./failure-output.ts";
 import type { InvocationHead } from "./invocation-parse.ts";
 import { projectApprovalPromptEligible } from "./project-approval-interaction.ts";
+
+/** Save what routing held, once the command it is for is known. */
+export const saveRoutedProjectApprovals = (held: PendingApprovals, context: CliInvocationContext) =>
+  saveHeldProjectApprovals(held).pipe(
+    Effect.provideService(ProjectApprovalRootPin, context.projectApprovalRootPin),
+    Effect.provideService(ProjectApprovalWrites, context.observeProjectApprovalWrite),
+    Effect.provide(layerAt(makeLandoPaths(context).roots, { writer: CORE_VERSION })),
+  );
 
 /** Native routing can read TypeScript while resolving aliases, even for help. */
 export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function* (input: {
