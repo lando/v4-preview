@@ -91,6 +91,16 @@ export const writePromptToHost = async (io: RendererIO, chunk: string): Promise<
 };
 
 export const isStdioRendererIO = (io: RendererNarrationIO): boolean => stdioFactories.has(io);
+
+/**
+ * Streams that wrap this process's own stdin. Identity survives the spreads
+ * and rebuilds an IO object goes through, so a consumer can tell host stdin
+ * from an injected library/test stream even when the IO object carrying it
+ * is no longer the registered stdio IO.
+ */
+const hostStdinStreams = new WeakSet<ReadableStream<Uint8Array>>();
+export const isHostStdinStream = (stream: ReadableStream<Uint8Array> | undefined): boolean =>
+  stream !== undefined && hostStdinStreams.has(stream);
 const narrationFactories = new WeakMap<
   RendererNarrationIO,
   (terminalNewlines: boolean) => RendererNarrationIO
@@ -210,9 +220,25 @@ export const createStdioRendererIO = (
       return typeof value === "function" ? value.bind(stream) : value;
     },
   });
+  // Host stdin is created on first access, never at IO construction: several
+  // IO objects are built and rebuilt per invocation, and an eagerly created
+  // `Bun.stdin.stream()` claims the pipe before any command reads it, which
+  // starved later readers (and the process.stdin adapter) on Windows. The
+  // stream is cached so every access names the same single-consumer source.
+  let hostStdin: ReadableStream<Uint8Array> | undefined;
   const io: RendererIO = {
     stdinIsTTY: stdin.isTTY === true,
-    ...(stdin === process.stdin ? { stdin: Bun.stdin.stream() } : {}),
+    ...(stdin === process.stdin
+      ? {
+          get stdin() {
+            if (hostStdin === undefined) {
+              hostStdin = Bun.stdin.stream();
+              hostStdinStreams.add(hostStdin);
+            }
+            return hostStdin;
+          },
+        }
+      : {}),
     writeStdout: (chunk) =>
       guardedWrite("stdout", stdout, typeof chunk === "string" ? stdoutNewlines(chunk) : chunk),
     writeStderr: (chunk) =>

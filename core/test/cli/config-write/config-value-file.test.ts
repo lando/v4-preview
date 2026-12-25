@@ -1,18 +1,23 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createBufferedRendererIO, createStdioRendererIO } from "@lando/renderer/io";
+import {
+  createBufferedRendererIO,
+  createStdioRendererIO,
+  isHostStdinStream,
+  isStdioRendererIO,
+} from "@lando/renderer/io";
 import { Cause, Effect, Exit, Fiber, Result } from "effect";
 import {
   CONFIG_VALUE_FILE_MAX_BYTES,
+  type HostStdinSource,
   readStdinConfigValue,
   resolveConfigSetValue,
 } from "../../../src/cli/commands/config-value-file.ts";
-import { CliInvocation } from "../../../src/runtime/invocation-context.ts";
+import { CliInvocation, processInvocationContext } from "../../../src/runtime/invocation-context.ts";
 
 let dir = "";
 beforeEach(async () => {
@@ -317,136 +322,120 @@ describe("resolveConfigSetValue", () => {
   });
 });
 
-/** A fake host stdin: the event-adapter surface, with listener accounting. */
-class FakeHostStdin extends EventEmitter {
+/** A fake host stdin descriptor: queued chunks, then EOF, with read accounting. */
+class FakeHostStdin implements HostStdinSource {
   isTTY = false;
-  readableFlowing: boolean | null = null;
-  pauses = 0;
-  resumes = 0;
-  onResume: (() => void) | undefined;
-  pause(): this {
-    this.pauses += 1;
-    this.readableFlowing = false;
-    return this;
+  reads = 0;
+  private readonly chunks: Array<Uint8Array | Error>;
+  constructor(chunks: ReadonlyArray<string | Uint8Array | Error> = []) {
+    this.chunks = chunks.map((chunk) =>
+      typeof chunk === "string" ? new TextEncoder().encode(chunk) : chunk,
+    );
   }
-  resume(): this {
-    this.resumes += 1;
-    this.readableFlowing = true;
-    this.onResume?.();
-    return this;
+  read(buffer: Buffer, offset: number, length: number): Promise<number> {
+    this.reads += 1;
+    const chunk = this.chunks.shift();
+    if (chunk === undefined) return Promise.resolve(0);
+    if (chunk instanceof Error) return Promise.reject(chunk);
+    const count = Math.min(chunk.byteLength, length);
+    buffer.set(chunk.subarray(0, count), offset);
+    if (count < chunk.byteLength) this.chunks.unshift(chunk.subarray(count));
+    return Promise.resolve(count);
   }
 }
 
-const readStdin = (io: Parameters<typeof readStdinConfigValue>[2], host: FakeHostStdin) =>
+const readStdin = (io: Parameters<typeof readStdinConfigValue>[2], host: HostStdinSource) =>
   Effect.runPromise(Effect.result(readStdinConfigValue("app:config:set", "app:config", io, host)));
 
-const feedHost = async (host: FakeHostStdin, text: string) => {
-  // Let the reader attach before the pipe delivers, as a producer would.
-  await new Promise((resolveWait) => setTimeout(resolveWait, 0));
-  host.emit("data", new TextEncoder().encode(text));
-  host.emit("end");
-};
-
 describe("readStdinConfigValue host selection", () => {
-  test("stdio IO reads the host stdin adapter, not its Bun.stdin stream", async () => {
-    // Stdio IO carries `Bun.stdin.stream()` as io.stdin; reading the value
-    // through it hung on a Windows pipe, so the host adapter must win.
-    const original = process.stdin.isTTY;
-    process.stdin.isTTY = false;
-    let io: ReturnType<typeof createStdioRendererIO>;
-    try {
-      io = createStdioRendererIO();
-    } finally {
-      process.stdin.isTTY = original;
-    }
-    expect(io.stdin).toBeDefined();
-    const host = new FakeHostStdin();
-    const pending = readStdin(io, host);
-    await feedHost(host, "from-host\n");
-    const result = await pending;
+  test("the compiled CLI invocation IO is stdio IO, and context spreads preserve it", () => {
+    // The seam the real child runs through: processInvocationContext builds
+    // the IO, runCli spreads the context around it, and the renderer
+    // boundary provides that context as CliInvocation. The exact IO object
+    // must survive, classified, so host stdin is never read as injected.
+    const context = { ...processInvocationContext(), env: {} };
+    expect(isStdioRendererIO(context.io)).toBe(true);
+  });
+
+  test("stdio IO reads the host descriptor, not its Bun.stdin stream", async () => {
+    // Both stream surfaces over stdin hung on a Windows pipe in the guide
+    // scenario; the descriptor read must win, without claiming the stream.
+    const io = createStdioRendererIO();
+    const host = new FakeHostStdin(["from-host\n"]);
+    const result = await readStdin(io, host);
     expect(Result.isSuccess(result) && result.success).toBe("from-host");
-    expect(host.listenerCount("data")).toBe(0);
+    expect(host.reads).toBeGreaterThan(0);
+  });
+
+  test("a spread stdio IO still reads the host descriptor", async () => {
+    // A spread loses the stdio registration but keeps the host stream
+    // reference; identity of that stream must still select the descriptor,
+    // so classification never decides whether stdin hangs.
+    const io = { ...createStdioRendererIO() };
+    expect(isStdioRendererIO(io)).toBe(false);
+    expect(isHostStdinStream(io.stdin)).toBe(true);
+    const result = await readStdin(io, new FakeHostStdin(["spread\n"]));
+    expect(Result.isSuccess(result) && result.success).toBe("spread");
   });
 
   test("buffered IO without stdin inherits the host stdin", async () => {
-    const host = new FakeHostStdin();
-    const pending = readStdin(createBufferedRendererIO(), host);
-    await feedHost(host, "inherited\n");
-    const result = await pending;
+    const result = await readStdin(createBufferedRendererIO(), new FakeHostStdin(["inherited\n"]));
     expect(Result.isSuccess(result) && result.success).toBe("inherited");
   });
 
-  test("a paused host stdin is resumed instead of hanging", async () => {
-    const host = new FakeHostStdin();
-    host.readableFlowing = false;
-    host.onResume = () => {
-      queueMicrotask(() => {
-        host.emit("data", new TextEncoder().encode("resumed\n"));
-        host.emit("end");
-      });
-    };
+  test("chunked descriptor reads assemble until EOF", async () => {
+    const host = new FakeHostStdin(["name: week", "ly\nevery: 0 3 * * 0\n"]);
     const result = await readStdin(createBufferedRendererIO(), host);
-    expect(Result.isSuccess(result) && result.success).toBe("resumed");
-    expect(host.resumes).toBeGreaterThan(0);
+    expect(Result.isSuccess(result) && result.success).toBe("name: weekly\nevery: 0 3 * * 0");
   });
 
-  test("an injected stdin stream wins and the host is never touched", async () => {
-    const host = new FakeHostStdin();
+  test("an injected stdin stream wins and the host is never read", async () => {
+    const host = new FakeHostStdin(["host\n"]);
     const result = await readStdin(createBufferedRendererIO({ stdin: "custom\n" }), host);
     expect(Result.isSuccess(result) && result.success).toBe("custom");
-    expect(host.listenerCount("data")).toBe(0);
-    expect(host.resumes).toBe(0);
+    expect(host.reads).toBe(0);
   });
 
-  test("a terminal host stdin is refused without attaching a reader", async () => {
-    const host = new FakeHostStdin();
+  test("a terminal host stdin is refused before any read", async () => {
+    const host = new FakeHostStdin(["never\n"]);
     host.isTTY = true;
     const result = await readStdin(createBufferedRendererIO(), host);
     expect(result).toMatchObject({
       _tag: "Failure",
       failure: { _tag: "CommandStdioError", stream: "stdin", reason: "terminal" },
     });
-    expect(host.listenerCount("data")).toBe(0);
+    expect(host.reads).toBe(0);
   });
 
-  test("host stdin past the cap is refused and the reader detaches", async () => {
-    const host = new FakeHostStdin();
-    const pending = readStdin(createBufferedRendererIO(), host);
-    await new Promise((resolveWait) => setTimeout(resolveWait, 0));
-    host.emit("data", new Uint8Array(CONFIG_VALUE_FILE_MAX_BYTES + 100).fill(0x78));
-    const result = await pending;
+  test("host stdin past the cap is refused", async () => {
+    const host = new FakeHostStdin([new Uint8Array(CONFIG_VALUE_FILE_MAX_BYTES + 100).fill(0x78)]);
+    const result = await readStdin(createBufferedRendererIO(), host);
     expect(result).toMatchObject({
       _tag: "Failure",
       failure: { _tag: "CommandInputValidationError", field: "value-file", reason: "too-large" },
     });
-    expect(host.listenerCount("data")).toBe(0);
-    expect(host.pauses).toBeGreaterThan(0);
   });
 
   test("a host stdin read error is unreadable, not a hang", async () => {
-    const host = new FakeHostStdin();
-    const pending = readStdin(createBufferedRendererIO(), host);
-    await new Promise((resolveWait) => setTimeout(resolveWait, 0));
-    host.emit("error", new Error("pipe broke"));
-    const result = await pending;
+    const host = new FakeHostStdin([new Error("pipe broke")]);
+    const result = await readStdin(createBufferedRendererIO(), host);
     expect(result).toMatchObject({
       _tag: "Failure",
       failure: { _tag: "CommandInputValidationError", field: "value-file", reason: "unreadable" },
     });
-    expect(host.listenerCount("data")).toBe(0);
   });
 
-  test("interrupting the read detaches from the host stdin", async () => {
-    const host = new FakeHostStdin();
+  test("interrupting settles even while a descriptor read is in flight", async () => {
+    const host: HostStdinSource = {
+      isTTY: false,
+      read: () => new Promise<number>(() => undefined),
+    };
     const fiber = Effect.runFork(
       readStdinConfigValue("app:config:set", "app:config", createBufferedRendererIO(), host),
     );
     await new Promise((resolveWait) => setTimeout(resolveWait, 0));
-    expect(host.listenerCount("data")).toBe(1);
     await Effect.runPromise(Fiber.interrupt(fiber));
     const exit = await Effect.runPromise(Fiber.await(fiber));
     expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
-    expect(host.listenerCount("data")).toBe(0);
-    expect(host.listenerCount("end")).toBe(0);
   });
 });

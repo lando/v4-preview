@@ -1,12 +1,11 @@
-import { constants, fstatSync } from "node:fs";
+import { constants, fstatSync, read as readFd } from "node:fs";
 import { type FileHandle, open, stat } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
-import { type RendererIO, isStdioRendererIO } from "@lando/renderer/io";
+import { type RendererIO, isHostStdinStream, isStdioRendererIO } from "@lando/renderer/io";
 import { CommandInputValidationError, type CommandStdioError } from "@lando/sdk/errors";
 import { Effect } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
-import { type CommandStdioStdin, stdinTerminalError } from "../command-stdio";
-import { cancellableTerminalStdin } from "./terminal-stdin";
+import { stdinTerminalError } from "../command-stdio";
 
 /**
  * `--value-file` for the config `set` commands: the value text comes from a
@@ -170,49 +169,93 @@ const readBoundedStream = async (
 };
 
 /**
- * Read the host's stdin through the `process.stdin` event adapter, the way
- * the `db:import` stdio grant does. A `Bun.stdin.stream()` reader attached
- * this late, after command startup, does not reliably deliver a Windows
- * pipe's data or EOF (the guide scenario hung with no output), and it
- * cannot resume a stdin an earlier consumer paused; the adapter resumes
- * it, detaches on cancel, and delivers EOF.
+ * The host stdin source, injectable so selection and the bounded read are
+ * testable off the real descriptor. `read` fills `buffer` at `offset` with
+ * at most `length` bytes and resolves the count, 0 at end of input.
  */
+export interface HostStdinSource {
+  readonly isTTY: boolean;
+  readonly read: (buffer: Buffer, offset: number, length: number) => Promise<number>;
+}
+
+/**
+ * Read descriptor 0 directly. Both stream surfaces over it proved
+ * unreliable for a reader attached this late on a Windows pipe: a
+ * `Bun.stdin.stream()` reader and the `process.stdin` event adapter each
+ * hung with no data and no EOF in the guide scenario, while the descriptor
+ * itself is the one source every producer (pipe, redirect, file) feeds.
+ * Reading it also leaves nothing attached afterwards: no flowing stream,
+ * paused handle, or listener keeps the process alive past EOF. A terminal
+ * is refused before any read, so the blocking descriptor read only ever
+ * waits on a pipe or file, which always delivers data or EOF; a
+ * nonblocking descriptor with nothing ready is waited on like the file
+ * reader waits. Cancellation cannot recall a descriptor read already in
+ * flight, so it is raced: the value read settles as interrupted while the
+ * abandoned read, bounded by the cap buffer, finishes against a producer
+ * that is already gone or going.
+ */
+const hostStdinSource = (): HostStdinSource => ({
+  isTTY: process.stdin.isTTY === true,
+  read: (buffer, offset, length) =>
+    new Promise((resolveRead, rejectRead) => {
+      readFd(0, buffer, offset, length, null, (cause, bytesRead) => {
+        if (cause !== null) rejectRead(cause);
+        else resolveRead(bytesRead);
+      });
+    }),
+});
+
 const readBoundedHostStdin = async (
-  input: CommandStdioStdin,
+  host: HostStdinSource,
   command: string,
   signal: AbortSignal,
 ): Promise<string> => {
-  const iterator = cancellableTerminalStdin(input)[Symbol.asyncIterator]();
-  try {
-    return await readBoundedChunks(
-      () => iterator.next(),
-      async () => {
-        await iterator.return?.();
-      },
-      command,
-      "stdin",
-      signal,
-    );
-  } finally {
-    await iterator.return?.().catch(() => undefined);
+  const buffer = Buffer.alloc(READ_LIMIT);
+  let total = 0;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    if (signal.aborted) reject(signal.reason);
+    else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
+  // The race below subscribes; this keeps a late abort after EOF handled.
+  aborted.catch(() => undefined);
+  while (total < READ_LIMIT) {
+    let bytesRead: number;
+    try {
+      bytesRead = await Promise.race([host.read(buffer, total, READ_LIMIT - total), aborted]);
+    } catch (cause) {
+      if (signal.aborted) throw cause;
+      const code = (cause as NodeJS.ErrnoException)?.code;
+      if (code === "EAGAIN" || code === "EWOULDBLOCK") {
+        await Promise.race([new Promise((resolveWait) => setTimeout(resolveWait, 5)), aborted]);
+        continue;
+      }
+      throw unreadableError(command, "stdin");
+    }
+    if (bytesRead === 0) break;
+    total += bytesRead;
   }
+  if (total >= READ_LIMIT) throw tooLargeError(command, "stdin");
+  return decodeValueBytes(buffer.subarray(0, total), command, "stdin");
 };
 
 /**
- * Read a `set` value from stdin. Stdio IO and IO without an explicit stdin
- * stream inherit the host's stdin, terminal and all, so they read through
- * the host adapter above and the host's own TTY fact decides the terminal
- * refusal; an injected stream (library or test IO) is read as given. The
- * host input is injectable so the selection is testable off the real stdin.
+ * Read a `set` value from stdin. Stdio IO, IO without an explicit stdin
+ * stream, and IO carrying the host's own stdin stream (however the IO
+ * object was spread or rebuilt on its way here) inherit the host's stdin,
+ * terminal and all, so they read descriptor 0 above and the host's own TTY
+ * fact decides the terminal refusal; an injected stream (library or test
+ * IO) is read as given. Stdio IO is classified without touching its stdin
+ * stream, so merely selecting the host source never claims the pipe.
  */
 export const readStdinConfigValue = Effect.fnUntraced(function* (
   command: string,
   label: string,
   io: RendererIO,
-  hostStdin: CommandStdioStdin = process.stdin,
+  host: HostStdinSource = hostStdinSource(),
 ) {
-  const host = isStdioRendererIO(io) || io.stdin === undefined;
-  const terminal = io.stdinIsTTY === true || (host && hostStdin.isTTY === true);
+  const injected = isStdioRendererIO(io) ? undefined : io.stdin;
+  const stream = injected !== undefined && !isHostStdinStream(injected) ? injected : undefined;
+  const terminal = io.stdinIsTTY === true || (stream === undefined && host.isTTY);
   if (terminal)
     return yield* Effect.fail(
       stdinTerminalError(command, {
@@ -220,11 +263,10 @@ export const readStdinConfigValue = Effect.fnUntraced(function* (
         remediation: `Pipe or redirect the value, for example: producer | lando ${label} set <key.path> --value-file -`,
       }),
     );
-  const stream = host ? undefined : io.stdin;
   return yield* Effect.tryPromise({
     try: (signal) =>
       stream === undefined
-        ? readBoundedHostStdin(hostStdin, command, signal)
+        ? readBoundedHostStdin(host, command, signal)
         : readBoundedStream(stream, command, signal),
     catch: (cause) =>
       cause instanceof CommandInputValidationError ? cause : unreadableError(command, "stdin"),

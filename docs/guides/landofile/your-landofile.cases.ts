@@ -77,6 +77,19 @@ services:
     }
   });
 
+const valuesLandofile = `name: values
+services:
+  appserver:
+    type: php:8.3
+  web:
+    type: lando
+    image: nginx:stable
+    schedule:
+      - name: old
+        every: 0 1 * * *
+        run: echo old
+`;
+
 export const cases: readonly GuideCase[] = [
   {
     id: "edit-under-translated-null-item",
@@ -620,31 +633,13 @@ variants:
       }),
   },
   {
-    id: "set-boolean-and-value-file",
-    reason:
-      "A boolean-or-text key stores false as a boolean, and --value-file reads a multiline YAML mapping from a file or stdin.",
+    id: "set-boolean-inference",
+    reason: "A boolean-or-text key stores false as a boolean unless --type string asks for text.",
     tags: ["landofile"],
     layer: "scenario",
     run: (context) =>
       Effect.gen(function* () {
-        const file = join(context.testDir, ".lando.yml");
-        yield* Effect.promise(() =>
-          Bun.write(
-            file,
-            `name: values
-services:
-  appserver:
-    type: php:8.3
-  web:
-    type: lando
-    image: nginx:stable
-    schedule:
-      - name: old
-        every: 0 1 * * *
-        run: echo old
-`,
-          ),
-        );
+        yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), valuesLandofile));
         const dbClient = yield* context.runCli(
           "lando app:config:set services.appserver.dbClient false --format=json",
         );
@@ -658,6 +653,19 @@ services:
           "lando app:config:set services.appserver.xdebug false --format=json",
         );
         expect(JSON.parse(unquoted.stdout).result.value).toBe(false);
+        const lint = yield* context.runCli("lando app:config:lint --format=json");
+        expect(JSON.parse(lint.stdout).result.valid, lint.stdout).toBe(true);
+      }),
+  },
+  {
+    id: "set-value-file",
+    reason:
+      "--value-file reads a multiline YAML mapping from a file, and refuses a value argument alongside it or neither source.",
+    tags: ["landofile"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), valuesLandofile));
         yield* Effect.promise(() =>
           Bun.write(
             join(context.testDir, "schedule.yml"),
@@ -673,6 +681,25 @@ services:
           every: "0 2 * * *",
           run: "echo nightly",
         });
+        const both = yield* context.runCli(
+          "lando app:config:set services.appserver.xdebug true --value-file schedule.yml --format=json",
+        );
+        expect(both.exitCode).toBe(2);
+        const neither = yield* context.runCli("lando app:config:set services.appserver.xdebug --format=json");
+        expect(neither.exitCode).toBe(2);
+        const lint = yield* context.runCli("lando app:config:lint --format=json");
+        expect(JSON.parse(lint.stdout).result.valid, lint.stdout).toBe(true);
+      }),
+  },
+  {
+    id: "set-value-file-stdin",
+    reason:
+      "--value-file - reads a multiline YAML mapping from the CLI child's stdin pipe to EOF, then the child exits.",
+    tags: ["landofile"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), valuesLandofile));
         const child = yield* context.startCli(
           "lando app:config:set 'services.web.schedule[0]' --type yaml --value-file - --format=json",
           { stdin: "pipe" },
@@ -686,12 +713,6 @@ services:
           every: "0 3 * * 0",
           run: "echo weekly",
         });
-        const both = yield* context.runCli(
-          "lando app:config:set services.appserver.xdebug true --value-file schedule.yml --format=json",
-        );
-        expect(both.exitCode).toBe(2);
-        const neither = yield* context.runCli("lando app:config:set services.appserver.xdebug --format=json");
-        expect(neither.exitCode).toBe(2);
         const lint = yield* context.runCli("lando app:config:lint --format=json");
         expect(JSON.parse(lint.stdout).result.valid, lint.stdout).toBe(true);
       }),
