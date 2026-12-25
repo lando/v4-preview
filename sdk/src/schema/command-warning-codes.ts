@@ -55,7 +55,8 @@ export const COMMAND_WARNING_CODES = {
       "If you renamed that folder to this one, run `lando destroy`, then rename this folder back to keep using that data. Otherwise run `lando apps:gc` to see what the missing folders left behind.",
     context: {
       app: "App identifier.",
-      missingRoots: "Missing app folders beside this one, separated by commas.",
+      missingRoots: "Up to three missing app folders beside this one, separated by commas.",
+      missingRootCount: "Number of missing app folders beside this one.",
     },
     owner: "@lando/engine",
   },

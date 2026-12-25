@@ -328,7 +328,8 @@ function activate<A, E, R, TE, TR>(
           let folderWarnings: readonly LandoCommandWarning[] = [];
           if (placement.plan === undefined) {
             yield* refuseTakenAppId(target, provider, recorded);
-            if (request.operation === "start") folderWarnings = yield* renamedFolderWarnings(target);
+            // A folder that applied under another name is not new here, so its data comes along.
+            if (placement.superseded.length === 0) folderWarnings = yield* renamedFolderWarnings(target);
           }
           if (!scoped)
             yield* claimDataIdentityBeforeRetirement(target, placement.superseded, provider).pipe(
@@ -389,6 +390,8 @@ function activate<A, E, R, TE, TR>(
               );
               const retired = capture ? yield* prepareTransitions(prepareUpgrade) : retiredBeforeCapture;
               yield* claimAppDataIdentity(target);
+              // The claim makes the next start look like any other, so the warning cannot wait for this one.
+              yield* publishCommandWarnings(folderWarnings);
               let preparedTargets: readonly PreparedFileSyncTarget[] | undefined;
               switch (request.operation) {
                 case "start":
@@ -438,7 +441,6 @@ function activate<A, E, R, TE, TR>(
               if (resumed === undefined) {
                 if (request.operation === "start" && target.app.kind === "user")
                   yield* publishLocalOverrideWarnings(target.root);
-                yield* publishCommandWarnings(folderWarnings);
                 yield* runAppInitEvents(plan);
               }
               const dataVersionChanges = () => {

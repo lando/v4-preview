@@ -21,6 +21,7 @@ import { yamlScalarText } from "@lando/sdk/yaml";
 import { Cause, Effect } from "effect";
 import type { DesiredAppTarget } from "../landofile/app-resolution.ts";
 import { ForeignVolumeError } from "../lifecycle/volume-location.ts";
+import { canonicalMissingAppRoot } from "./app-mutation-lock.ts";
 import { recordedDataName } from "./data-identity-reconcile.ts";
 
 /** What a container's or volume's labels say about the app that already uses the id. */
@@ -44,7 +45,8 @@ interface NameEdit {
 interface CollisionFacts extends CollisionEvidence {
   readonly appRoot: string;
   readonly unnamed: boolean;
-  readonly ownerFolderExists: boolean;
+  /** Where the other app's folder path leads now: itself, another folder, or nowhere. */
+  readonly ownerFolderNow: string | undefined;
   readonly ownerDataRootExists: boolean;
   /** This folder's volumes keep the taken name whatever the app is called. */
   readonly pinned: boolean;
@@ -58,14 +60,18 @@ export const appIsUnnamed = (target: DesiredAppTarget): boolean =>
 
 type EngineInventory = Pick<RuntimeProviderShape, "list" | "listVolumes">;
 
-/** The app ids that apps in other folders hold on this engine, as far as it answers. */
+/** The app ids that apps in other folders hold, in the engine or in Lando's records, as far as both answer. */
 const idsInUse = Effect.fnUntraced(function* (provider: EngineInventory, appRoot: string) {
   const containers = yield* provider
     .list({ includeUnplanned: true })
     .pipe(Effect.catch(() => Effect.succeed([])));
   const volumes = yield* provider.listVolumes({}).pipe(Effect.catch(() => Effect.succeed([])));
   return [
-    ...containers.map(({ app, labels }) => ({ id: String(app), root: labels?.[APP_ROOT_LABEL] })),
+    // A recorded service without a container has no labels, only its recorded folder.
+    ...containers.map(({ app, appRoot: recorded, labels }) => ({
+      id: String(app),
+      root: labels?.[APP_ROOT_LABEL] ?? recorded,
+    })),
     ...volumes.map(({ labels }) => ({ id: labels?.[APP_LABEL], root: labels?.[VOLUME_OWNER_LABEL] })),
   ].flatMap(({ id, root }) => (id === undefined || root === appRoot ? [] : [id]));
 });
@@ -113,6 +119,16 @@ const pathExists = (path: string, whenUnknown: boolean) =>
     Effect.catch(() => Effect.succeed(whenUnknown)),
   );
 
+/**
+ * Where the recorded folder of an app leads now. A recorded path is a real path, so any other result
+ * means the folder moved and left a link behind, or changed only its case on a disk that ignores case.
+ */
+export const folderNow = Effect.fnUntraced(function* (root: string) {
+  // A path that cannot be read may still hold the app.
+  if (!(yield* pathExists(root, true))) return undefined;
+  return yield* canonicalMissingAppRoot(root).pipe(Effect.catch(() => Effect.succeed(root)));
+});
+
 const collisionMessage = (facts: CollisionFacts): string => {
   const { appId, appRoot, ownerRoot, ownerDataRoot, resource } = facts;
   if (ownerRoot === appRoot && ownerDataRoot !== undefined)
@@ -154,15 +170,22 @@ const collisionAdvice = (facts: CollisionFacts): CollisionAdvice => {
     return {
       remediation: `To use that installation, run \`lando start\` ${otherInstallation}.\nTo run this folder's app here instead, first run \`lando destroy\` ${otherInstallation}, which deletes its data. ${retry}`,
     };
-  if (!sameFolder && !facts.ownerFolderExists && (ownerDataRoot === undefined || otherInstallation)) {
+  if (
+    !sameFolder &&
+    facts.ownerFolderNow !== ownerRoot &&
+    (ownerDataRoot === undefined || otherInstallation !== undefined)
+  ) {
+    const now = facts.ownerFolderNow;
     const destroy = `run \`lando destroy --root ${shellArg(ownerRoot)} --volumes\`${otherInstallation === undefined ? "" : ` ${otherInstallation}`}`;
     return {
       remediation: [
-        "That folder no longer exists. If you moved or renamed this app's folder, or its drive is not mounted, put it back to keep its data.",
+        now === undefined
+          ? "That folder no longer exists. If you moved or renamed this app's folder, or its drive is not mounted, put it back to keep its data."
+          : `That path now leads to ${now}. If you moved or renamed this app's folder, put it back, in place of any link you left there, to keep its data.`,
         ...(renameSteps === undefined || pinned
           ? []
           : [`If this is a different app, give it its own name: ${renameSteps}`]),
-        `To delete what the app in that folder left behind, including its data, ${destroy}. ${retry}`,
+        `To delete what the app in that folder left behind, including its data, ${now === undefined ? "" : "remove that link and "}${destroy}. ${retry}`,
       ].join("\n"),
     };
   }
@@ -206,8 +229,8 @@ const explainCollision = Effect.fnUntraced(function* (
     ...evidence,
     appRoot,
     unnamed: appIsUnnamed(target),
-    // An unreadable folder may still hold the app, and an unreadable data root is not worth naming.
-    ownerFolderExists: yield* pathExists(evidence.ownerRoot, true),
+    ownerFolderNow: yield* folderNow(evidence.ownerRoot),
+    // An unreadable data root is not worth naming.
     ownerDataRootExists:
       evidence.ownerDataRoot !== undefined && (yield* pathExists(evidence.ownerDataRoot, false)),
     pinned: evidence.volume !== undefined && (name === undefined || (yield* keepsRecordedName(plan))),
@@ -233,7 +256,7 @@ const explainCollision = Effect.fnUntraced(function* (
 export const refuseTakenAppId = Effect.fn("AppIdCollision.refuseTakenAppId")(function* (
   target: DesiredAppTarget,
   provider: EngineInventory,
-  recorded: AppliedAppPlan | null | undefined,
+  recorded: AppliedAppPlan | undefined,
 ) {
   if (target.app.kind !== "user") return;
   const { plan } = target;

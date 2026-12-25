@@ -1,23 +1,36 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync, symlinkSync } from "node:fs";
 import { basename, join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import {
   AbsolutePath,
   AppId,
   type LandofileLayer,
+  ServiceName,
   appIdentityKey,
   normalizeAppSlug,
 } from "@lando/sdk/schema";
 import type { LandoEvent } from "@lando/sdk/services";
 import * as DiskStateStore from "@lando/state-store/service";
-import { Effect } from "effect";
+import { Effect, Exit } from "effect";
 import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import type { DesiredAppTarget } from "../../src/landofile/app-resolution.ts";
+import { rebuildApp } from "../../src/operations/rebuild.ts";
+import { restartApp } from "../../src/operations/restart.ts";
 import { startApp } from "../../src/operations/start.ts";
 import { recordAppDataIdentity } from "../../src/planner/data-identity.ts";
 import { landofileNamed } from "./landofile-name-support.ts";
 import { makeHarness, plan } from "./start-progress-topology-support.ts";
+
+const web = plan.services[plan.primaryService ?? ServiceName.make("web")];
+if (web === undefined) throw new Error("The plan fixture has no primary service.");
+
+const operations = {
+  start: (target: DesiredAppTarget) => startApp({}, target).pipe(Effect.asVoid),
+  restart: (target: DesiredAppTarget) => restartApp({}, target).pipe(Effect.asVoid),
+  rebuild: (target: DesiredAppTarget) => rebuildApp({}, target).pipe(Effect.asVoid),
+};
+type Launch = (typeof operations)[keyof typeof operations];
 
 let folders = 0;
 const workspace = () => {
@@ -37,8 +50,12 @@ const workspace = () => {
     );
     rmSync(root, { recursive: true });
   };
-  /** Starts the app in `root` and returns the folder warnings it publishes. */
-  const start = async (root: AbsolutePath, name?: string) => {
+  /** Runs a launch of the app in `root` and returns the folder warnings it publishes. */
+  const launch = async (
+    root: AbsolutePath,
+    options: { readonly name?: string | undefined; readonly run?: Launch; readonly fails?: boolean } = {},
+  ) => {
+    const { name, run = operations.start, fails = false } = options;
     const appName = name ?? basename(root);
     const app = {
       ...plan,
@@ -46,6 +63,10 @@ const workspace = () => {
       name: appName,
       root,
       identity: { appRoot: root, ownerKey: appIdentityKey("owner", root), dataName: appName },
+      // This harness has no managed-file service, so an app that writes a dotenv file fails early.
+      ...(fails
+        ? { services: { [web.name]: { ...web, dotenv: { file: ".env", values: { A: "1" } } } } }
+        : {}),
     };
     const warnings: LandoEvent[] = [];
     const harness = makeHarness({
@@ -62,26 +83,69 @@ const workspace = () => {
       app: { kind: "user", id: app.id, root },
       landofile: landofileNamed(root, name, "canonical" satisfies LandofileLayer, ".lando.yml"),
     };
-    await Effect.runPromise(startApp({}, target).pipe(Effect.provide(store), Effect.provide(harness.layer)));
+    const exit = await Effect.runPromiseExit(
+      run(target).pipe(Effect.provide(store), Effect.provide(harness.layer)),
+    );
+    expect(Exit.isFailure(exit)).toBe(fails);
     return warnings;
   };
-  return { folder, gone, start };
+  return { folder, gone, launch };
 };
 
 test("the first start of a folder-named app names a missing folder beside it", async () => {
-  const { folder, gone, start } = workspace();
+  const { folder, gone, launch } = workspace();
   const before = folder("apps", "shop");
   await gone(before);
   const after = folder("apps", "store");
 
-  expect(await start(after)).toEqual([
+  expect(await launch(after)).toEqual([
     expect.objectContaining({
-      body: expect.stringContaining(before),
-      context: { app: "store", missingRoots: before },
+      body: expect.stringContaining(`${before}.`),
+      context: { app: "store", missingRoots: before, missingRootCount: "1" },
     }),
   ]);
   // The folder has data of its own from now on.
-  expect(await start(after)).toEqual([]);
+  expect(await launch(after)).toEqual([]);
+});
+
+test.each(["restart", "rebuild"] as const)("a %s that starts the app first warns too", async (operation) => {
+  const { folder, gone, launch } = workspace();
+  await gone(folder("apps", "shop"));
+
+  expect(await launch(folder("apps", "store"), { run: operations[operation] })).toHaveLength(1);
+});
+
+test("a first start that fails has warned already, because the next one is no longer the first", async () => {
+  const { folder, gone, launch } = workspace();
+  await gone(folder("apps", "shop"));
+  const after = folder("apps", "store");
+
+  expect(await launch(after, { fails: true })).toHaveLength(1);
+  expect(await launch(after)).toEqual([]);
+});
+
+test("a link left at the old path counts as a missing folder", async () => {
+  const { folder, gone, launch } = workspace();
+  const before = folder("apps", "shop");
+  await gone(before);
+  const after = folder("apps", "store");
+  symlinkSync(after, before);
+
+  expect(await launch(after)).toEqual([
+    expect.objectContaining({ context: expect.objectContaining({ missingRoots: before }) }),
+  ]);
+});
+
+test("many missing folders are counted, not listed", async () => {
+  const { folder, gone, launch } = workspace();
+  for (const name of ["a", "b", "c", "d", "e"]) await gone(folder("apps", name));
+
+  const [warning] = await launch(folder("apps", "store"));
+
+  expect(warning).toMatchObject({
+    body: expect.stringContaining(", and 2 more."),
+    context: { missingRootCount: "5" },
+  });
 });
 
 test.each([
@@ -90,10 +154,10 @@ test.each([
   { reason: "the missing folder was somewhere else", goneParent: "other" },
   { reason: "the other folder still exists", exists: true },
 ])("a first start says nothing when $reason", async ({ name, goneName, goneParent, exists }) => {
-  const { folder, gone, start } = workspace();
+  const { folder, gone, launch } = workspace();
   const before = folder(goneParent ?? "apps", "shop");
   await gone(before, goneName);
   if (exists === true) folder("apps", "shop");
 
-  expect(await start(folder("apps", "store"), name)).toEqual([]);
+  expect(await launch(folder("apps", "store"), { name })).toEqual([]);
 });

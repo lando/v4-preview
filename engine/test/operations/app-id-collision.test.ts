@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { APP_ROOT_LABEL } from "@lando/container-runtime/labels";
 import { AppIdCollisionError } from "@lando/sdk/errors";
@@ -414,6 +414,26 @@ test("a missing owner folder offers moving it back, then a new name, then deleti
   expect(unreachable.remediation).toStartWith("Give this app its own name:");
 });
 
+test("an app folder that moved and left a link behind is not a different app", async () => {
+  const parent = workspace();
+  const before = directory(parent, "old");
+  const after = directory(parent, "shop");
+  rmSync(before, { recursive: true });
+  symlinkSync(after, before);
+
+  const error = await (
+    await collide({ owner: appPlan({ root: before }), mine: appPlan({ root: after }) })
+  ).refuse();
+
+  expect(error).not.toHaveProperty("suggested");
+  expect(error.remediation.split("\n")).toEqual([
+    `That path now leads to ${after}. If you moved or renamed this app's folder, put it back, in place of any link you left there, to keep its data.`,
+    "If this is a different app, give it its own name: add this line to .lando.local.yml, then run `lando start` again.",
+    `name: ${parent}-shop`,
+    `To delete what the app in that folder left behind, including its data, remove that link and run \`lando destroy --root ${before} --volumes\`. Then run \`lando start\` again.`,
+  ]);
+});
+
 test("a folder whose data keeps the taken name is told that renaming cannot help", async () => {
   const parent = workspace();
   const owner = appPlan({ root: directory(parent, "shop") });
@@ -654,6 +674,38 @@ test.each(["containers", "volumes"] as const)(
     expect((await app.refuse()).suggested).toBe("mine-feature");
   },
 );
+
+test.each([
+  { recorded: "another folder's app", folder: ["other", "feature"], suggested: "mine-feature" },
+  { recorded: "this folder's own app", folder: ["mine", "feature"], suggested: "feature" },
+])("a name recorded for $recorded without containers gives $suggested", async ({ folder, suggested }) => {
+  const parent = workspace();
+  const other = resetProvider();
+  const recordedRoot = directory(parent, ...folder);
+  await seedApp(other, appPlan({ root: recordedRoot, name: "feature" }));
+  const rows = (await Effect.runPromise(other.list({ includeUnplanned: true }))).map(
+    ({ containerId: _containerId, labels: _labels, ...row }) => ({
+      ...row,
+      appRoot: recordedRoot,
+      publications: { status: "missing" as const },
+    }),
+  );
+  const provider = resetProvider();
+  const app = await collide({
+    provider: {
+      ...provider,
+      list: (filter) =>
+        provider
+          .list(filter)
+          .pipe(Effect.map((live) => (filter.app === undefined ? [...live, ...rows] : live))),
+    },
+    owner: appPlan({ root: directory(parent, "shop") }),
+    mine: appPlan({ root: directory(parent, "mine", "feature") }),
+    named: { name: "shop" },
+  });
+
+  expect((await app.refuse()).suggested).toBe(suggested);
+});
 
 test.each(["start", "restart", "rebuild"] as const)(
   "%s under a new name that is taken keeps this app's old containers",

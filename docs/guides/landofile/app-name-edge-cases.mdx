@@ -97,6 +97,8 @@ If the folder that has the name is gone, Lando can't tell whether you deleted th
 - **This is a different app.** Give it the name Lando prints.
 - **The old app is gone for good.** Run the `lando destroy --root` command from the error. It deletes that app's leftovers and its data, and frees the name.
 
+If you moved the folder and left a symlink at the old path, the error starts with `That path now leads to …` instead. Remove the link before you put the folder back or run the `lando destroy --root` command.
+
 ### Read the error as JSON
 
 With `--format=json`, the error carries `appId` (the name in dispute), `appRoot` (your folder), `ownerRoot` (the folder that has the name), and `resource` (`container` or `volume`, whichever holds the name). `suggested` is a free name, and it is set only when a new name alone fixes the problem. It is absent when the other folder no longer exists.
@@ -312,7 +314,7 @@ The folder identifies the app. Move or rename it and Lando sees a new app, and i
 ⚠ This app takes its folder's name, "kept-renamed", and starts with no data. An app in a folder that no longer exists may still have some: /home/me/sites/kept. If you renamed that folder to this one, run `lando destroy`, then rename this folder back to keep using that data. Otherwise run `lando apps:gc` to see what the missing folders left behind.
 ```
 
-With `--format=json`, the warning's code is `LANDO_APP_FOLDER_RENAMED`. Lando looks only in the new folder's parent, so a folder you renamed and moved elsewhere starts empty without the warning.
+With `--format=json`, the warning's code is `LANDO_APP_FOLDER_RENAMED`. Lando looks only in the new folder's parent, so a folder you renamed and moved elsewhere starts empty without the warning. If several folders are gone, the warning names three and counts the rest; `lando apps:gc` lists them all.
 
 To undo a move or rename, do what the message says: run `lando destroy` in the new folder if you started it there, put the folder back where it was, and run `lando start`. The app has its data again.
 
