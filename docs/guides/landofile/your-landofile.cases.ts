@@ -77,6 +77,19 @@ services:
     }
   });
 
+const valuesLandofile = `name: values
+services:
+  appserver:
+    type: php:8.3
+  web:
+    type: lando
+    image: nginx:stable
+    schedule:
+      - name: old
+        every: 0 1 * * *
+        run: echo old
+`;
+
 export const cases: readonly GuideCase[] = [
   {
     id: "edit-under-translated-null-item",
@@ -617,6 +630,66 @@ variants:
           expect(read.stdout).toContain("[redacted]");
           expect(read.stdout).not.toContain("active-example-value");
         }
+      }),
+  },
+  {
+    id: "set-value-file",
+    reason:
+      "--value-file reads a multiline YAML mapping from a file, and refuses a value argument alongside it or neither source.",
+    tags: ["landofile"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), valuesLandofile));
+        yield* Effect.promise(() =>
+          Bun.write(
+            join(context.testDir, "schedule.yml"),
+            "name: nightly\nevery: 0 2 * * *\nrun: echo nightly\n",
+          ),
+        );
+        const fromFile = yield* context.runCli(
+          "lando app:config:set 'services.web.schedule[0]' --type yaml --value-file schedule.yml --format=json",
+        );
+        expect(fromFile.exitCode, fromFile.stdout + fromFile.stderr).toBe(0);
+        expect(JSON.parse(fromFile.stdout).result.value).toEqual({
+          name: "nightly",
+          every: "0 2 * * *",
+          run: "echo nightly",
+        });
+        const both = yield* context.runCli(
+          "lando app:config:set services.appserver.xdebug true --value-file schedule.yml --format=json",
+        );
+        expect(both.exitCode).toBe(2);
+        const neither = yield* context.runCli("lando app:config:set services.appserver.xdebug --format=json");
+        expect(neither.exitCode).toBe(2);
+        const lint = yield* context.runCli("lando app:config:lint --format=json");
+        expect(JSON.parse(lint.stdout).result.valid, lint.stdout).toBe(true);
+      }),
+  },
+  {
+    id: "set-value-file-stdin",
+    reason:
+      "--value-file - reads a multiline YAML mapping from the CLI child's stdin pipe to EOF, then the child exits.",
+    tags: ["landofile"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), valuesLandofile));
+        const child = yield* context.startCli(
+          "lando app:config:set 'services.web.schedule[0]' --type yaml --value-file - --format=json",
+          { stdin: "pipe" },
+        );
+        yield* child.write("name: weekly\nevery: 0 3 * * 0\nrun: echo weekly\n");
+        yield* child.closeInput;
+        const fromStdin = yield* child.result;
+        expect(fromStdin.exitCode, fromStdin.stdout + fromStdin.stderr).toBe(0);
+        expect(JSON.parse(fromStdin.stdout).result.value).toEqual({
+          name: "weekly",
+          every: "0 3 * * 0",
+          run: "echo weekly",
+        });
+        const lint = yield* context.runCli("lando app:config:lint --format=json");
+        expect(JSON.parse(lint.stdout).result.valid, lint.stdout).toBe(true);
       }),
   },
 ];

@@ -40,6 +40,7 @@ import {
 } from "../commands/app-config-translate";
 import { renderTranslateDiagnostics } from "../commands/app-config-translate-output";
 import { presentConfigKeyDescription } from "../commands/config-key-render";
+import { resolveConfigSetValue } from "../commands/config-value-file";
 import { runAppConfig } from "../config-command-runtime";
 import { extractSpecFlags } from "../spec/command-boundary";
 import type { LandoCommandSpec } from "../spec/command-spec";
@@ -60,7 +61,17 @@ export const appConfigOptionsFromInput = (input: unknown): AppConfigOptions => {
 export const appConfigSpec: LandoCommandSpec<AppConfigResult> = {
   ...builtInMeta("app:config"),
   resultSchema: AppConfigResultSchema,
-  run: (input) => runAppConfig(appConfigOptionsFromInput(input)),
+  run: Effect.fnUntraced(function* (input: unknown) {
+    const options = appConfigOptionsFromInput(input);
+    const resolved = yield* resolveConfigSetValue(options, {
+      command: "app:config",
+      label: "app:config",
+      subcommand: options.subcommand ?? "view",
+      key: options.key,
+      path: options.path,
+    });
+    return yield* runAppConfig(resolved);
+  }),
   documentOutput: {
     format: "yaml",
     reason:
@@ -224,7 +235,17 @@ const makeAppConfigVerbSpec = (
 ): LandoCommandSpec<AppConfigResult> => ({
   ...builtInMeta(`app:config:${subcommand}`),
   resultSchema: AppConfigResultSchema,
-  run: (input) => runAppConfig({ ...appConfigOptionsFromInput(input), subcommand }),
+  run: Effect.fnUntraced(function* (input: unknown) {
+    const options = appConfigOptionsFromInput(input);
+    const resolved = yield* resolveConfigSetValue(options, {
+      command: `app:config:${subcommand}`,
+      label: "app:config",
+      subcommand,
+      key: options.key,
+      path: options.path,
+    });
+    return yield* runAppConfig({ ...resolved, subcommand });
+  }),
   render: (result, input) =>
     presentAppConfigResult(result, appConfigOptionsFromInput(input).format ?? "table"),
 });

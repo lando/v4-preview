@@ -40,6 +40,7 @@ export const checkRecipeOptionEdit = Effect.fnUntraced(function* (
   key: string,
   raw: string,
   type: ValueType | undefined,
+  redactValue = false,
 ) {
   const file = replacement.targetFile;
   const path = yield* Effect.fromResult(parseConfigPath(key, file, "set"));
@@ -53,12 +54,16 @@ export const checkRecipeOptionEdit = Effect.fnUntraced(function* (
   );
   if (!producer) return;
   const implicit = name !== undefined && type === undefined;
-  const value = implicit ? raw : yield* Effect.fromResult(parseConfigValue(raw, type ?? "yaml", file));
+  const value = implicit
+    ? raw
+    : yield* Effect.fromResult(parseConfigValue(raw, type ?? "yaml", file, { redactValue }));
   const options = name === undefined ? value : { [name]: value };
   if (!isPlainRecord(options)) return;
   const issues = [];
   for (const [option, entry] of Object.entries(options)) {
-    const result = yield* port.value.check(producer, option, entry, implicit ? "answer" : "authored");
+    const result = yield* port.value.check(producer, option, entry, implicit ? "answer" : "authored", {
+      redactValue,
+    });
     if (!result) return;
     if (result.accepted) {
       if (!wholeMap) return result.value;

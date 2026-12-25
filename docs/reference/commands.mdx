@@ -121,7 +121,7 @@ Arguments:
 | --- | --- |
 | `key` | Dot-path key for get/set/unset/describe. |
 | `subcommand` | Subcommand to run (default: view). (one of `view`, `get`, `set`, `unset`, `edit`, `validate`, `describe`) |
-| `value` | Value for set. |
+| `value` | Value for set; omit when using --value-file. |
 
 Flags:
 
@@ -133,6 +133,7 @@ Flags:
 | `--source` | Inspect raw layers, authored composition, or resolved config. (one of `raw`, `merged`, `resolved`) |
 | `--summary` | Show only the full view's summary in table output. Use --path to inspect a section. |
 | `--type` | Value type for set; inferred from the config schema when omitted. (one of `string`, `number`, `boolean`, `json`, `yaml`) |
+| `--value-file` | Read the set value from this file instead of the value argument; - reads stdin. Relative paths resolve against the invocation working directory. |
 
 ## `lando app:config:describe`
 
@@ -190,7 +191,7 @@ Arguments:
 | Argument | Description |
 | --- | --- |
 | `key` | Dot-path key. |
-| `value` | Value to set. |
+| `value` | Value to set; omit when using --value-file. |
 
 Flags:
 
@@ -198,6 +199,7 @@ Flags:
 | --- | --- |
 | `--dry-run` | Report the change without writing. |
 | `--type` | Value type for set; inferred from the config schema when omitted. (one of `string`, `number`, `boolean`, `json`, `yaml`) |
+| `--value-file` | Read the set value from this file instead of the value argument; - reads stdin. Relative paths resolve against the invocation working directory. |
 
 ## `lando app:config:translate`
 
@@ -1218,7 +1220,7 @@ Arguments:
 | --- | --- |
 | `key` | Dot-path key for get/set/unset/describe. |
 | `subcommand` | Subcommand to run (default: view). (one of `view`, `get`, `set`, `unset`, `edit`, `validate`, `describe`, `telemetry`, `translate`) |
-| `value` | Value for set. |
+| `value` | Value for set; omit when using --value-file. |
 
 Flags:
 
@@ -1229,6 +1231,7 @@ Flags:
 | `--path` | Key selector with dots, [0] for indices, and ["key.with.dots"] for literal keys. |
 | `--source` | Inspect raw config.yml or resolved config. (one of `raw`, `resolved`) |
 | `--type` | Value type for set; inferred from the config schema when omitted. (one of `string`, `number`, `boolean`, `json`, `yaml`) |
+| `--value-file` | Read the set value from this file instead of the value argument; - reads stdin. Relative paths resolve against the invocation working directory. |
 
 ## `lando meta:doctor`
 
@@ -1268,7 +1271,7 @@ Arguments:
 | --- | --- |
 | `key` | Key selector for get/set/unset/describe. |
 | `subcommand` | Subcommand to run (default: view). (one of `view`, `get`, `set`, `unset`, `edit`, `validate`, `describe`) |
-| `value` | Value for set. |
+| `value` | Value for set; omit when using --value-file. |
 
 Flags:
 
@@ -1278,6 +1281,7 @@ Flags:
 | `--editor` | Editor binary for edit. |
 | `--path` | Key selector with dots, [0] for indices, and ["key.with.dots"] for literal keys. |
 | `--type` | Value type for set; inferred from the config schema when omitted. (one of `string`, `number`, `boolean`, `json`, `yaml`) |
+| `--value-file` | Read the set value from this file instead of the value argument; - reads stdin. Relative paths resolve against the invocation working directory. |
 
 ## `lando meta:global:config:describe`
 
@@ -1315,7 +1319,7 @@ Arguments:
 | Argument | Description |
 | --- | --- |
 | `key` | Dot-path key. |
-| `value` | Value to set. |
+| `value` | Value to set; omit when using --value-file. |
 
 Flags:
 
@@ -1323,6 +1327,7 @@ Flags:
 | --- | --- |
 | `--dry-run` | Report the change without writing. |
 | `--type` | Value type for set; inferred from the config schema when omitted. (one of `string`, `number`, `boolean`, `json`, `yaml`) |
+| `--value-file` | Read the set value from this file instead of the value argument; - reads stdin. Relative paths resolve against the invocation working directory. |
 
 ## `lando meta:global:config:unset`
 

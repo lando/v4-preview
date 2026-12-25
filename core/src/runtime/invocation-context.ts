@@ -35,6 +35,13 @@ export interface CliInvocationContext {
   readonly reserveProjectApprovalPrompt?: () => boolean;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly io: RendererIO;
+  /**
+   * A config `set --value-file -` value whose stdin read the dispatcher
+   * started before bootstrap (see `startConfigStdinCapture`); the command
+   * spec awaits it instead of attaching a reader after plugin bootstrap.
+   * Rejects with the same tagged errors the late read would fail with.
+   */
+  readonly configStdinValue?: Promise<string>;
   readonly setExitCode: (code: number) => void;
   readonly providerRegistry?: Layer.Layer<RuntimeProviderRegistry>;
   readonly serviceLayers?: ReadonlyArray<Layer.Layer<never, unknown>>;
