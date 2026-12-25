@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { getAtPath } from "@lando/engine/config-write/dot-path";
+import { selectConfigValue } from "@lando/engine/config-write/selector";
 import { collectRecipeSites } from "@lando/engine/landofile/recipe-sites";
 import {
   collectAuthoredRedactionTokens,
@@ -26,7 +27,7 @@ import {
   recipePaths,
   renderForDocument,
 } from "./app-config-recipe-analysis.ts";
-import { maskNamedValue } from "./config-redaction.ts";
+import { maskNamedField, readMasked } from "./config-redaction.ts";
 
 export {
   AppConfigExplainResultSchema,
@@ -179,14 +180,16 @@ const compareAgainstSnapshot = (
     const path = paths.path(site.path);
     const current = path === undefined ? undefined : getAtPath(document, path);
     if (matchesRecipeExpression(current, site.template, serviceMap)) continue;
+    const shown =
+      path === undefined
+        ? undefined
+        : Result.getOrUndefined(selectConfigValue(document, path, filePath, { read: readMasked }));
     for (const option of site.options) {
       const entries = takenOver.get(option) ?? [];
       entries.push({
         path: path ?? site.path,
         generatedExpression: site.source,
-        ...(current === undefined
-          ? {}
-          : { currentValue: maskNamedValue(path ?? site.path, encodeLandofileSourceValue(current)) }),
+        ...(shown === undefined ? {} : { currentValue: encodeLandofileSourceValue(shown) }),
       });
       takenOver.set(option, entries);
     }
@@ -366,8 +369,8 @@ export const appConfigExplain = Effect.fn("AppConfigExplain.explain")(function* 
     );
     return {
       name,
-      ...(value === undefined ? {} : { value: maskNamedValue(name, value) }),
-      ...(declaredDefault === undefined ? {} : { default: maskNamedValue(name, declaredDefault) }),
+      ...(value === undefined ? {} : { value: maskNamedField(name, value) }),
+      ...(declaredDefault === undefined ? {} : { default: maskNamedField(name, declaredDefault) }),
       ...(matched && value !== undefined
         ? {
             status: isDeepStrictEqual(value, declaredDefault)

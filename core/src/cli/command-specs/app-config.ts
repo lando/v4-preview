@@ -15,7 +15,6 @@ import {
   appConfig,
   appConfigRedactionTokens,
   describeAppConfig,
-  maskAppConfigSelection,
   presentAppConfigResult,
 } from "../commands/app-config";
 import {
@@ -40,6 +39,7 @@ import {
 } from "../commands/app-config-translate";
 import { renderTranslateDiagnostics } from "../commands/app-config-translate-output";
 import { presentConfigKeyDescription } from "../commands/config-key-render";
+import { withMaskedSelection } from "../commands/config-redaction";
 import { panelRedactor } from "../commands/config-yaml";
 import { runAppConfig } from "../config-command-runtime";
 import { maskedResultText } from "../diagnostic-report";
@@ -62,7 +62,7 @@ export const appConfigOptionsFromInput = (input: unknown): AppConfigOptions => {
 export const appConfigSpec: LandoCommandSpec<AppConfigResult> = {
   ...builtInMeta("app:config"),
   resultSchema: AppConfigResultSchema,
-  run: (input) => runAppConfig(appConfigOptionsFromInput(input)).pipe(Effect.map(maskAppConfigSelection)),
+  run: (input) => withMaskedSelection((read) => runAppConfig({ ...appConfigOptionsFromInput(input), read })),
   documentOutput: {
     format: "yaml",
     reason:
@@ -105,8 +105,8 @@ export const appConfigMcpSpecs: ReadonlyArray<
     ...appConfigMcpMeta("app:config:get"),
     resultSchema: AppConfigResultSchema,
     run: (input) =>
-      appConfig({ ...appConfigOptionsFromInput(input), subcommand: "get" }).pipe(
-        Effect.map(maskAppConfigSelection),
+      withMaskedSelection((read) =>
+        appConfig({ ...appConfigOptionsFromInput(input), subcommand: "get", read }),
       ),
     redactionTokens: appConfigRedactionTokens,
     render: (result, input, ctx) =>
@@ -121,8 +121,8 @@ export const appConfigMcpSpecs: ReadonlyArray<
     ...appConfigMcpMeta("app:config:view"),
     resultSchema: AppConfigResultSchema,
     run: (input) =>
-      appConfig({ ...appConfigOptionsFromInput(input), subcommand: "view" }).pipe(
-        Effect.map(maskAppConfigSelection),
+      withMaskedSelection((read) =>
+        appConfig({ ...appConfigOptionsFromInput(input), subcommand: "view", read }),
       ),
     redactionTokens: appConfigRedactionTokens,
     render: (result, input, ctx) =>
@@ -249,9 +249,7 @@ const makeAppConfigVerbSpec = (
   resultSchema: AppConfigResultSchema,
   redactionTokens: appConfigRedactionTokens,
   run: (input) =>
-    runAppConfig({ ...appConfigOptionsFromInput(input), subcommand }).pipe(
-      Effect.map(maskAppConfigSelection),
-    ),
+    withMaskedSelection((read) => runAppConfig({ ...appConfigOptionsFromInput(input), subcommand, read })),
   render: (result, input, ctx) =>
     presentAppConfigResult(
       result,

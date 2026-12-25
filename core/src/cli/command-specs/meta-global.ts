@@ -44,12 +44,11 @@ import { InfoAppResult, ProviderId, StreamFrame } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { builtInMeta } from "../built-in-command-meta";
 import { presentConfigKeyDescription } from "../commands/config-key-render";
-import { configRedactionTokens } from "../commands/config-redaction";
+import { configRedactionTokens, withMaskedSelection } from "../commands/config-redaction";
 import { panelRedactor } from "../commands/config-yaml";
 import {
   type GlobalConfigOptions,
   describeGlobalConfig,
-  maskGlobalConfigSelection,
   presentGlobalConfigResult,
 } from "../commands/meta/global-config";
 import { type GlobalConfigResult, GlobalConfigResultSchema } from "../commands/meta/global-config-result";
@@ -131,7 +130,7 @@ export const metaGlobalConfigSpec: LandoCommandSpec<GlobalConfigResult> = {
   resultSchema: GlobalConfigResultSchema,
   redactionTokens: configRedactionTokens,
   run: (input) =>
-    runGlobalConfig(globalConfigOptionsFromInput(input)).pipe(Effect.map(maskGlobalConfigSelection)),
+    withMaskedSelection((read) => runGlobalConfig({ ...globalConfigOptionsFromInput(input), read })),
   render: (result, input, ctx) =>
     presentGlobalConfigResult(result, globalConfigFormatFromInput(input), panelRedactor(ctx)),
 };
@@ -154,8 +153,8 @@ const makeGlobalConfigVerbSpec = (
   resultSchema: GlobalConfigResultSchema,
   redactionTokens: configRedactionTokens,
   run: (input) =>
-    runGlobalConfig({ ...globalConfigOptionsFromInput(input), subcommand }).pipe(
-      Effect.map(maskGlobalConfigSelection),
+    withMaskedSelection((read) =>
+      runGlobalConfig({ ...globalConfigOptionsFromInput(input), subcommand, read }),
     ),
   render: (result, input, ctx) =>
     presentGlobalConfigResult(result, globalConfigFormatFromInput(input), panelRedactor(ctx)),

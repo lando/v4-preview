@@ -1,3 +1,4 @@
+import type { StructuralRedactionNode } from "@lando/sdk/command-result";
 import { LandofileWriteValidationError } from "@lando/sdk/errors";
 import {
   type ValidationIssuePath,
@@ -192,6 +193,17 @@ export const resolveSetPath = (
   });
 
 /**
+ * How a command reads the value at a path a selector resolved to; the default is {@link getAtPath}. The CLI and
+ * MCP read it from a masked copy of the document instead. `policy` is the redaction policy of the document's
+ * schema, absent for authored data.
+ */
+export type ConfigReader = (
+  document: unknown,
+  path: ValidationIssuePath,
+  policy?: StructuralRedactionNode,
+) => unknown;
+
+/**
  * The value a read selects, or `undefined` when nothing is there. An unmatched `[field=value]` reads as
  * missing; an ambiguous one is refused.
  */
@@ -199,11 +211,15 @@ export const selectConfigValue = (
   tree: unknown,
   key: string,
   file: string,
+  {
+    read = getAtPath,
+    policy,
+  }: { readonly read?: ConfigReader | undefined; readonly policy?: StructuralRedactionNode | undefined } = {},
 ): Result.Result<unknown, LandofileWriteValidationError> => {
   const resolution = resolveSelector(tree, key);
   switch (resolution._tag) {
     case "Resolved":
-      return Result.succeed(getAtPath(tree, resolution.path));
+      return Result.succeed(read(tree, resolution.path, policy));
     case "Ambiguous":
       return Result.fail(ambiguousSelectorError(key, file, resolution));
     case "Malformed":

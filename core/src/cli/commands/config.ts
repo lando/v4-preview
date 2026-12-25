@@ -1,5 +1,4 @@
 import { type ConfigResult, ConfigResultSchema } from "@lando/engine/operations/config";
-import { structuralRedaction } from "@lando/sdk/command-result";
 import { isPlainRecord } from "@lando/sdk/landofile";
 import { GlobalConfigView } from "@lando/sdk/schema";
 import { type UiKvItem, uiCode, uiDocument, uiKv, uiText } from "@lando/sdk/ui";
@@ -7,7 +6,7 @@ import { TELEMETRY_RETENTION_POLICY_DOC } from "@lando/telemetry/policy";
 import { Schema } from "effect";
 import { type RenderContext, uiDocumentResult } from "../renderer-boundary";
 import { presentConfigKeyDescription } from "./config-key-render";
-import { configRedactionTokens, maskSelectedValue } from "./config-redaction";
+import { configRedactionTokens, maskSelectionByName } from "./config-redaction";
 import {
   type ConfigPresentation,
   presentConfigValue,
@@ -149,17 +148,13 @@ export const presentConfigResult = (
   return presentConfigView("Lando config", target, "resolved", Schema.Unknown, redact);
 };
 
-/** Only a raw read shows authored data; every other value has its config.yml type. */
-export const maskConfigSelection = (result: ConfigResult, source?: "raw" | "resolved"): ConfigResult =>
-  maskSelectedValue(result, source === "raw" ? undefined : structuralRedaction(GlobalConfigView));
-
 export const renderConfigResult = (result: ConfigResult, ctx?: RenderContext): string => {
-  const masked = maskConfigSelection(result);
+  const masked = maskSelectionByName(result);
   return renderConfigPresentation(
     presentConfigResult(masked, panelRedactor(ctx)),
     ConfigResultSchema,
     masked,
     ctx,
-    configRedactionTokens(masked),
+    configRedactionTokens(result),
   );
 };

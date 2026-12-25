@@ -6,7 +6,6 @@ import * as Writes from "@lando/engine/operations/app-config-write";
 import { collectAuthoredRedactionTokens } from "@lando/engine/services/app-plan-redaction";
 import { findAppRoot } from "@lando/landofile/discovery";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
-import { structuralRedaction } from "@lando/sdk/command-result";
 import { isPlainRecord } from "@lando/sdk/landofile";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { LandofileShape, LandofileSourceValue } from "@lando/sdk/schema";
@@ -30,7 +29,7 @@ import { CliInvocation } from "../../runtime/invocation-context";
 import type { ResultDocument, ResultUiDocument } from "../diagnostic-report";
 import { type RenderContext, type UiDocumentResult, uiDocumentResult } from "../renderer-boundary";
 import { presentConfigKeyDescription } from "./config-key-render";
-import { configRedactionTokens, maskSelectedValue } from "./config-redaction";
+import { configRedactionTokens, maskSelectionByName } from "./config-redaction";
 import {
   type ConfigPresentation,
   presentConfigValue,
@@ -57,13 +56,6 @@ export const appConfigRedactionTokens = (result: unknown): readonly string[] => 
     return collectAuthoredRedactionTokens(result.landofile, undefined).substring;
   return configRedactionTokens(result);
 };
-
-/** The resolved view is the decoded schema's; authored sources are free data. */
-export const maskAppConfigSelection = (result: AppConfigResult): AppConfigResult =>
-  maskSelectedValue(
-    result,
-    "source" in result && result.source === "resolved" ? structuralRedaction(LandofileShape) : undefined,
-  );
 
 /** Describes a Landofile key from the Landofile schema; needs no app. */
 export const describeAppConfig = (options: Pick<AppConfigOptions, "key" | "path">) =>
@@ -337,13 +329,13 @@ export const renderAppConfigResult = (
   format: "json" | "yaml" | "table" = "table",
   ctx?: RenderContext,
 ): string => {
-  const masked = maskAppConfigSelection(result);
+  const masked = maskSelectionByName(result);
   return renderConfigPresentation(
     presentAppConfigResult(masked, format, false, panelRedactor(ctx)),
     AppConfigResultSchema,
     masked,
     ctx,
-    appConfigRedactionTokens(masked),
+    appConfigRedactionTokens(result),
   );
 };
 
