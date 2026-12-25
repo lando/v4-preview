@@ -77,7 +77,7 @@ export const appConfigFindings = (result: ConfigLintResult): ReadonlyArray<Docto
       context: {
         file,
         location,
-        message: [violation.message, ...(violation.detail ?? [])].join("\n"),
+        message: violation.message,
         ...(violation.reason === undefined ? {} : { reason: violation.reason }),
         ...(violation.line === undefined ? {} : { line: String(violation.line) }),
         ...(violation.column === undefined ? {} : { column: String(violation.column) }),
