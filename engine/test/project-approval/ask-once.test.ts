@@ -235,6 +235,48 @@ test.each(["in.sql", "{{ default(env.LANDO_TEST_FILE, 'in.sql') }}"])(
   },
 );
 
+describe.each([
+  ["with a hook on this computer", { "pre-move": [{ cmd: "echo pre", service: ":host" }] }],
+  ["without one", {}],
+])("a task whose flag picks where it runs, %s", (_name, events) => {
+  const write = (service: string) =>
+    Bun.write(
+      join(project, ".lando.yml"),
+      app(
+        {},
+        {
+          tooling: { move: { service, flags: { where: { default: ":host" } }, cmd: "echo move" } },
+          events,
+        },
+      ),
+    );
+
+  test("is in the question of its own run, and app:trust covers it", async () => {
+    await write("{{ flags.where }}");
+    const { questions, decide } = person();
+    const asked = await makeMachine(project, { decide }).start(["move"], { events: false });
+    expect(asked.refused).toEqual([]);
+    expect(asked.host).toContain("echo move");
+    expect(questions).toHaveLength(1);
+    expect(questions[0]?.paths).toContain("tooling.move.cmd");
+
+    const trusted = makeMachine(project);
+    await trusted.trust();
+    const { host, refused } = await trusted.start(["move"], { events: false });
+    expect({ host, refused }).toEqual({ host: asked.host, refused: [] });
+  });
+
+  test("never runs on this computer when the flag only names a service", async () => {
+    await write(":where");
+    const machine = makeMachine(project, { decide: person().decide });
+    const { host, refused } = await machine.start(["move"], { events: false });
+    expect(host).not.toContain("echo move");
+    expect(refused).toEqual([
+      expect.stringContaining("needs a non-empty service name without a leading colon"),
+    ]);
+  });
+});
+
 /** Hooks never get an event, so what is left of such a name is known before anything runs. */
 const fallback = (name: string) => `{{ default(event.x, '${name}') }}`;
 const hooks: readonly (readonly [string, object])[] = [
