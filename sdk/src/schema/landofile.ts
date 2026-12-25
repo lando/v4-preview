@@ -1265,17 +1265,21 @@ const ComposeConfigConfig = Schema.Struct({
 const primaryServiceDescription =
   "Default service for exec (including ssh), tooling and event steps without a service, and share. If omitted, use the only service or, in a multi-service app, the service named web if present.";
 
+const AppName = Schema.String.check(
+  Schema.isPattern(/\S/u, {
+    message: "The app name is empty.",
+  }),
+).annotate({
+  description:
+    "User-facing app name. Defaults to the name of the app's folder. Runtime identity is a lowercase ASCII slug: non-alphanumeric runs become one hyphen, edge hyphens are removed, and the result is capped at 57 characters so the lando-<slug> network label stays within DNS's 63-character limit. Names with no ASCII alphanumeric characters use a stable app-root hash. The slugs global, global-<16 hex digits>, and scratch-<name>-<6 hex digits> are reserved for Lando.",
+});
+
 /**
  * LandofileShape — the authored Landofile shape.
  * Excludes fields not modeled here: keys:, plugins:, pluginDirs:.
  */
 const LandofileShapeBase = Schema.Struct({
-  name: Schema.optionalKey(
-    Schema.String.annotate({
-      description:
-        "User-facing app name. Runtime identity is a lowercase ASCII slug: non-alphanumeric runs become one hyphen, edge hyphens are removed, and the result is capped at 57 characters so the lando-<slug> network label stays within DNS's 63-character limit. Names with no ASCII alphanumeric characters use a stable app-root hash. The slugs global, global-<16 hex digits>, and scratch-<name>-<6 hex digits> are reserved for Lando.",
-    }),
-  ),
+  name: Schema.optionalKey(AppName),
   runtime: Schema.optionalKey(Schema.Literal(4)).annotateKey({
     description: "Explicitly select Landofile runtime version 4.",
   }),
@@ -1373,15 +1377,26 @@ const LandofileShapeBase = Schema.Struct({
   events: Schema.optionalKey(LandofileEvents),
 });
 
-export const LandofileShape = LandofileShapeBase.pipe((self) =>
-  Schema.StructWithRest(self, [Schema.Record(Schema.TemplateLiteral(["x-", Schema.String]), Schema.Unknown)]),
-)
+const ExtensionKeys = Schema.Record(Schema.TemplateLiteral(["x-", Schema.String]), Schema.Unknown);
+
+export const LandofileShape = LandofileShapeBase.pipe((self) => Schema.StructWithRest(self, [ExtensionKeys]))
   .pipe(Schema.annotateEncoded({ landoAuthoredInput: "LandofileShape" }))
   .annotate({
     description:
       "Resolved Landofile configuration for an application, including its identity, services, networks, storage, tooling and events. This is the canonical runtime configuration shape, not a single authored overlay or an observed application.",
   });
 export type LandofileShape = typeof LandofileShape.Type;
+
+/** A loaded Landofile document, in its runtime form: loading always settles the app's name. */
+export const NamedLandofile = Schema.toType(
+  LandofileShapeBase.mapFields((fields) => ({ ...fields, name: AppName })).pipe((self) =>
+    Schema.StructWithRest(self, [ExtensionKeys]),
+  ),
+).annotate({
+  description:
+    "A loaded Landofile document in its runtime form. It is a LandofileShape whose name is always present, because loading gives an app without an authored name its folder's name.",
+});
+export type NamedLandofile = typeof NamedLandofile.Type;
 
 export const defineLandofile = <T extends import("./landofile-overlay.ts").LandofileOverlayInput>(
   value: T,

@@ -21,6 +21,7 @@
     "./compiled-sites": "./src/compiled-sites.ts",
     "./compiled-loader": "./src/compiled-loader.ts",
     ".": "./src/index.ts",
+    "./app-name": "./src/app-name.ts",
     "./app-resolution": "./src/app-resolution.ts",
     "./authored-literal": "./src/authored-literal.ts",
     "./author-dependency-closure": "./src/author-dependency-closure.ts",

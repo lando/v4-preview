@@ -16,8 +16,8 @@ import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
-  LandofileShape,
   LoadScopedLandofile,
+  NamedLandofile,
   PortNumber,
   PortablePath,
   ProviderId,
@@ -554,7 +554,7 @@ const makeHarness = async (
     currentPlan = makePlan(root, desiredSeries, planOpts);
     const landofile = LoadScopedLandofile.make({
       stage: "load-scoped",
-      document: Schema.decodeUnknownSync(LandofileShape)({
+      document: Schema.decodeUnknownSync(NamedLandofile)({
         name: "sql-app",
         services: {
           database:

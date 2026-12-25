@@ -128,7 +128,7 @@ describe("tooling defaults", () => {
     const resolved = await resolve(landofile);
 
     // Then
-    expect(resolved).toEqual(landofile);
+    expect(resolved).toEqual({ ...landofile, name: "app" });
   });
 
   test("is idempotent when an already folded Landofile is resolved again", async () => {

@@ -48,6 +48,7 @@ import {
 import type { ImageLookupProvider } from "../services/source-artifact.ts";
 import { resolvePendingAcceleratedStart } from "./accelerated-start-journal.ts";
 import { recordedStartCommand } from "./accelerated-start-record.ts";
+import { refuseTakenAppId, withIdCollisionAdvice } from "./app-id-collision.ts";
 import { reconcileDesiredDataIdentity } from "./data-identity-reconcile.ts";
 import { storedDataCheck } from "./data-version-admission.ts";
 import { validateDesiredFileSyncEngine } from "./file-sync-acquire.ts";
@@ -73,8 +74,20 @@ import { refuseUnfinishedRename, validateSelectedRename } from "./superseded-rea
 type PreviewProvider = ImageLookupProvider &
   Pick<
     RuntimeProviderShape,
-    "engineIdentity" | "isAvailable" | "getStatus" | "list" | "inspect" | "locateVolume" | "previewApply"
+    | "engineIdentity"
+    | "isAvailable"
+    | "getStatus"
+    | "list"
+    | "listVolumes"
+    | "inspect"
+    | "locateVolume"
+    | "previewApply"
   >;
+
+const NOTHING_OBSERVED: Pick<PreviewProvider, "list" | "listVolumes"> = {
+  list: () => Effect.succeed([]),
+  listVolumes: () => Effect.succeed([]),
+};
 
 type Previews = Readonly<Record<string, ServiceChangePreview>>;
 
@@ -288,7 +301,7 @@ const previewTarget = Effect.fnUntraced(function* (options: PreviewAppOptions, t
   const routeError = routeUrlRouterError(plan, yield* RouterService);
   if (routeError !== undefined) return yield* routeError;
   const registry = yield* RuntimeProviderRegistry;
-  yield* registry.readAppliedPlanStrict(plan);
+  const nameRecord = yield* registry.readAppliedPlanStrict(plan);
   const placement = yield* ensureAppPlacementState(target.app, plan.provider);
   const { superseded } = placement;
   yield* validateSelectedRename(target, superseded, scoped);
@@ -316,6 +329,8 @@ const previewTarget = Effect.fnUntraced(function* (options: PreviewAppOptions, t
     provider === undefined
       ? undefined
       : yield* prepareStartOverlays(withTargetPlan(target, selected), provider);
+  // Without a running runtime, only Lando's record can show that another app has the name.
+  if (applied === undefined) yield* refuseTakenAppId(target, live ?? NOTHING_OBSERVED, nameRecord);
   const volumes =
     live === undefined
       ? undefined
@@ -323,7 +338,7 @@ const previewTarget = Effect.fnUntraced(function* (options: PreviewAppOptions, t
           [plan, ...superseded, ...(operation === "start" ? [] : recorded)],
           live,
           applied !== undefined && applied.identity?.dataRoot === undefined,
-        );
+        ).pipe(withIdCollisionAdvice(target, live));
   if (scoped && operation !== "start")
     applied = yield* preflightSelectedRelaunch(target, selected, { operation, provider: live });
   const appliedPlans = [...(applied === undefined ? [] : [applied]), ...superseded];

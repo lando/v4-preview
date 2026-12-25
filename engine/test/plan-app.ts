@@ -1,4 +1,4 @@
-import type { ProviderCapabilities } from "@lando/sdk/schema";
+import { AbsolutePath, type ProviderCapabilities } from "@lando/sdk/schema";
 import type { PluginRegistry } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
 import { type PlanAppInput, planApp as assemble } from "../src/planner/assemble.ts";
@@ -22,6 +22,6 @@ export const planApp = <R, E>(
   return assemble({
     ...rest,
     placement: placedAs(providerCapabilities),
-    appRoot: input.appRoot ?? input.landofile.context.appRoot,
+    appRoot: input.appRoot === undefined ? input.landofile.context.appRoot : AbsolutePath.make(input.appRoot),
   }).pipe(Effect.provide(FileSyncPolicy.layer.pipe(Layer.provideMerge(services))));
 };

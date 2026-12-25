@@ -127,7 +127,7 @@ export interface ClonedServiceRequest {
  */
 export interface AppFeatureContext {
   readonly featureId: string;
-  readonly appName?: string | undefined;
+  readonly appName: string;
   readonly appRoot: string;
   readonly config: Readonly<Record<string, unknown>>;
   readonly selected: ReadonlyArray<AppFeatureServiceView>;

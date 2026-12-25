@@ -30,7 +30,8 @@ export class GlobalServiceCollisionError extends Schema.TaggedError<GlobalServic
  */
 export class AppIdReservedError extends Schema.TaggedError<AppIdReservedError>()("AppIdReservedError", {
   reserved: Schema.String,
-  suggested: Schema.optional(Schema.String),
+  /** A usable name close to the reserved one. */
+  suggested: Schema.String,
   remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)).pipe(
     Schema.withConstructorDefault(Effect.succeed("Set a different app name in your Landofile.")),
   ),
@@ -40,8 +41,7 @@ export class AppIdReservedError extends Schema.TaggedError<AppIdReservedError>()
       {
         ...props,
         remediation:
-          props.remediation ??
-          `Rename the project in your Landofile${props.suggested === undefined ? "." : `, e.g. name: ${props.suggested}.`}`,
+          props.remediation ?? `Rename the project in your Landofile, e.g. name: ${props.suggested}.`,
       },
       options,
     );
@@ -51,6 +51,26 @@ export class AppIdReservedError extends Schema.TaggedError<AppIdReservedError>()
     ? `The app name "${this.reserved}" is reserved. Names like scratch-<name>-<6 hex digits> are used by scratch apps.`
     : `The app id "${this.reserved}" is reserved for the global Lando app and cannot be used as a project name.`;
 }
+
+/**
+ * Another app already uses this app's id on the same container engine. Raised by
+ * a start, restart, rebuild, storage reset, or tooling auto-start before it
+ * changes anything. Volumes are named after the folder's recorded data name, so
+ * for a volume `appId` is that data name's id.
+ */
+export class AppIdCollisionError extends Schema.TaggedError<AppIdCollisionError>()("AppIdCollisionError", {
+  message: Schema.String,
+  appId: Schema.String,
+  appRoot: Schema.String,
+  ownerRoot: Schema.String,
+  /** Set only when the other app was started from another Lando data root. */
+  ownerDataRoot: Schema.optionalKey(Schema.String),
+  /** What the other app holds the id with: its containers, or a volume that keeps its data. */
+  resource: Schema.Literals(["container", "volume"]),
+  /** A name nothing on the engine uses. Set only when giving it to this app fixes the collision. */
+  suggested: Schema.optionalKey(Schema.String),
+  remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
+}) {}
 
 /**
  * Umbrella error for global-app state transitions and path management

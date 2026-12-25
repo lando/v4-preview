@@ -253,6 +253,7 @@ describe("generated Apache native TLS", () => {
 const resolveService = (serviceType: ServiceType, raw: unknown) =>
   Effect.runSync(
     serviceType.resolve({
+      appName: "myapp",
       name: "web",
       service: decodeService(raw),
       appRoot: APP_ROOT,

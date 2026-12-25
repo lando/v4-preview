@@ -79,7 +79,7 @@ export interface AppFeatureSubject {
 
 /** A caller-supplied `fromConfig` evaluator, replacing the built-in expression engine. */
 export interface AppFeatureFromConfigContext {
-  readonly appName?: string | undefined;
+  readonly appName: string;
   readonly appRoot: string;
   readonly services: ReadonlyArray<AppFeatureServiceView>;
 }
@@ -91,7 +91,7 @@ export type AppFeatureFromConfigResolver = (
 
 /** Facts selector evaluation reads; the environment snapshot is caller-owned. */
 export interface AppFeatureSelectionInput {
-  readonly appName?: string | undefined;
+  readonly appName: string;
   readonly appRoot: string;
   readonly services: ReadonlyArray<AppFeatureServiceView>;
   readonly env: Readonly<Record<string, string>>;
