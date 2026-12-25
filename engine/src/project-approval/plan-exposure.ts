@@ -45,7 +45,7 @@ import type { ExposureInput } from "./exposure-facts.ts";
 import { retainGeneratedGlobalDefaults } from "./global-defaults.ts";
 import { type HostCode, eventGrant, projectRequest, taskGrant } from "./host-code.ts";
 import { findOutsideFiles } from "./outside-files.ts";
-import { ScratchForkApproval } from "./scratch-fork.ts";
+import { CurrentScratchApproval } from "./scratch-approval.ts";
 import { reviewProjectScript } from "./scripts.ts";
 
 /**
@@ -295,9 +295,9 @@ export const planExposureGate = Effect.fnUntraced(function* (
 ) {
   if (input.mode === "validate") return (_plan: CurrentExecutableAppPlan) => Effect.void;
   const create = input.purpose === "create";
-  const fork = input.kind === "scratch" ? yield* ScratchForkApproval : undefined;
+  const scratch = input.kind === "scratch" ? yield* CurrentScratchApproval : undefined;
   // A full fork is checked once its mounts outside the copied workspace are dropped.
-  const defer = fork?.full === true;
+  const defer = scratch?.full === true;
   const ask = create && !defer && (yield* ProjectApprovals) !== undefined;
   const compiled = retainGeneratedGlobalDefaults(input.landofile, {
     ...input.landofile,
@@ -310,7 +310,7 @@ export const planExposureGate = Effect.fnUntraced(function* (
       plan,
       ...(input.scratchOwner === undefined ? {} : { scratchOwner: input.scratchOwner }),
       ...(globalConfig === undefined ? {} : { globalConfig }),
-      ...(fork === undefined ? {} : { fork }),
+      ...(scratch === undefined ? {} : { scratch }),
     };
     rememberProjectExposure(plan, inputs);
     if (ask) {

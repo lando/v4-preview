@@ -98,10 +98,11 @@ import {
 } from "../project-approval/authorize.ts";
 import { recheckProjectExposure } from "../project-approval/exposure.ts";
 import {
-  type ForkApproval,
-  ScratchForkApproval,
-  TrustScratchFork,
-} from "../project-approval/scratch-fork.ts";
+  CurrentScratchApproval,
+  type PinnedRoot,
+  type ScratchApproval,
+  TrustScratch,
+} from "../project-approval/scratch-approval.ts";
 import { rememberExplicitScratchCwd } from "../project-approval/scratch-infrastructure.ts";
 import { ensureAppPlacementState, requireOwningEngine } from "../providers/app-placement.ts";
 import { hostProviderId } from "../providers/host-provider.ts";
@@ -1068,7 +1069,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
     });
   });
 
-  const pinForkRoot = (path: string) =>
+  const pinScratchRoot = (path: string) =>
     Effect.tryPromise({
       try: async () => {
         const pin = await pinProjectApprovalRoot(path);
@@ -1077,9 +1078,9 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
       catch: (cause) =>
         scratchAppError(
           "materialize",
-          `Unable to verify the directory ${path} for the fork.`,
+          `Unable to verify the directory ${path} for the scratch app.`,
           cause,
-          "Check that the source app and Lando's data directory are readable, then retry.",
+          "Check that the directory is readable, then retry.",
         ),
     });
 
@@ -1101,14 +1102,14 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
       Effect.provideService(FileSystem, fileSystem),
       Effect.provideService(PathsService, configuredPaths),
     );
-    const fork: ForkApproval = {
-      source: yield* pinForkRoot(selected.selection.appRoot),
+    const fork = {
+      source: yield* pinScratchRoot(selected.selection.appRoot),
       full: isolate === "full",
-      trusted: yield* TrustScratchFork,
-      answered: new Set(),
-    };
+      trusted: yield* TrustScratch,
+      answered: new Set<string>(),
+    } satisfies ScratchApproval;
     return yield* acquirePinnedFork(input, hostCwd, { selected, inputs, fork }).pipe(
-      Effect.provideService(ScratchForkApproval, fork),
+      Effect.provideService(CurrentScratchApproval, fork),
     );
   });
 
@@ -1118,7 +1119,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
     source: {
       readonly selected: Effect.Success<ReturnType<typeof selectScratchForkSource>>;
       readonly inputs: LandofileRuntimeInputs;
-      readonly fork: ForkApproval;
+      readonly fork: ScratchApproval & { readonly source: PinnedRoot };
     },
   ) {
     const { inputs, fork } = source;
@@ -1159,7 +1160,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
         keepOnFailure: input.keepOnFailure === true,
       },
       Effect.gen(function* () {
-        const managed = yield* pinForkRoot(scratchPaths.root);
+        const managed = yield* pinScratchRoot(scratchPaths.root);
         fork.managed = managed;
         const landofile =
           sourceConfig ??
@@ -1228,6 +1229,11 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
       rootPath: String(scratchPaths.root),
       status: "acquiring",
     });
+    const approval: ScratchApproval = {
+      recipe: ref,
+      trusted: yield* TrustScratch,
+      answered: new Set(),
+    };
     return yield* acquireRegistered(
       {
         entry: registryEntry,
@@ -1235,6 +1241,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
         keepOnFailure: input.keepOnFailure === true,
       },
       Effect.gen(function* () {
+        approval.managed = yield* pinScratchRoot(scratchPaths.root);
         const interaction = yield* Effect.serviceOption(InteractionService);
         yield* Effect.tryPromise({
           try: () =>
@@ -1280,7 +1287,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
           landofile,
         };
       }),
-    );
+    ).pipe(Effect.provideService(CurrentScratchApproval, approval));
   });
 
   const acquire = Effect.fn("ScratchAppService.acquire")(function* (input: ScratchAcquireInput) {
