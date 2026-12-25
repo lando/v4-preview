@@ -1459,7 +1459,10 @@ export const NamedLandofile = Schema.toType(
   LandofileShapeBase.mapFields((fields) => ({ ...fields, name: AppName })).pipe((self) =>
     Schema.StructWithRest(self, [ExtensionKeys]),
   ),
-);
+).annotate({
+  description:
+    "A loaded Landofile document in its runtime form. It is a LandofileShape whose name is always present, because loading gives an app without an authored name its folder's name.",
+});
 export type NamedLandofile = typeof NamedLandofile.Type;
 
 export const defineLandofile = <T extends import("./landofile-overlay.ts").LandofileOverlayInput>(

@@ -24,8 +24,9 @@ export type LandofileNameSource =
   | { readonly kind: "landofile"; readonly file?: string; readonly layer?: LandofileLayer };
 
 /**
- * The origin of a name taken from the folder: the Landofile as a whole, which is the file to edit to
- * set one. An authored name's origin always has a path inside its file.
+ * The origin of a name taken from the folder: the file to edit to set one, which is the Landofile, or
+ * the layer whose `name: !reset` removed the name. An authored name's origin always has a path inside
+ * its file.
  */
 export const folderNameOrigin = (file: string, layer: LandofileLayer): AuthoredOrigin => ({
   file,

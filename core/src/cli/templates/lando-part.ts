@@ -71,11 +71,11 @@ const checkAppName = (appName: string, mode: "new" | "add") => {
   const reserved = reservedAppNameError(appName);
   if (reserved !== undefined) {
     const { reserved: id, suggested } = reserved;
-    const example = suggested === undefined ? "" : ` (such as ${suggested})`;
+    const example = ` (such as ${suggested})`;
     return Effect.fail(
       new AppIdReservedError({
         reserved: id,
-        ...(suggested === undefined ? {} : { suggested }),
+        suggested,
         remediation:
           mode === "add"
             ? `Rename the project folder${example}, or create a .lando.yml with another name first (for example with \`lando init\`).`

@@ -48,6 +48,17 @@ const shutdownIdentity = {
 } as const;
 
 export const COMMAND_WARNING_CODES = {
+  LANDO_APP_FOLDER_RENAMED: {
+    summary:
+      "An app without a `name:` starts for the first time, and a folder beside it that no longer exists held an app whose data may remain, as after a folder rename.",
+    remediation:
+      "If you renamed that folder to this one, run `lando destroy`, then rename this folder back to keep using that data. Otherwise run `lando apps:gc` to see what the missing folders left behind.",
+    context: {
+      app: "App identifier.",
+      missingRoots: "Missing app folders beside this one, separated by commas.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_APP_RECORD_NOT_REMOVED: {
     summary:
       "Lando could not remove a host-side record of a destroyed app, such as its certificates, private file-mount copies, caches, or logs.",
