@@ -130,13 +130,22 @@ export const isSecretStructuralName = (name: string): boolean => {
 /** The built-in secret store reads variables with this prefix, so naming one declares its value a secret. */
 export const DEFAULT_SECRET_ENV_PREFIX = "LANDO_SECRET_";
 
-const COUNT_NAME = /(?:^|\.)tokens$|(?:^|\.)tokens?\.(?:counts?|used|usage|limit|budget|total|remaining)$/u;
+const TOKENS_COUNTED = "tokens?\\.(?:counts?|used|usage|limit|budget|total|remaining)";
+const COUNT_NAME = new RegExp(`(?:^|\\.)(?:tokens|${TOKENS_COUNTED})$`, "u");
 
 /** A name that reads as a number of tokens: `prompt_tokens`, `tokenCount`. */
 export const isTokenCountName = (name: string): boolean =>
   COUNT_NAME.test(nameSegments(name).join(".")) && !name.includes(DEFAULT_SECRET_ENV_PREFIX);
 
-/** An input whose name alone makes every value secret: `api_token` and `api_tokens`, not `max_tokens`. */
+/** Words that language model APIs put before `tokens`; `max_new_tokens` is a limit, `new_tokens` need not be. */
+const COUNTED_TOKENS =
+  "(?:max|min|total|num|prompt|completion|input|output|context|cached|reasoning|used|remaining|budget|limit|(?:max|min)\\.new)\\.tokens";
+const COUNT_INPUT_NAME = new RegExp(`(?:^|\\.)(?:${COUNTED_TOKENS}|${TOKENS_COUNTED})$`, "u");
+
+/**
+ * An input whose name alone makes every value secret. Its value is unknown when it is asked for, so only a name
+ * known to count tokens is let through: `max-tokens`, but not `github-tokens`.
+ */
 export const isSecretInputName = (name: string): boolean =>
   isSecretEnvName(name) &&
-  !(isTokenCountName(name) && !nameSegments(name).some((segment) => KEY_QUALIFIERS.has(segment)));
+  (!COUNT_INPUT_NAME.test(nameSegments(name).join(".")) || name.includes(DEFAULT_SECRET_ENV_PREFIX));

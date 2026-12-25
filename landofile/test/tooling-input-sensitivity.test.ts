@@ -144,43 +144,44 @@ test("round-trips effective sensitivity and ordered parsing semantics", () => {
   expect(roundTrip.flags.map((flag) => flag.sensitive)).toEqual([true, true]);
 });
 
-test("a count of tokens is no secret by its name, and each supplied value is still judged", () => {
+test("an input whose name counts tokens is never a secret, and its values are not judged", () => {
   // Given
-  const counts = Result.getOrThrow(
-    normalizeToolingInput("ask", {
-      flags: { "max-tokens": { alias: "m", default: "4096", choices: ["4096", "8192"] }, "token-count": {} },
-      args: { tokens: { default: "7" } },
-    }),
-  );
+  const authored: ToolingTaskShape = {
+    flags: {
+      "max-tokens": { alias: "m", default: "unlimited", choices: ["unlimited", "4096"] },
+      "token-count": {},
+      token: {},
+    },
+    args: { promptTokens: { default: "all" } },
+  };
+  const counts = Result.getOrThrow(normalizeToolingInput("ask", authored));
   const forced = Result.getOrThrow(
     normalizeToolingInput("ask", { flags: { "max-tokens": { sensitive: true } } }),
   );
-  const raw = (declaration: ToolingInputDeclaration, ...argv: string[]) =>
-    toolingInputRedactionTokens([declaration], { _tag: "RawArgv", argv });
-  const named = (declaration: ToolingInputDeclaration, flags: Record<string, unknown>) =>
-    toolingInputRedactionTokens([declaration], { _tag: "NamedMaps", flags, args: {} });
+  const argv = ["--max-tokens", "unlimited", "--token-count=many", "-m", "4096", "all"];
+  const flags = { "max-tokens": "unlimited", "token-count": "many" };
   // When / Then
-  expect([...counts.flags, ...counts.args].map((field) => field.sensitive)).toEqual([false, false, false]);
-  expect(raw(counts, "--max-tokens", "4096", "--token-count=12", "-m", "8192", "9")).toEqual([]);
-  expect(raw(counts, "--max-tokens", "hunter2", "--token-count=hunter3", "-m", "hunter4", "hunter5")).toEqual(
-    ["hunter2", "hunter3", "hunter4", "hunter5"],
-  );
-  expect(named(counts, { "max-tokens": "4096", "token-count": "12" })).toEqual([]);
-  expect(named(counts, { "max-tokens": "hunter2", "token-count": "hunter3" })).toEqual([
-    "hunter2",
-    "hunter3",
+  expect(counts.flags.map((flag) => flag.sensitive)).toEqual([false, false, true]);
+  expect(counts.args.map((arg) => arg.sensitive)).toEqual([false]);
+  expect(toolingInputRedactionTokens([counts], { _tag: "RawArgv", argv })).toEqual([]);
+  expect(toolingInputRedactionTokens([counts], { _tag: "NamedMaps", flags, args: {} })).toEqual([]);
+  expect(toolingInputRedactionTokens([forced], { _tag: "RawArgv", argv })).toEqual(["unlimited"]);
+  expect(toolingInputRedactionTokens([forced], { _tag: "NamedMaps", flags, args: {} })).toEqual([
+    "unlimited",
   ]);
-  expect(raw(forced, "--max-tokens", "4096")).toEqual(["4096"]);
-  expect(named(forced, { "max-tokens": "4096" })).toEqual(["4096"]);
 });
 
-test.each<ToolingTaskShape>([
-  { flags: { "max-tokens": { default: "canary" } } },
-  { args: { "max-tokens": { choices: ["4096", "canary"] } } },
-  { flags: { "max-tokens": { sensitive: true, default: "4096" } } },
-  { flags: { "api-tokens": { default: "4096" } } },
-])("still refuses a literal the name or the author makes secret: %j", (authored) => {
-  const result = normalizeToolingInput("ask", authored);
-  expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ToolingCompileError" } });
-  expect(JSON.stringify(result)).not.toContain("canary");
-});
+test.each(["github-tokens", "refresh-tokens", "session-tokens", "NPM_TOKENS", "api-tokens", "tokens"])(
+  "%s stays sensitive whatever its value",
+  (name) => {
+    const declaration = Result.getOrThrow(normalizeToolingInput("login", { flags: { [name]: {} } }));
+    expect(declaration.flags.map((flag) => flag.sensitive)).toEqual([true]);
+    expect(
+      toolingInputRedactionTokens([declaration], { _tag: "RawArgv", argv: [`--${name}`, "4096"] }),
+    ).toEqual(["4096"]);
+    expect(normalizeToolingInput("login", { flags: { [name]: { default: "4096" } } })).toMatchObject({
+      _tag: "Failure",
+      failure: { issues: [{ reason: "sensitive-default" }] },
+    });
+  },
+);

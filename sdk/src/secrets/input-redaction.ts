@@ -1,5 +1,4 @@
-import { isTokenCountField } from "./secret-code.ts";
-import { isSecretStructuralName } from "./secret-names.ts";
+import { isSecretInputName, isSecretStructuralName } from "./secret-names.ts";
 
 /** Structural view of an input flag or positional arg declaration that can mark values sensitive. */
 export interface SensitiveInputFieldSpec {
@@ -23,12 +22,13 @@ const collectNestedStrings = (value: unknown, into: string[], seen: WeakSet<obje
 
 /**
  * Collect non-empty string values supplied for inputs that are explicitly marked
- * `sensitive: true` or whose name matches `isSecretStructuralName`.
+ * `sensitive: true` or whose name matches both `isSecretStructuralName`
+ * and `isSecretInputName`.
  *
  * Uses structural-name discovery rather than broad substring matching so global
  * registration into `RedactionService` protects credentials such as `apiToken`,
  * `API_KEY`, `password`, and `secret` without over-collecting config selectors
- * such as `defaultSecretStore: "env"` or a count such as `maxTokens: "4096"`.
+ * such as `defaultSecretStore: "env"` or a count such as `maxTokens`.
  */
 export const collectSensitiveInputTokens = (
   values: unknown,
@@ -44,7 +44,7 @@ export const collectSensitiveInputTokens = (
       typeof declaration === "object" &&
       declaration !== null &&
       Reflect.get(declaration, "sensitive") === true;
-    if (!explicit && (!isSecretStructuralName(name) || isTokenCountField(name, supplied))) continue;
+    if (!explicit && !(isSecretStructuralName(name) && isSecretInputName(name))) continue;
     collectNestedStrings(supplied, raw, seen);
   }
   return [...new Set(raw)];

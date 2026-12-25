@@ -216,8 +216,12 @@ describe("exotic and schema-typed values under a secret-named key", () => {
 });
 
 test("collects no count of tokens from an input unless the input is declared sensitive", () => {
-  const values = { maxTokens: "4096", apiToken: "4097", seedTokens: "4098" };
-  expect(collectSensitiveInputTokens(values, { seedTokens: { sensitive: true } })).toEqual(["4097", "4098"]);
+  const values = { maxTokens: "unlimited", apiToken: "4097", outputTokens: "4098", githubTokens: "4099" };
+  expect(collectSensitiveInputTokens(values, { outputTokens: { sensitive: true } })).toEqual([
+    "4097",
+    "4098",
+    "4099",
+  ]);
 });
 
 test("masks a number under a name that declares a secret for the environment store", () => {

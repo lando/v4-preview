@@ -1,11 +1,5 @@
 import type { ToolingInputDeclaration, ToolingInvocationInput } from "@lando/sdk/schema";
-import { collectSensitiveInputTokens, isSecretEnvName, isTokenCountField } from "@lando/sdk/secrets";
-
-/** A name that counts tokens is not sensitive by itself, so each supplied value under it is judged. */
-const isSensitive = (
-  field: { readonly name: string; readonly sensitive: boolean },
-  value: unknown,
-): boolean => field.sensitive || (isSecretEnvName(field.name) && !isTokenCountField(field.name, value));
+import { collectSensitiveInputTokens } from "@lando/sdk/secrets";
 
 export const toolingInputRedactionTokens = (
   declarations: readonly ToolingInputDeclaration[],
@@ -17,10 +11,7 @@ export const toolingInputRedactionTokens = (
       case "NamedMaps":
         for (const group of ["flags", "args"] as const) {
           const definitions = Object.fromEntries(
-            declaration[group].map((field) => [
-              field.name,
-              { sensitive: isSensitive(field, invocation[group][field.name]) },
-            ]),
+            declaration[group].map((field) => [field.name, { sensitive: field.sensitive }]),
           );
           tokens.push(...collectSensitiveInputTokens(invocation[group], definitions));
         }
@@ -41,16 +32,15 @@ export const toolingInputRedactionTokens = (
             const equals = option.indexOf("=");
             const key = equals < 0 ? option : option.slice(0, equals);
             const flag = declaration.flags.find((field) => (long ? field.name === key : field.alias === key));
-            const value = equals < 0 ? invocation.argv[index + 1] : option.slice(equals + 1);
-            if (flag !== undefined && isSensitive(flag, value) && (!flag.boolean || equals >= 0)) {
+            if (flag?.sensitive && (!flag.boolean || equals >= 0)) {
+              const value = equals < 0 ? invocation.argv[index + 1] : option.slice(equals + 1);
               // Boolean switches have no secret string value, but malformed payloads still need protection.
               if (value !== undefined && (!flag.boolean || (value !== "true" && value !== "false")))
                 tokens.push(value);
             }
             if (flag !== undefined && !flag.boolean && equals < 0) index++;
           } else {
-            const arg = declaration.args[positional];
-            if (arg !== undefined && isSensitive(arg, token)) tokens.push(token);
+            if (declaration.args[positional]?.sensitive) tokens.push(token);
             positional++;
           }
         }
