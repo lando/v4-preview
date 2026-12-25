@@ -33,6 +33,7 @@ import {
 import { encodeTranslateOutputs } from "./app-config-translate-encode.ts";
 import { validateTranslatedIncludeTargets } from "./app-config-translate-includes.ts";
 import { maskOutputLayouts } from "./app-config-translate-layout.ts";
+import { reservedTranslatedNameDiagnostics } from "./app-config-translate-name.ts";
 import type { AppConfigTranslateResult } from "./app-config-translate-output.ts";
 import { renderTranslateTargets } from "./app-config-translate-output.ts";
 import { readTranslateDocuments } from "./app-config-translate-read.ts";
@@ -206,7 +207,7 @@ export const appConfigTranslate = Effect.fn("AppConfigTranslate.translate")(func
     writableLayerIds: shape.writableLayerIds,
   });
 
-  const { redactor } = yield* resolveSecretsRedactor({ sourceEnv: (yield* CliInvocation).env });
+  const { redactor } = yield* resolveSecretsRedactor({ hostEnv: (yield* CliInvocation).env });
   const encoded = frontendDiagnostics.some((diagnostic) => diagnostic.kind === "unsupported")
     ? []
     : yield* encodeTranslateOutputs(
@@ -220,15 +221,17 @@ export const appConfigTranslate = Effect.fn("AppConfigTranslate.translate")(func
       );
   const encodingDiagnostics = [...frontendDiagnostics, ...encoded.flatMap((result) => result.diagnostics)];
   const includeDiagnostics = yield* validateTranslatedIncludeTargets(appRoot, outputs);
-  const diagnostics = orderTranslateDiagnostics([...encodingDiagnostics, ...includeDiagnostics], files).map(
-    (diagnostic) => ({
-      ...diagnostic,
-      message: redactor.redactString(diagnostic.message),
-      ...(diagnostic.remediation === undefined
-        ? {}
-        : { remediation: redactor.redactString(diagnostic.remediation) }),
-    }),
-  );
+  const nameDiagnostics = yield* reservedTranslatedNameDiagnostics(appRoot, { outputs, deletions });
+  const diagnostics = orderTranslateDiagnostics(
+    [...encodingDiagnostics, ...includeDiagnostics, ...nameDiagnostics],
+    files,
+  ).map((diagnostic) => ({
+    ...diagnostic,
+    message: redactor.redactString(diagnostic.message),
+    ...(diagnostic.remediation === undefined
+      ? {}
+      : { remediation: redactor.redactString(diagnostic.remediation) }),
+  }));
   const targets = encodingDiagnostics.some((diagnostic) => diagnostic.kind === "unsupported")
     ? []
     : encoded.map((result) => result.target);

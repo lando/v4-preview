@@ -73,7 +73,10 @@ const artifactBuildInput = (
   };
 };
 
-const stableArtifactBuildInput = (service: ServicePlan, provider: RuntimeProviderShape) => {
+/** What the build key records of a provider. */
+export type BuildKeyProvider = Pick<RuntimeProviderShape, "id" | "version" | "platform">;
+
+const stableArtifactBuildInput = (service: ServicePlan, provider: Pick<RuntimeProviderShape, "id">) => {
   const artifact = service.artifact;
   if (artifact?.kind !== "build") {
     return Effect.succeed(artifactBuildInput(artifact, undefined));
@@ -263,7 +266,7 @@ const serviceBuildInput = (
 });
 
 const stableBuildInput = (
-  provider: RuntimeProviderShape,
+  provider: BuildKeyProvider,
   service: ServicePlan,
   app: BuildApp | undefined,
 ): Effect.Effect<StableBuildInput, ProviderInternalError> =>
@@ -283,7 +286,7 @@ export const sameArtifactBuild = (left: ServicePlan, right: ServicePlan): boolea
 };
 
 export const buildKeyForService = (
-  provider: RuntimeProviderShape,
+  provider: BuildKeyProvider,
   service: ServicePlan,
   app?: BuildApp,
 ): Effect.Effect<string, ProviderInternalError> =>

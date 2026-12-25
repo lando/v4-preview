@@ -3,7 +3,7 @@
  *
  * Every built-in or plugin human result goes through the same terminal planning:
  * schema type-side structural redaction first, then component-by-component
- * diagnostic report composition (never rescanned), decorated TTY rendering
+ * diagnostic report or result document composition (never rescanned), decorated TTY rendering
  * when ANSI escapes are present, or the bounded line-stream pass for plain text.
  */
 
@@ -12,22 +12,22 @@ import { createLiveChannel } from "@lando/redaction/live-channel";
 import { RedactionService, createPayloadValues, createStandaloneRedactor } from "@lando/redaction/service";
 import { redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
 import type { ExecutableCommandInput, ExecutableCommandSpec } from "@lando/sdk/plugins";
-import type { Redactor } from "@lando/sdk/secrets";
+import { type Redactor, findOpenSecretConstruct, maskOpenSecretConstruct } from "@lando/sdk/secrets";
 import { Renderer } from "@lando/sdk/services";
 import { redactUiDocument } from "@lando/sdk/ui";
 import { Effect, Schema } from "effect";
-import type { DiagnosticReport, RenderedResult } from "./diagnostic-report";
-import { type TerminalWrite, documentWrite, resultLine } from "./terminal-document";
+import type { DiagnosticReport, RenderedResult, ResultDocument, ResultUiDocument } from "./diagnostic-report";
+import { documentWrite, resultLine } from "./terminal-document";
 import { type RenderContext, type UiDocumentResult, isDecoratedContext } from "./ui-render";
 
 const ESC = "\u001b";
 
 const resolveRedactionScope = Effect.fnUntraced(function* (input: {
   readonly redaction?: RedactionService["Service"] | undefined;
-  readonly sourceEnv: Readonly<Record<string, string | undefined>>;
+  readonly hostEnv: Readonly<Record<string, string | undefined>>;
   readonly redactionTokens: ReadonlyArray<string>;
 }) {
-  const scoped = { sourceEnv: input.sourceEnv, redactionTokens: input.redactionTokens };
+  const scoped = { hostEnv: input.hostEnv, redactionTokens: input.redactionTokens };
   const serviceOption = yield* Effect.serviceOption(RedactionService);
   const service = input.redaction ?? (serviceOption._tag === "Some" ? serviceOption.value : undefined);
   if (service !== undefined) {
@@ -43,6 +43,19 @@ const resolveRedactionScope = Effect.fnUntraced(function* (input: {
 });
 
 /**
+ * Masks one field of a result whose plain text the line stream reads again as a
+ * whole. A construct the field leaves open stays as written for the stream to
+ * close, unless the masks before it would keep the stream from finding it.
+ */
+const fieldRedaction =
+  (redactor: Redactor) =>
+  (field: string): string => {
+    const { text, open } = redactor.redactPrefix(field);
+    if (open === undefined || findOpenSecretConstruct(text)?.start === open.start) return text;
+    return maskOpenSecretConstruct(text, open);
+  };
+
+/**
  * Plans and redacts one built-in command's human result text. Used identically by
  * top-level command presentation and event-step command presentation.
  */
@@ -52,14 +65,14 @@ export const renderBuiltInHumanResult = Effect.fnUntraced(function* <A>(input: {
   readonly resultSchema: Schema.Codec<unknown, unknown>;
   readonly render: ((value: A, ctx: RenderContext) => RenderedResult) | undefined;
   readonly renderContext: RenderContext;
-  readonly sourceEnv: Readonly<Record<string, string | undefined>>;
+  readonly hostEnv: Readonly<Record<string, string | undefined>>;
   readonly redactionTokens: ReadonlyArray<string>;
   readonly routerDefaultDomain?: string | undefined;
   readonly onRedactor?: ((redactor: Redactor) => void) | undefined;
 }) {
   const scope = yield* resolveRedactionScope({
     redaction: input.redaction,
-    sourceEnv: input.sourceEnv,
+    hostEnv: input.hostEnv,
     redactionTokens: input.redactionTokens,
   });
   const { redactor } = scope;
@@ -81,22 +94,37 @@ export const renderBuiltInHumanResult = Effect.fnUntraced(function* <A>(input: {
     );
   // A diagnostic report masks each component as complete text and is not rescanned: the
   // line-stream would read `<path>: <message>` under a secret-named key as a secret.
-  const composeReport = (report: DiagnosticReport): TerminalWrite | undefined => {
-    const text = report.compose(redactor.redactString);
+  const maskedResult = Effect.suspend(() =>
+    Effect.orDie(Schema.encodeUnknownEffect(input.resultSchema)(input.value)),
+  ).pipe(
+    Effect.map((encoded) =>
+      redactValueWithPolicy(redactor, structuralRedaction(input.resultSchema), encoded),
+    ),
+  );
+  const serialize = (document: ResultDocument) =>
+    maskedResult.pipe(Effect.map((result) => document.serialize(result, redactor.redactString)));
+  const compose = Effect.fnUntraced(function* (composed: DiagnosticReport | ResultDocument) {
+    if (composed._tag === "ResultDocument" && composed.doc !== undefined)
+      return documentWrite(composed.doc(yield* maskedResult, redactor.redactString), {
+        plain: yield* serialize(composed),
+      });
+    const text =
+      composed._tag === "DiagnosticReport"
+        ? composed.compose(redactor.redactString)
+        : yield* serialize(composed);
     return text.length === 0 ? undefined : resultLine(text);
-  };
-  const resolveDocument = (result: UiDocumentResult): TerminalWrite => {
-    const plainText =
-      result.plain === undefined
-        ? undefined
-        : typeof result.plain === "function"
-          ? result.plain()
-          : result.plain;
+  });
+  const plainText = Effect.fnUntraced(function* ({ plain }: UiDocumentResult | ResultUiDocument) {
+    if (plain === undefined) return undefined;
+    if (typeof plain === "object") return yield* serialize(plain);
+    return redactLineText(scope, typeof plain === "function" ? plain() : plain);
+  });
+  const resolveDocument = Effect.fnUntraced(function* (result: UiDocumentResult | ResultUiDocument) {
     return documentWrite(redactUiDocument(result.doc, redactor.redactString), {
       leadingNewline: result.leadingNewline,
-      ...(plainText === undefined ? {} : { plain: redactLineText(scope, plainText) }),
+      plain: yield* plainText(result),
     });
-  };
+  });
   if (isDecoratedContext(paintContext)) {
     const painted = renderWith(redactor);
     if (painted === undefined) return undefined;
@@ -104,15 +132,15 @@ export const renderBuiltInHumanResult = Effect.fnUntraced(function* <A>(input: {
       if (painted.length === 0) return undefined;
       if (painted.includes(ESC)) return resultLine(painted);
     } else if (painted._tag !== "UiDocument") {
-      return composeReport(painted);
+      return yield* compose(painted);
     }
     // A declarative UiDocument or plain string falls through to the prefix-preserving pass so
     // open multiline secret constructs stay intact for redactUiDocument / redactLineText.
   }
-  const rendered = renderWith({ redactString: redactor.redactPrefix });
+  const rendered = renderWith({ redactString: fieldRedaction(redactor) });
   if (rendered === undefined) return undefined;
   if (typeof rendered !== "string") {
-    return rendered._tag === "UiDocument" ? resolveDocument(rendered) : composeReport(rendered);
+    return rendered._tag === "UiDocument" ? yield* resolveDocument(rendered) : yield* compose(rendered);
   }
   if (rendered.length === 0) return undefined;
   // A rendered result can carry process output, so plain text gets the same value layer
@@ -131,18 +159,18 @@ export const renderPluginHumanResult = Effect.fnUntraced(function* <A, E, R>(inp
   readonly commandInput: ExecutableCommandInput;
   readonly value: A;
   readonly exitCode: number;
-  readonly sourceEnv: Readonly<Record<string, string | undefined>>;
+  readonly hostEnv: Readonly<Record<string, string | undefined>>;
   readonly redactionTokens: ReadonlyArray<string>;
 }) {
   if (input.spec.render === undefined) return;
   const renderer = yield* Renderer;
   const scope = yield* resolveRedactionScope({
-    sourceEnv: input.sourceEnv,
+    hostEnv: input.hostEnv,
     redactionTokens: input.redactionTokens,
   });
   const { redactor } = scope;
   const safeResult = redactValueWithPolicy(
-    { redactString: redactor.redactPrefix },
+    { redactString: fieldRedaction(redactor) },
     structuralRedaction(input.spec.resultSchema ?? Schema.Unknown, "type"),
     input.value,
   ) as A;

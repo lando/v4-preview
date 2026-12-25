@@ -8,6 +8,7 @@ import {
   LandofileShape,
   MountPlan,
   ServiceName,
+  type ServicePlan,
   bindSyncIgnores,
   plannedFileSyncSessions,
   serviceAppMount,
@@ -203,18 +204,19 @@ test("authored tmpfs replaces a shadow and contributes a sync ignore", async () 
   expect(wireMounts(app).filter((mount) => mount.target === "/app/node_modules")).toEqual([
     { type: "tmpfs", target: "/app/node_modules", readOnly: false, origin: "authored" },
   ]);
-  expect(bind === undefined ? [] : bindSyncIgnores(service, bind)).toContain("node_modules");
+  expect(bind === undefined ? [] : bindSyncIgnores(service, bind)).toContain("/node_modules");
 });
 
-test("authored storage and excludes produce equivalent mount targets and sync ignores", async () => {
+test("authored storage and excludes mount the same targets, and only the exclude reaches other folders", async () => {
   const excluded = web(await plan({ appMount: { target: "/app", excludes: ["vendor"] } }, true));
   const stored = web(await plan({ storage: ["/app/vendor"] }, true));
   expect(stored.mounts.map(({ type, target }) => ({ type, target }))).toEqual(
     excluded.mounts.map(({ type, target }) => ({ type, target })),
   );
-  expect(plannedFileSyncSessions({ name: "mountapp", services: { web: stored } })?.[0]?.excludes).toEqual(
-    plannedFileSyncSessions({ name: "mountapp", services: { web: excluded } })?.[0]?.excludes,
-  );
+  const patterns = (service: ServicePlan) =>
+    plannedFileSyncSessions({ name: "mountapp", services: { web: service } })?.[0]?.excludes;
+  expect(patterns(stored)).toEqual(["/vendor", ".git"]);
+  expect(patterns(excluded)).toEqual(["vendor", ".git"]);
 });
 
 test("every authored bind can create exclude shadows", async () => {

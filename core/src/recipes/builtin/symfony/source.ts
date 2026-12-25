@@ -1,7 +1,14 @@
 import type { RecipeSource } from "@lando/sdk/schema";
 import { mariaDatabases, mysqlDatabases, postgresDatabases } from "../source-database.ts";
-import { composerOption, createProjectTool, phpAppserver, phpOption, webrootOption } from "../source-php.ts";
-import { defaultRoutes } from "../source-web.ts";
+import {
+  composerOption,
+  createProjectTool,
+  phpAppserver,
+  phpOption,
+  phpRedisClient,
+  webrootOption,
+} from "../source-php.ts";
+import { defaultRoutes, redisOption } from "../source-web.ts";
 
 // DBAL compares MySQL versions against thresholds like 8.4.0; 8.4 sorts below it.
 const doctrineUrl =
@@ -13,7 +20,7 @@ const doctrineUrl =
 export const source = {
   id: "symfony",
   title: "Symfony",
-  description: "Symfony with PHP, PostgreSQL, MariaDB or MySQL, and Redis.",
+  description: "Symfony with PHP, PostgreSQL, MariaDB or MySQL, and optional Redis.",
   version: "0.1.0",
   authors: ["Lando Core Team"],
   tags: ["symfony", "php", "mysql"],
@@ -26,6 +33,7 @@ export const source = {
     },
     composer: composerOption,
     webroot: webrootOption("public"),
+    redis: redisOption,
   },
   config: {
     lando: "^4",
@@ -35,15 +43,10 @@ export const source = {
         ...phpAppserver("symfony"),
         allowOverride: true,
         port: 80,
-        environment: {
-          DATABASE_URL: doctrineUrl,
-          REDIS_URL: "{{ services.cache.connectionUrl }}",
-        },
-        depends_on: ["database", "cache"],
+        environment: { DATABASE_URL: doctrineUrl },
         routes: defaultRoutes,
       },
       database: { type: "{{ recipe.database }}" },
-      cache: { type: "redis" },
     },
     tooling: {
       console: {
@@ -55,5 +58,19 @@ export const source = {
       "create-project": createProjectTool,
     },
   },
+  variants: [
+    {
+      when: "{{ recipe.redis }}",
+      config: {
+        services: {
+          appserver: {
+            ...phpRedisClient,
+            environment: { REDIS_URL: "{{ services.cache.connectionUrl }}" },
+          },
+          cache: { type: "redis" },
+        },
+      },
+    },
+  ],
   messages: [{ text: "Run 'lando start' inside the new app directory to bring Symfony up." }],
 } as const satisfies RecipeSource;

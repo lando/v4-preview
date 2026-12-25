@@ -1,10 +1,20 @@
 import { expect, spyOn, test } from "bun:test";
-import { rm } from "node:fs/promises";
-import { Cause, Deferred, Effect, Exit, Fiber, Scope } from "effect";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { makeLandoPaths } from "@lando/paths";
+import type { AppPlan } from "@lando/sdk/schema";
+import { PathsService } from "@lando/sdk/services";
+import { Cause, Deferred, Effect, Exit, Fiber, Layer, Scope } from "effect";
 import * as composition from "../../src/composition.ts";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { startApp } from "../../src/operations/start.ts";
-import { withStartedHostProxy } from "../../src/operations/start-host-proxy.ts";
+import { projectHostProxyOverlay, withStartedHostProxy } from "../../src/operations/start-host-proxy.ts";
+import {
+  HOST_PROXY_SOCKET_NAME,
+  hostProxyContainerDirectory,
+  hostProxyContainerGeneration,
+} from "../../src/subsystems/host-proxy/run-directory.ts";
 import type { HostProxyRunLandoSession } from "../../src/subsystems/host-proxy/transport.ts";
 import * as worker from "../../src/subsystems/host-proxy/worker.ts";
 import { stubContainerHelper } from "../../src/testing/container-helper.ts";
@@ -234,5 +244,99 @@ test("a selected rebuild leaves the host-proxy worker alone", async () => {
     expect(await Bun.file(recordPath).exists()).toBe(true);
   } finally {
     await rm(harness.userDataRoot, { recursive: true, force: true });
+  }
+});
+
+test("projecting the host-proxy contract of a recorded worker writes nothing", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-host-proxy-preview-"));
+  const helpers = join(root, "helpers");
+  for (const arch of ["x64", "arm64"]) {
+    await mkdir(join(helpers, `linux-${arch}`), { recursive: true });
+    await writeFile(join(helpers, `linux-${arch}`, "lando-container-helper"), "helper", { mode: 0o755 });
+  }
+  const previous = process.env.LANDO_CONTAINER_HELPER_DIR;
+  process.env.LANDO_CONTAINER_HELPER_DIR = helpers;
+  try {
+    const harness = makeHarness();
+    const provider = await Effect.runPromise(harness.runtimeProviderRegistry.select());
+    const recorded = await Effect.runPromise(PathsService.pipe(Effect.provide(harness.layer)));
+    const paths = makeLandoPaths({
+      ...recorded.roots,
+      userCacheRoot: join(root, "cache"),
+      userDataRoot: join(root, "data"),
+    });
+    const layer = Layer.merge(harness.layer, Layer.succeed(PathsService, paths));
+    const runDir = paths.hostProxyRunDir(app.id, app.root);
+    await writeHostProxyWorker({ ...harness, layer }, app, {
+      shimPath: join(runDir, "lando"),
+      socketPath: join(hostProxyContainerDirectory(runDir), HOST_PROXY_SOCKET_NAME),
+    });
+    await hostProxyContainerGeneration(runDir);
+    const files = async () => (await readdir(root, { recursive: true })).sort();
+    const before = await files();
+    const projected = await Effect.runPromise(
+      projectHostProxyOverlay<AppPlan>(selected, app, provider.capabilities).pipe(Effect.provide(layer)),
+    );
+    expect(projected?.services[web.name]?.environment.LANDO_HOST_PROXY_SOCKET).toBeDefined();
+    expect(await files()).toEqual(before);
+  } finally {
+    if (previous === undefined) delete process.env.LANDO_CONTAINER_HELPER_DIR;
+    else process.env.LANDO_CONTAINER_HELPER_DIR = previous;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a preview finds the host-proxy contract that the next local session gives", async () => {
+  const harness = makeHarness();
+  const provider = await Effect.runPromise(harness.runtimeProviderRegistry.select());
+  const paths = await Effect.runPromise(PathsService.pipe(Effect.provide(harness.layer)));
+  const runDir = paths.hostProxyRunDir(app.id, app.root);
+  const local = {
+    shimPath: join(runDir, "lando"),
+    socketPath: join(hostProxyContainerDirectory(runDir), HOST_PROXY_SOCKET_NAME),
+  };
+  const prepare = spyOn(composition, "resolveContainerHelper").mockReturnValue(
+    Effect.succeed(stubContainerHelper("/shim")),
+  );
+  const locate = spyOn(composition, "locateContainerHelper").mockReturnValue(
+    Effect.succeed(stubContainerHelper("/shim")),
+  );
+  const spawn = spyOn(worker, "startDetachedHostProxyWorker").mockImplementation((options) =>
+    Effect.promise(async () => ({
+      appId: selected.id,
+      sessionId: "next-session",
+      token: "token",
+      controlToken: "control-token",
+      transport: "unix-socket" as const,
+      ...local,
+      containerGeneration: await hostProxyContainerGeneration(runDir),
+      closed: Promise.resolve(),
+      close: () => Promise.resolve(),
+    })).pipe(Effect.tap((session) => options.publish?.(session) ?? Effect.void)),
+  );
+  const project = () =>
+    Effect.runPromise(
+      projectHostProxyOverlay<AppPlan>(selected, app, provider.capabilities).pipe(
+        Effect.provide(harness.layer),
+      ),
+    );
+  try {
+    expect(await project()).toBeUndefined();
+    const record = await writeHostProxyWorker(harness, app, local);
+    expect(await project()).toBeUndefined();
+    const started = await Effect.runPromise(
+      withStartedHostProxy(selected, app, provider.capabilities, {
+        use: (overlaid) => Effect.succeed<AppPlan>(overlaid),
+      }).pipe(Effect.provide(harness.layer)),
+    );
+    expect(await project()).toEqual(started);
+    // A socket bridged from a provider machine is new in every session.
+    await rm(record);
+    await writeHostProxyWorker(harness, app, { ...local, socketPath: "/bridge/one.sock" });
+    expect(await project()).toBeUndefined();
+  } finally {
+    prepare.mockRestore();
+    locate.mockRestore();
+    spawn.mockRestore();
   }
 });

@@ -17,8 +17,7 @@ import { routerEnabled } from "../config/router-config.ts";
 import { type ResolvedAppTarget, withTargetPlan } from "../landofile/app-resolution.ts";
 import { openDatabaseCredentialSession } from "../lifecycle/activation-apply.ts";
 import { StartAfterStop } from "../lifecycle/interrupted-restores.ts";
-import { prepareRouteUrlBindings } from "../lifecycle/route-url-bindings.ts";
-import { prepareServiceCertificates } from "../lifecycle/service-certificates.ts";
+import { lowerRouteUrls, prepareRouteUrlBindings } from "../lifecycle/route-url-bindings.ts";
 import { resolveAppPlacement } from "../providers/app-placement.ts";
 import { withAppServices, withBuildProvider } from "../services/build-orchestrator.ts";
 import { activateUserServices } from "./activate-user-services.ts";
@@ -85,7 +84,8 @@ export const preflightSelectedRelaunch = Effect.fnUntraced(function* (
   selectedPlan: AppPlanBase,
   request: {
     readonly operation: SelectedRelaunchOperation;
-    readonly provider: Pick<RuntimeProviderShape, "inspect">;
+    /** `undefined` only for a preview that cannot read containers; it cannot see a parked one. */
+    readonly provider: Pick<RuntimeProviderShape, "inspect"> | undefined;
   },
 ) {
   const { operation, provider } = request;
@@ -101,7 +101,7 @@ export const preflightSelectedRelaunch = Effect.fnUntraced(function* (
     );
   }
   yield* requireUnchangedAcceleratedSessions(selectedPlan, appliedPlan, operation);
-  yield* refuseParkedDependencies(target.plan, selectedPlan, provider);
+  if (provider !== undefined) yield* refuseParkedDependencies(target.plan, selectedPlan, provider);
   return appliedPlan;
 });
 
@@ -116,14 +116,13 @@ export const relaunchSelectedServices = Effect.fnUntraced(function* (
   request: SelectedRelaunchRequest,
 ) {
   const { operation, signal, managed } = request;
-  const { selectedPlan, target, provider, overlays: preparedOverlays, appliedPlan } = admitted;
+  const { target, provider, overlays: preparedOverlays, appliedPlan } = admitted;
   const builds = yield* BuildOrchestrator;
   const events = yield* EventService;
   const router = yield* RouterService;
   const landofileRouter = target.landofile?.document.router;
   // Prepare before anything stops, so a CA failure or a missing secret leaves the services running.
-  yield* admitted.secrets.prepare;
-  const { plan, certificates } = yield* prepareServiceCertificates(selectedPlan);
+  const { plan, certificates, unsettled } = yield* admitted.beforeStop;
   yield* markStartMutation(target.plan);
   return yield* withAcquiredStartOverlays(withTargetPlan(target, plan), preparedOverlays, {
     provider,
@@ -165,6 +164,13 @@ export const relaunchSelectedServices = Effect.fnUntraced(function* (
               retainedTargets: new Set(retained.map(({ service }) => service)),
             });
             yield* refuseRetainedRouteConsumers({ retained, runtimePlan, proof: routeUrls, operation });
+            // Images, workers, and URLs are settled now, so what was open before is certain.
+            if (unsettled)
+              yield* admitted.secrets.changed({
+                plan: yield* Effect.fromResult(lowerRouteUrls(runtimePlan, routeUrls)),
+                afterStop: true,
+                built: true,
+              });
             const environment =
               admitted.secrets.session() ?? (yield* openDatabaseCredentialSession(runtimePlan));
             yield* verifyGlobalConsumerAdmission;

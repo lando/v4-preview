@@ -15,6 +15,7 @@ import {
   OWNER_ONLY_FILE_ACL_WORKER_SCRIPT,
   VERIFY_OWNER_ONLY_FILE_ACL_BODY,
 } from "../../src/private-file-worker.ts";
+import { applyEarlierDirectoryRule, windowsAccessRules } from "../../src/testing.ts";
 import { nativeProcessRunner } from "../private-file-access.ts";
 import { makeRecordingWorkerSpawn } from "../private-file-worker.ts";
 
@@ -256,6 +257,27 @@ describe("owner-only private file access", () => {
     expect(worker.spawnCount()).toBe(0);
   });
 
+  test("keeps the Windows ACL process when it refuses a file", async () => {
+    // Given a worker that refuses a missing file and accepts the next one
+    const worker = makeRecordingWorkerSpawn(({ path }) => ({
+      kind: "response",
+      ok: path !== "D:\\tmp\\missing.json",
+    }));
+
+    // When a refused file is followed by a private one
+    await runWithAccess(
+      { platform: "win32", arch: "x64", env: { SystemRoot: "D:\\Windows" }, spawn: worker.spawn },
+      async (access) => {
+        const missing = "D:\\tmp\\missing.json";
+        await expect(access.verify(missing)).rejects.toEqual(new PrivateFileAccessError(missing));
+        await access.verify("D:\\tmp\\private.json");
+      },
+    );
+
+    // Then the refusal does not cost another PowerShell start
+    expect(worker.spawnCount()).toBe(1);
+  });
+
   test("does not replay a failed request and restarts for a later operation", async () => {
     // Given a worker that exits while handling the first request
     let requests = 0;
@@ -418,6 +440,40 @@ test.skipIf(process.platform !== "win32")(
         );
         expect(widened.exitCode).toBe(0);
         await expect(access.verify(dir, "directory")).rejects.toEqual(new PrivateFileAccessError(dir));
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  120_000,
+);
+
+test.skipIf(process.platform !== "win32")(
+  "a directory gets the inherited rule without being named one, and can be enforced again",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "lando-private-directory-"));
+    const dir = join(root, "run");
+    const child = join(dir, "container");
+    const rules = () => ({ dir: windowsAccessRules(dir), child: windowsAccessRules(child) });
+    try {
+      await mkdir(child, { recursive: true });
+      // Given the rule an earlier Lando gave directories.
+      applyEarlierDirectoryRule(dir);
+      await runWithAccess({ platform: "win32", env: process.env }, async (access) => {
+        const before = rules();
+        // Then it still counts as private, but not as a directory whose entries are.
+        await access.verify(dir);
+        await expect(access.verify(dir, "directory")).rejects.toEqual(new PrivateFileAccessError(dir));
+        // When it is enforced, and enforced again.
+        await access.enforce(dir);
+        await access.enforce(dir);
+        // Then its entries, which nobody could open, are usable again.
+        await access.verify(dir, "directory");
+        expect({ before, after: rules() }).toEqual({
+          before: { dir: [":(F)"], child: [] },
+          after: { dir: [":(OI)(CI)(F)"], child: [":(I)(OI)(CI)(F)"] },
+        });
+        await writeFile(join(child, "file"), "x");
       });
     } finally {
       await rm(root, { recursive: true, force: true });

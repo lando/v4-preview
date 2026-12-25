@@ -1,8 +1,9 @@
+import { recordedRouteFacts } from "@lando/container-runtime/recorded-route-urls";
 import { RouteUrlBindingError } from "@lando/sdk/errors";
 import type { AppPlanBase } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import type { PreparedRouteUrls } from "../lifecycle/route-url-bindings.ts";
-import { boundRouteFacts, changedRouteFacts, recordedRouteFacts } from "../lifecycle/route-url-evidence.ts";
+import { boundRouteFacts, changedRouteFacts } from "../lifecycle/route-url-evidence.ts";
 
 /** Each route target an applied consumer outside the selection reads, with the facts it binds. */
 export const retainedRouteReferences = (applied: AppPlanBase | undefined, selected: AppPlanBase) =>

@@ -1,10 +1,9 @@
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
+import { dirname } from "node:path";
+import { sha256Hex } from "@lando/sdk/digest";
 import { Schema } from "effect";
 import { batchError } from "./batch-error.ts";
 import {
   type BatchEntry,
-  type BatchJournal,
   type BatchReadCondition,
   type DirectoryPolicy,
   ExpectedBefore,
@@ -58,6 +57,23 @@ export interface PlannedBatchEntry {
 const toBytes = (content: string | Uint8Array): Uint8Array =>
   typeof content === "string" ? new TextEncoder().encode(content) : new Uint8Array(content);
 
+/** The mode a new file is published with. A secret one must not grant anyone else access. */
+export const createFileMode = (file: {
+  readonly path: string;
+  readonly mode?: number | undefined;
+  readonly secret?: boolean | undefined;
+}): number => {
+  if (file.secret !== true) return file.mode ?? 0o644;
+  const mode = file.mode ?? 0o600;
+  if ((mode & 0o077) !== 0) {
+    throw batchError("path", "prepare", {
+      path: file.path,
+      detail: "Secret create modes must not grant group or other permissions.",
+    });
+  }
+  return mode;
+};
+
 const createEntry = (
   op: Extract<BatchRequest["operations"][number], { kind: "create" }>,
   bytes: Uint8Array,
@@ -69,48 +85,9 @@ const createEntry = (
     before: { present: false },
     stageFile: `${index}.stage`,
   } as const;
-  if (op.secret === true) {
-    const mode = op.mode ?? 0o600;
-    if ((mode & 0o077) !== 0) {
-      throw batchError("path", "prepare", {
-        path: op.path,
-        detail: "Secret create modes must not grant group or other permissions.",
-      });
-    }
-    return { ...base, secret: true, after: { present: true, mode } };
-  }
-  return { ...base, after: { present: true, digest: sha256Hex(bytes), mode: op.mode ?? 0o644 } };
-};
-
-/** Match a create-only plan for a formerly empty tree, without consulting its
- * now partially published files. Recovery still verifies the actual entries. */
-export const matchesEmptyCreateIntent = (journal: BatchJournal, request: BatchRequest): boolean => {
-  if (
-    journal.root !== request.appRoot ||
-    (request.readConditions?.length ?? 0) !== 0 ||
-    journal.readConditions.length !== 0 ||
-    journal.entries.length !== request.operations.length
-  )
-    return false;
-
-  const directories = new Set<string>();
-  for (const [index, op] of request.operations.entries()) {
-    if (op.kind !== "create" || op.secret === true || isAbsolute(op.path)) return false;
-    const path = relative(request.appRoot, resolve(request.appRoot, op.path));
-    if (!path || path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path)) return false;
-    if (
-      canonicalJson(journal.entries[index]) !==
-      canonicalJson(createEntry({ ...op, path }, toBytes(op.content), index))
-    )
-      return false;
-    for (let parent = dirname(path); parent !== "."; parent = dirname(parent)) directories.add(parent);
-  }
-
-  return (
-    journal.directoryPolicy.length === directories.size &&
-    journal.directoryPolicy.every(({ path }) => directories.delete(path)) &&
-    directories.size === 0
-  );
+  const mode = createFileMode(op);
+  if (op.secret === true) return { ...base, secret: true, after: { present: true, mode } };
+  return { ...base, after: { present: true, digest: sha256Hex(bytes), mode } };
 };
 
 export const verifyReadConditions = async (input: {

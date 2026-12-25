@@ -139,7 +139,9 @@ test("poweroff deletes only the scratch apps it showed and keeps the runtime for
     "accepted",
   );
 
-  expect(result).toMatchObject({ success: { keptScratchApps: 2, runtimeServiceStopped: false } });
+  expect(result).toMatchObject({
+    success: { keptScratchApps: 2, backgroundServices: { stopped: [], notStopped: [] } },
+  });
   expect(destroyed(calls)).toEqual(["scratch:shown"]);
   expect(calls).not.toContain("runtime");
 });
@@ -147,7 +149,9 @@ test("poweroff deletes only the scratch apps it showed and keeps the runtime for
 test("poweroff keeps a scratch app that appears after it found none to ask about", async () => {
   const { result, asked, calls } = await powerOff([[], [scratch("arrived")]], {});
 
-  expect(result).toMatchObject({ success: { keptScratchApps: 1, runtimeServiceStopped: false } });
+  expect(result).toMatchObject({
+    success: { keptScratchApps: 1, backgroundServices: { stopped: [], notStopped: [] } },
+  });
   expect({ asked, destroyed: destroyed(calls) }).toEqual({ asked: [], destroyed: [] });
 });
 

@@ -27,6 +27,7 @@ import {
 import { libpodPullDialect, libpodWaitDialect } from "@lando/container-runtime/dialect";
 import type { PodmanApiClient, ProviderErrorContext } from "@lando/container-runtime/engine-api";
 import { podmanEngineIdentity } from "@lando/container-runtime/engine-identity";
+import { isEngineSilent } from "@lando/container-runtime/engine-liveness";
 import type { ResolveContainerHelper } from "@lando/container-runtime/log-source-binding";
 import { makePodmanApiClient as makeRuntimePodmanApiClient } from "@lando/container-runtime/podman/api-client";
 import { type BringUpOptions, podmanVolumeCreationLabels } from "@lando/container-runtime/podman/bring-up";
@@ -34,7 +35,11 @@ import { composeKnobsForDialect } from "@lando/container-runtime/podman/compose-
 import { getContainerDiedEvents as getRuntimeContainerDiedEvents } from "@lando/container-runtime/podman/container-events";
 import { crunExecAdvisory } from "@lando/container-runtime/podman/crun-exec-oom-score-adj";
 import type { MachineSshBridgeHost } from "@lando/container-runtime/podman/machine-ssh-bridge";
-import { podmanDoctor, podmanSocketUnavailable } from "@lando/container-runtime/podman/socket-guidance";
+import {
+  podmanDoctor,
+  podmanSocketAccess,
+  podmanSocketUnavailable,
+} from "@lando/container-runtime/podman/socket-guidance";
 import {
   MINIMUM_PODMAN_VERSION,
   podmanVersionMeetsFloor,
@@ -96,6 +101,7 @@ const PODMAN_CTX_BASE = {
   remediation: podmanDoctor,
   pullNetworkRemediation:
     "Podman could not make a trusted connection to the registry. Your Podman pulls with its own proxy, certificate, and mirror settings, not Lando's. Set the proxy in the environment of the Podman service, add certificates under `/etc/containers/certs.d`, and set mirrors in `/etc/containers/registries.conf`. With a Podman machine, change them inside the machine. Restart Podman, then retry.",
+  socketAccessRemediation: podmanSocketAccess,
 } as const;
 
 const unreachablePodman = (error: ProviderUnavailableError) =>
@@ -564,6 +570,7 @@ export interface ProviderLayerOptions {
   ) => Effect.Effect<void, ProviderLandoConflictError | ProviderLandoStateError>;
   readonly eventService?: BringUpOptions["eventService"];
   readonly logFileAccess?: LogFileAccess;
+  readonly locateContainerHelper?: ResolveContainerHelper;
   readonly resolveContainerHelper?: ResolveContainerHelper;
   readonly sanitizeAppliedPlan?: (plan: AppPlanBase) => AppPlanBase;
 }
@@ -585,7 +592,10 @@ const podmanUnavailable = (
     providerId: PROVIDER_ID,
     operation,
     message: redactString(`The Podman socket "${socketPath}" is not reachable.`, redactor),
-    remediation: podmanSocketUnavailable,
+    remediation:
+      cause instanceof ProviderUnavailableError && cause.remediation === podmanSocketAccess
+        ? podmanSocketAccess
+        : podmanSocketUnavailable,
     ...(cause === undefined ? {} : { cause }),
   });
 };
@@ -730,6 +740,7 @@ const assembleRuntimeProvider = (
     mapFailures((cause) => {
       if (cause instanceof PodmanServerVersionUnsupportedError) return cause;
       if (cause instanceof ProviderUnavailableError) {
+        if (isEngineSilent(cause)) return cause;
         if ((family === "darwin" || family === "win32") && isLikelyMachineNotRunning(cause)) {
           return new PodmanMachineNotRunningError({
             platform: family,
@@ -784,6 +795,9 @@ const assembleRuntimeProvider = (
       env: effectiveEnv,
       ...(options.eventService === undefined ? {} : { eventService: options.eventService }),
       ...(options.logFileAccess === undefined ? {} : { logFileAccess: options.logFileAccess }),
+      ...(options.locateContainerHelper === undefined
+        ? {}
+        : { locateContainerHelper: options.locateContainerHelper }),
       ...(options.resolveContainerHelper === undefined
         ? {}
         : { resolveContainerHelper: options.resolveContainerHelper }),
@@ -806,7 +820,11 @@ const assembleRuntimeProvider = (
       ...agentBridge,
       isAvailable: podmanApi.info.pipe(
         Effect.as(true),
-        Effect.catch(() => Effect.succeed(false)),
+        Effect.catch((error) =>
+          error instanceof ProviderUnavailableError && isEngineSilent(error)
+            ? Effect.fail(error)
+            : Effect.succeed(false),
+        ),
       ),
       appliedPlans:
         options.appliedPlanState === undefined
@@ -816,7 +834,9 @@ const assembleRuntimeProvider = (
       getStatus: podmanApi.ping.pipe(
         Effect.as({ state: "running" as const, message: "ready", ...statusObservation }),
         mapFailures((error) =>
-          error instanceof ProviderUnavailableError ? unreachablePodman(error) : error,
+          error instanceof ProviderUnavailableError && !isEngineSilent(error)
+            ? unreachablePodman(error)
+            : error,
         ),
       ),
       getVersions: Effect.succeed({ provider: packageJson.version, runtime: serverVersion }),
@@ -957,13 +977,21 @@ export const plugin = definePlugin({
         readAppliedPlanStrict: (ctx, appId) => loadAppliedPlanStrict(ctx.stateStore, appId),
         pruneAppliedPlan: (ctx, target) => pruneAppliedPlan(ctx.stateStore, target),
         make: Effect.fn("RuntimeProvider.make")(function* (ctx) {
-          const { paths, platform, env, resolveContainerHelper, sanitizeAppliedPlan, eventService } =
-            yield* providerHostInputs;
+          const {
+            paths,
+            platform,
+            env,
+            locateContainerHelper,
+            resolveContainerHelper,
+            sanitizeAppliedPlan,
+            eventService,
+          } = yield* providerHostInputs;
           return yield* makeRuntimeProvider({
             platform,
             env,
             stateDir: `${paths.roots.userDataRoot}/providers`,
             appliedPlanState: ctx.stateStore,
+            locateContainerHelper,
             resolveContainerHelper,
             sanitizeAppliedPlan,
             userDataRoot: paths.roots.userDataRoot,

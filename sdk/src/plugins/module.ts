@@ -227,10 +227,13 @@ export interface HostRuntimePaths {
   readonly providerPidPath: string;
 }
 
-export interface HostTeardownResult {
-  readonly terminated: boolean;
-  readonly pid?: number;
-}
+export type HostTeardownResult =
+  /** Nothing the plugin owns was running. */
+  | { readonly state: "idle" }
+  /** The plugin's process has exited. A process that was only asked to stop is still `running`. */
+  | { readonly state: "stopped"; readonly pid?: number }
+  /** `executable` names the process for the user, because its PID may be unknown. */
+  | { readonly state: "running"; readonly executable: string; readonly pid?: number };
 
 /**
  * Bounded name/label inspector over the selected provider. Core runs each

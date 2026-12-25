@@ -183,7 +183,7 @@ Every key is optional. Set only the one you need. A `retries` below `0` fails li
 
 Run `lando start`, then `lando info` to check the published URLs after changing these settings.
 
-The scanner sends GET requests but reads only response status and headers. It doesn't download the body, so a large download or an endless response doesn't hold up a probe after the headers arrive. At most four URLs are probed at once; extra URLs wait their turn. The timeout budget starts when a URL's probe starts, not while it's queued. Each attempt has a five-second ceiling, capped by the URL's remaining overall budget. Deadline warnings report the measured elapsed time, including retries and waits, rather than repeating the configured timeout.
+The scanner sends GET requests with the `User-Agent` `Lando URL check`, so you can tell them apart in your access log. It reads only response status and headers. It doesn't download the body, so a large download or an endless response doesn't hold up a probe after the headers arrive. At most four URLs are probed at once; extra URLs wait their turn. The timeout budget starts when a URL's probe starts, not while it's queued. Each attempt has a five-second ceiling, capped by the URL's remaining overall budget. Deadline warnings report the measured elapsed time, including retries and waits, rather than repeating the configured timeout.
 
 Loopback targets (`localhost`, IPv4 loopback addresses, and `::1`) connect directly instead of going through an outbound HTTP proxy. Other targets follow the normal proxy and `NO_PROXY` settings, with the same custom CA trust. A `*.lndo.site` name isn't a blanket proxy bypass: configure `NO_PROXY` for local route names if your proxy shouldn't receive them.
 

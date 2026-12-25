@@ -4,10 +4,10 @@ import { collectSecretEnvValues, createStandaloneRedactor } from "@lando/redacti
 test("redacts Redis client authentication when it arrives through the environment", () => {
   // Given
   const password = "redis-auth-secret";
-  const sourceEnv = { REDISCLI_AUTH: password };
+  const hostEnv = { REDISCLI_AUTH: password };
   // When
-  const tokens = collectSecretEnvValues(sourceEnv);
-  const redactor = createStandaloneRedactor("secrets", { sourceEnv });
+  const tokens = collectSecretEnvValues(hostEnv);
+  const redactor = createStandaloneRedactor("secrets", { hostEnv });
   // Then
   expect(tokens).toContain(password);
   expect(redactor.redactString(password)).toBe("[redacted]");

@@ -49,14 +49,27 @@ export const resolvedPrefix = (prefix: string, source: DockerApiPrefixSource): R
   return version === undefined ? { prefix, source } : { prefix, source, version };
 };
 
+const settledOrAborted = async (flight: Promise<void>, signal: AbortSignal): Promise<void> => {
+  const aborted = Promise.withResolvers<never>();
+  const onAbort = () => aborted.reject(new DOMException("Docker API request aborted.", "AbortError"));
+  if (signal.aborted) onAbort();
+  signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    await Promise.race([flight, aborted.promise]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+};
+
 export const runDockerApiPrefixFlight = async <A>(
   key: string,
   owner: () => Promise<A>,
   waiter: () => Promise<A>,
+  signal: AbortSignal,
 ): Promise<A> => {
   const existing = prefixFlights.get(key);
   if (existing !== undefined) {
-    await existing;
+    await settledOrAborted(existing, signal);
     return waiter();
   }
   let release = (): void => undefined;

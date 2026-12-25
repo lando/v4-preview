@@ -3,9 +3,10 @@ import { Predicate } from "effect";
 import { ServiceConfigIssue } from "./_feature-helpers.ts";
 import type { SupportedPhpVersion } from "./default-images.ts";
 import {
+  PHP_COMPOSER_CACHE_TARGET,
   PHP_COMPOSER_LAUNCHER,
-  PHP_COMPOSER_LAUNCHER_SOURCE,
   PHP_COMPOSER_PHAR,
+  phpComposerLauncherSource,
 } from "./php-composer-cache.ts";
 import { phpPinnedFileAcquisition } from "./php-file-acquisition.ts";
 
@@ -127,14 +128,14 @@ const composerRemediation = `Set ${Object.keys(PHP_COMPOSER_MAJORS)
     ", ",
   )}, composer: false, or the object form composer: { version: "2", packages: { "vendor/tool": "^1.0" } }.`;
 
-export const PHP_COMPOSER_COMMAND = [
+export const phpComposerCommand = (version: SupportedPhpVersion): ReadonlyArray<string> => [
   "sh",
   "-ec",
   `printf "%s" "$1" > "$2"; chmod 0755 "$2"; COMPOSER_ALLOW_SUPERUSER=1 "$2" --version`,
   "install-composer",
-  PHP_COMPOSER_LAUNCHER_SOURCE,
+  phpComposerLauncherSource(version, PHP_COMPOSER_CACHE_TARGET, PHP_COMPOSER_PHAR),
   PHP_COMPOSER_LAUNCHER,
-] as const;
+];
 
 export const PHP_PREREQUISITES_STEP_ID = "service-lando.php:prerequisites" as const;
 
@@ -226,7 +227,7 @@ export const phpPrerequisiteBuildSteps = (
     {
       id: PHP_COMPOSER_STEP_ID,
       phase: "build",
-      command: PHP_COMPOSER_COMMAND,
+      command: phpComposerCommand(version),
       user: "root",
       buildKeyInputs: { composer: { version: release.version, sha256: release.sha256 } },
       acquisitions: [

@@ -29,7 +29,7 @@ import {
 import { AGENT_CONTEXT_ENV_ALLOWLIST as AGENT_ENV_NAMES } from "@lando/engine/config/agent-env";
 import { registerBuiltInContractDeprecations } from "@lando/engine/deprecation/built-in-contracts";
 import * as DeprecationServiceLayer from "@lando/engine/deprecation/service";
-import { outputRegisteredTestProvider } from "@lando/engine/testing/output-provider";
+import { containerHolding, outputRegisteredTestProvider } from "@lando/engine/testing/output-provider";
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import {
@@ -38,7 +38,7 @@ import {
   makeServicePlanFixture,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
-import { Cause, type Context, Effect, Exit, Layer, Redacted, Stream } from "effect";
+import { Cause, type Context, Effect, Exit, Layer, Stream } from "effect";
 import { resolveBuiltInCommand } from "../../src/cli/built-in-command-registry.ts";
 import { appShellSpec } from "../../src/cli/command-specs/app-exec.ts";
 import { DEFAULT_SERVICE_LOGIN_SHELL, SESSION_NO_HISTORY_ENV } from "../../src/cli/service-login-shell.ts";
@@ -556,7 +556,7 @@ describe("shellApp — shell modes", () => {
     let stdout = "";
     let stderr = "";
     const provider = fakeProvider({
-      readAppEnvironment: () => Effect.succeed([{ value: Redacted.make(secret) }]),
+      readContainerSecrets: () => Effect.succeed(containerHolding([secret])),
       execStream: () =>
         Stream.fromIterable([
           { kind: "stdout" as const, chunk: new TextEncoder().encode(secret.slice(0, 7)) },
@@ -590,7 +590,7 @@ describe("shellApp — shell modes", () => {
     const output = { stdout: [] as number[], stderr: [] as number[] };
     const encoder = new TextEncoder();
     const provider = fakeProvider({
-      readAppEnvironment: () => Effect.succeed([{ value: Redacted.make(secret) }]),
+      readContainerSecrets: () => Effect.succeed(containerHolding([secret])),
       execStream: () =>
         Stream.fromIterable([
           { kind: "stdout" as const, chunk: new Uint8Array([0xff, 0xc3, 0x28]) },
@@ -709,7 +709,7 @@ describe("shellApp — shell modes", () => {
       const payload = new TextEncoder().encode("held-prefix");
       let outputAtRelease: readonly number[] | undefined;
       const provider = fakeProvider({
-        readAppEnvironment: () => Effect.succeed([{ value: Redacted.make("held-prefix-of-secret") }]),
+        readContainerSecrets: () => Effect.succeed(containerHolding(["held-prefix-of-secret"])),
         execStream: () =>
           Stream.fromEffect(
             Effect.gen(function* () {

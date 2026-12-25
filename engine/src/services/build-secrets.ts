@@ -3,11 +3,13 @@ import {
   type HostApprovalRequiredError,
   ProviderInternalError,
   type SecretStoreError,
+  type SecretsUnavailableError,
 } from "@lando/sdk/errors";
 import type { AppPlanBase, ServicePlan } from "@lando/sdk/schema";
 import type { EnvironmentValueResolver, ResolvedBuildSecret } from "@lando/sdk/services";
 import { type Context, Effect, Option, Scope } from "effect";
 import { recheckProjectExposure } from "../project-approval/exposure.ts";
+import { unavailableSecrets } from "./needed-secrets.ts";
 
 /** Reads a service's build secrets, called only once its image is about to be built. */
 export type BuildSecretSource = (
@@ -17,6 +19,14 @@ export type BuildSecretSource = (
   ReadonlyArray<ResolvedBuildSecret>,
   SecretStoreError | EnvironmentValueResolutionError | HostApprovalRequiredError | ProviderInternalError
 >;
+
+export interface BuildSecrets {
+  readonly resolve: BuildSecretSource;
+  /** Everything the builds of `services`, and any that already failed, cannot get; or `undefined`. */
+  readonly unavailable: (
+    services: ReadonlyArray<ServicePlan>,
+  ) => Effect.Effect<SecretStoreError | SecretsUnavailableError | undefined>;
+}
 
 /** One resolver session for every image an operation builds, opened by the first that needs it. */
 export const openBuildSecrets = Effect.fnUntraced(function* (
@@ -38,9 +48,24 @@ export const openBuildSecrets = Effect.fnUntraced(function* (
       return yield* Effect.provideService(resolver.value.openSession(), Scope.Scope, scope);
     }),
   );
-  const resolve: BuildSecretSource = (resolvedPlan, service) =>
-    (service.buildSecrets?.length ?? 0) === 0
-      ? Effect.succeed([])
-      : Effect.flatMap(session, ({ resolveBuildSecrets }) => resolveBuildSecrets(resolvedPlan, service));
-  return resolve;
+  const failed: ServicePlan[] = [];
+  return {
+    resolve: (resolvedPlan, service) =>
+      (service.buildSecrets?.length ?? 0) === 0
+        ? Effect.succeed([])
+        : Effect.flatMap(session, ({ resolveBuildSecrets }) =>
+            resolveBuildSecrets(resolvedPlan, service),
+          ).pipe(Effect.tapError(() => Effect.sync(() => failed.push(service)))),
+    unavailable: (services) =>
+      session.pipe(
+        Effect.flatMap((opened) =>
+          unavailableSecrets(
+            opened,
+            plan,
+            [...services, ...failed].map((service) => ({ service, build: true })),
+          ),
+        ),
+        Effect.orElseSucceed(() => undefined),
+      ),
+  } satisfies BuildSecrets;
 });

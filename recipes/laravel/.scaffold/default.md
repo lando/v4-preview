@@ -1,7 +1,7 @@
 # Start a Laravel app
 
 Create a Laravel development stack with PHP, Composer, Node 22, MariaDB,
-PostgreSQL, SQLite or MySQL, Redis, an optional queue worker, and an optional scheduler job.
+PostgreSQL, SQLite or MySQL, optional Redis, an optional queue worker, and an optional scheduler job.
 The recipe adds Artisan and npm tooling, but writes a Landofile rather than a Laravel
 application.
 
@@ -81,7 +81,7 @@ See [Run scheduled jobs](https://lando.github.io/v4-preview/guides/services/sche
 
 ## Choose stack options
 
-`--yes` uses PHP 8.4, MariaDB 11.4, Composer 2, webroot `public`, no worker, and no scheduler. Pass `--answer` to change those. After init, change an answer under `recipe.options` in `.lando.yml` and run `lando restart`. See [Change recipe options after init](https://lando.github.io/v4-preview/guides/recipes/recipe-options/). PHP 8.6 is a valid `--answer=php=8.6`.
+`--yes` uses PHP 8.4, MariaDB 11.4, Composer 2, webroot `public`, no Redis, no worker, and no scheduler. Pass `--answer` to change those. After init, change an answer under `recipe.options` in `.lando.yml` and run `lando restart`. See [Change recipe options after init](https://lando.github.io/v4-preview/guides/recipes/recipe-options/). PHP 8.6 is a valid `--answer=php=8.6`.
 
 | Option | Values | Default |
 | --- | --- | --- |
@@ -98,6 +98,8 @@ Composer creates and migrates `database/database.sqlite` for SQLite.
 Lando declares that file on `appserver` and omits the
 database service. See [Use SQLite](https://lando.github.io/v4-preview/guides/recipes/laravel-workflow/#use-sqlite).
 
+`--answer=redis=true` adds a `cache` service, the phpredis extension for `appserver` and the worker, and `REDIS_HOST=cache` in the `.env` block. See [Use Redis](https://lando.github.io/v4-preview/guides/recipes/laravel-workflow/#use-redis).
+
 To choose a different stack, use this initialization command instead of the
 default one above. Run it from the parent directory, not inside the app:
 
@@ -107,6 +109,7 @@ lando init --recipe laravel --name=my-laravel-app --yes \
   --answer=database=postgres:16 \
   --answer=composer=2.7.7 \
   --answer=webroot=public \
+  --answer=redis=true \
   --answer=worker=true \
   --answer=scheduler=true
 ```
@@ -136,7 +139,7 @@ lando info
 ## 4. init
 
 ```bash
-lando init --recipe laravel --name=my-laravel-worker --yes --answer=php=8.1 --answer=database=postgres:16 --answer=composer=2.7.7 --answer=webroot=public --answer=worker=true --answer=scheduler=true
+lando init --recipe laravel --name=my-laravel-worker --yes --answer=php=8.1 --answer=database=postgres:16 --answer=composer=2.7.7 --answer=webroot=public --answer=redis=true --answer=worker=true --answer=scheduler=true
 ```
 
 ## 5. inspect

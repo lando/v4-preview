@@ -11,6 +11,7 @@ import {
   DeprecationUse,
   ExecAppResult,
   InfoAppResult,
+  PreviewAppResult,
   type ServiceConnection,
   ServiceInfo,
   type ServiceRoute,
@@ -274,6 +275,29 @@ test("omits shared output descriptions while preserving its shape and command an
   });
   expect(properties.result).toMatchObject({
     properties: { output: { type: "string", description: "Command-specific output." } },
+  });
+});
+
+test("a preview's secrets and notes say which fields to read", () => {
+  expect(toolOutputSchema(Schema.Union([StartAppResult, PreviewAppResult]))).toMatchObject({
+    properties: {
+      result: {
+        anyOf: [
+          {},
+          {
+            properties: {
+              secrets: {
+                items: {
+                  type: "object",
+                  description: expect.stringContaining("lando://schemas/PreviewedSecret"),
+                },
+              },
+              notes: { items: { type: "object", description: expect.stringContaining("`code`") } },
+            },
+          },
+        ],
+      },
+    },
   });
 });
 

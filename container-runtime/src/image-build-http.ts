@@ -4,15 +4,18 @@ import { mapFailures, mapStreamFailures } from "@lando/sdk/command-result";
 import { ArtifactBuildError, ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
 import type { Redactor } from "@lando/sdk/secrets";
 import { Effect, Option, Predicate, Ref, type Schema, Stream } from "effect";
+import type { EngineDialect } from "./dialect.ts";
+import { type BuildKitTraceReader, makeBuildKitTraceReader } from "./image-build-trace.ts";
 import { httpResponseDetails, redactDetails } from "./redact.ts";
 import { ContainerTransportError } from "./transport-error.ts";
 
 export interface ContainerBuildHttpRequest {
-  readonly method: "GET" | "POST";
+  readonly method: "GET" | "POST" | "DELETE";
   readonly path: `/${string}`;
   readonly headers?: Readonly<Record<string, string>>;
   readonly stdin?: AsyncIterable<Uint8Array>;
   readonly upload?: AsyncIterable<Uint8Array>;
+  readonly onResponseHead?: () => void;
 }
 
 export interface ContainerBuildHttpResponse {
@@ -31,9 +34,11 @@ export interface ContainerBuildHttpApi {
 
 export interface ContainerBuildOptions {
   readonly providerId: string;
+  /** Engine behind `api`. Docker builds with BuildKit; absent means libpod. */
+  readonly engine?: EngineDialect;
   readonly api: ContainerBuildHttpApi;
   /** Explicit host env snapshot for heuristic secret collection. Never process.env. */
-  readonly sourceEnv: Readonly<Record<string, string | undefined>>;
+  readonly hostEnv: Readonly<Record<string, string | undefined>>;
   /** Whether this engine's build API reads secrets; an engine that ignores them would leave the files in the context. */
   readonly buildSecrets?: boolean;
 }
@@ -51,6 +56,10 @@ type BuildRequestInput = {
   /** Proxy URLs whose own userinfo must be redacted alongside the host's proxy variables. */
   readonly proxyUrls?: ReadonlyArray<string>;
   readonly onOutput?: (text: string) => Effect.Effect<void, ProviderInternalError>;
+  /** The `COPY` and `RUN` instructions of a Dockerfile Lando wrote, reported in place of BuildKit's text. */
+  readonly ownInstructions?: ReadonlyArray<string>;
+  /** Receives BuildKit's text of an instruction that failed, before the build itself fails. */
+  readonly onInstructionFailed?: (text: string) => void;
 };
 
 type BuildFrameState = {
@@ -58,6 +67,7 @@ type BuildFrameState = {
   id: string | undefined;
   digest: string | undefined;
   sinkFailed: boolean;
+  readonly trace: BuildKitTraceReader;
 };
 
 const redactBuildQuery = (value: string): string =>
@@ -66,13 +76,13 @@ const redactBuildQuery = (value: string): string =>
 /** Build once per request; never construct a redactor per log/error line. */
 const buildSecretsRedactor = Effect.fnUntraced(function* (
   input: Pick<BuildRequestInput, "secretValues" | "wholeTokenValues" | "proxyUrls">,
-  sourceEnv: Readonly<Record<string, string | undefined>>,
+  hostEnv: Readonly<Record<string, string | undefined>>,
 ) {
   const redactionOptions = {
-    sourceEnv,
+    hostEnv,
     authoritativeTokens: input.secretValues.flatMap((secret) => [secret, encodeURIComponent(secret)]),
     wholeTokenValues: input.wholeTokenValues ?? [],
-    proxyUrls: [...collectProxyUrls(sourceEnv), ...(input.proxyUrls ?? [])],
+    proxyUrls: [...collectProxyUrls(hostEnv), ...(input.proxyUrls ?? [])],
   };
   const service = yield* Effect.serviceOption(RedactionService);
   return Option.isSome(service)
@@ -276,6 +286,9 @@ const handleBuildLine = (
 
   const output: string[] = [];
   if (typeof parsed.stream === "string" && parsed.stream.length > 0) output.push(parsed.stream);
+  if (parsed.id === "moby.buildkit.trace" && typeof parsed.aux === "string") {
+    output.push(...state.trace.read(parsed.aux));
+  }
   const progressDetail = "progressDetail" in parsed ? parsed.progressDetail : undefined;
   const downloadTick = Predicate.isObject(progressDetail) && typeof progressDetail.current === "number";
   if (typeof parsed.status === "string" && parsed.status.length > 0 && !downloadTick) {
@@ -290,8 +303,17 @@ export const requestContainerBuild = (
   input: BuildRequestInput,
 ): Effect.Effect<{ readonly id?: string; readonly digest?: string }, BuildRequestError> =>
   Effect.gen(function* () {
-    const redactor = yield* buildSecretsRedactor(input, input.options.sourceEnv);
-    const state: BuildFrameState = { error: undefined, id: undefined, digest: undefined, sinkFailed: false };
+    const redactor = yield* buildSecretsRedactor(input, input.options.hostEnv);
+    const state: BuildFrameState = {
+      error: undefined,
+      id: undefined,
+      digest: undefined,
+      sinkFailed: false,
+      trace: makeBuildKitTraceReader(input.ownInstructions, input.onInstructionFailed),
+    };
+    const flushTrace = Effect.suspend(() =>
+      Effect.forEach(state.trace.end(), (text) => emitBuildOutput(text, input, state), { discard: true }),
+    );
     const headers = { "Content-Type": "application/x-tar" };
 
     if (input.stream !== undefined) {
@@ -311,15 +333,23 @@ export const requestContainerBuild = (
         const text = (yield* Ref.get(buffer)) + decoder.decode();
         yield* Ref.set(buffer, "");
         yield* handleBuildLine(text, input, state);
+        yield* flushTrace;
       });
 
+      let readFailed = false;
       yield* input.stream({ method: "POST", path: input.path, headers, upload: input.stdin }).pipe(
         mapStreamFailures((cause) => mapBuildTransportError(input.options, redactor, cause)),
         Stream.runForEach(consume),
+        // Output read before the connection broke still arrives, unless its receiver already failed.
+        Effect.tapError(() => {
+          if (state.sinkFailed) return Effect.void;
+          readFailed = true;
+          return finish;
+        }),
         Effect.flatMap((): Effect.Effect<void, ProviderInternalError> => finish),
         mapFailures(
           (cause): BuildRequestError =>
-            state.sinkFailed || state.error === undefined
+            state.error === undefined || (state.sinkFailed && !readFailed)
               ? cause
               : artifactBuildFailure(input, redactor, state.error),
         ),
@@ -335,7 +365,7 @@ export const requestContainerBuild = (
           }
           return Effect.forEach(response.body.split("\n"), (line) => handleBuildLine(line, input, state), {
             discard: true,
-          });
+          }).pipe(Effect.andThen(flushTrace));
         }),
       );
     }

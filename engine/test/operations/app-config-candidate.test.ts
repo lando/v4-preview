@@ -88,6 +88,7 @@ beforeEach(async () => {
       entryPath: undefined,
       bunSourceEntryPath: "unused",
     }),
+    locateContainerHelper: () => Effect.die("Unused container helper"),
     resolveContainerHelper: () => Effect.die("Unused container helper"),
   });
 });

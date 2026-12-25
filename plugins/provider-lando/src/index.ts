@@ -55,7 +55,7 @@ import {
   type StateStoreError,
 } from "@lando/sdk/errors";
 import type { LogFileAccess } from "@lando/sdk/log-follow";
-import { type PluginStateStore, definePlugin } from "@lando/sdk/plugins";
+import { type HostTeardownResult, type PluginStateStore, definePlugin } from "@lando/sdk/plugins";
 import type { RetryPolicy } from "@lando/sdk/probe";
 import {
   type AppPlanBase,
@@ -109,7 +109,12 @@ import { makePluginArtifactDownload, makePluginRuntimeState } from "./plugin-run
 import { type PodmanServiceRunner, makeSystemPodmanServiceRunner } from "./podman-service-runner.ts";
 import type { LinuxHostRelease } from "./prerequisite-provision.ts";
 import { makePrivateStorageMembers } from "./private-placement.ts";
-import { LANDO_CTX, LANDO_CTX_BASE, providerContextForEnv } from "./provider-context.ts";
+import {
+  LANDO_CTX,
+  LANDO_CTX_BASE,
+  managedSilentRemediation,
+  providerContextForEnv,
+} from "./provider-context.ts";
 import { providerStatus } from "./provider-status.ts";
 import { type RootlessProbes, makeSystemRootlessProbes } from "./rootless-preflight.ts";
 import type { ArtifactDownload } from "./runtime-bundle.ts";
@@ -445,6 +450,7 @@ export interface ProviderLayerOptions {
   readonly smokeRetryPolicy?: RetryPolicy;
   readonly eventService?: BringUpOptions["eventService"];
   readonly logFileAccess?: LogFileAccess;
+  readonly locateContainerHelper?: ResolveContainerHelper;
   readonly resolveContainerHelper?: ResolveContainerHelper;
   readonly runtimeLock?: <A, E>(body: Effect.Effect<A, E>) => Effect.Effect<A, E | StateStoreError>;
   /** Lando user-data root; file-mode bind copies live beneath it. */
@@ -458,7 +464,7 @@ export interface ProviderLayerOptions {
 
 interface RuntimeProviderServiceControls {
   readonly getRuntimeServiceStatus: Effect.Effect<RuntimeServiceStatus>;
-  readonly teardownRuntimeService: Effect.Effect<{ readonly terminated: boolean; readonly pid?: number }>;
+  readonly teardownRuntimeService: Effect.Effect<HostTeardownResult>;
 }
 
 type RuntimeProviderWithServiceControls = RuntimeProviderShape & RuntimeProviderServiceControls;
@@ -466,9 +472,25 @@ type RuntimeProviderWithContainerEvents = RuntimeProviderWithServiceControls & {
   readonly getContainerDiedEvents: ReturnType<typeof getContainerDiedEvents>;
 };
 
+const managedPodmanBin = ({
+  runtimeBinDir,
+  platform,
+}: Pick<ProviderLayerOptions, "runtimeBinDir" | "platform">): string =>
+  runtimeBinDir === undefined ? "podman" : managedRuntimePodmanArgv0(runtimeBinDir, platform);
+
 export const makeRuntimeProvider = Effect.fnUntraced(function* (options: ProviderLayerOptions) {
   const ctx = yield* runtimeDiagnosticContext({
     ...LANDO_CTX_BASE,
+    // A given socket belongs to a Podman the user runs, which gets the general advice.
+    ...(options.socketPath === undefined
+      ? {
+          silentRemediation: managedSilentRemediation({
+            platform: options.platform,
+            podmanBin: managedPodmanBin(options),
+            machineName: MANAGED_MACHINE_NAME,
+          }),
+        }
+      : {}),
     env: { ...(options.env ?? process.env) },
   });
   return yield* makeRuntimeProviderWithContext(options, ctx);
@@ -505,8 +527,7 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
   const shouldManageRuntime = externalSocketPath === undefined && managedSocketPath !== undefined;
   const ensureSocketPath = shouldManageRuntime ? managedSocketPath : undefined;
   const arch = options.arch ?? process.arch;
-  const podmanBin =
-    runtimeBinDir === undefined ? "podman" : managedRuntimePodmanArgv0(runtimeBinDir, platform);
+  const podmanBin = managedPodmanBin(options);
   const serviceRunner =
     options.podmanService ??
     makeSystemPodmanServiceRunner(
@@ -698,6 +719,9 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
       env: effectiveEnv,
       ...(options.eventService === undefined ? {} : { eventService: options.eventService }),
       ...(options.logFileAccess === undefined ? {} : { logFileAccess: options.logFileAccess }),
+      ...(options.locateContainerHelper === undefined
+        ? {}
+        : { locateContainerHelper: options.locateContainerHelper }),
       ...(options.resolveContainerHelper === undefined
         ? {}
         : { resolveContainerHelper: options.resolveContainerHelper }),
@@ -899,6 +923,24 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
           ),
         ),
         ...assembled.operations,
+        bringDown: (target, bringDownOptions) =>
+          assembled.operations
+            .bringDown(target, bringDownOptions)
+            .pipe(
+              Effect.tap((outcome) =>
+                outcome.kind === "removed"
+                  ? windowsPublished.forgetRemovedServices(String(target.app), outcome.containers)
+                  : Effect.void,
+              ),
+            ),
+        bringDownObserved: (observed, containers) =>
+          assembled.operations
+            .bringDownObserved(observed, containers)
+            .pipe(
+              Effect.tap((outcome) =>
+                windowsPublished.forgetRemovedServices(String(observed.app), [outcome]),
+              ),
+            ),
         quiesceForFileSync: (target) =>
           windowsPublished.withGlobalPublishedLifecycle(
             String(target.app),
@@ -1043,8 +1085,15 @@ export const plugin = definePlugin({
         readAppliedPlanStrict: (ctx, appId) => loadAppliedPlanStrict(ctx.stateStore, appId),
         pruneAppliedPlan: (ctx, target) => pruneAppliedPlan(ctx.stateStore, target),
         make: Effect.fn("RuntimeProvider.make")(function* (ctx) {
-          const { paths, platform, env, resolveContainerHelper, sanitizeAppliedPlan, eventService } =
-            yield* providerHostInputs;
+          const {
+            paths,
+            platform,
+            env,
+            locateContainerHelper,
+            resolveContainerHelper,
+            sanitizeAppliedPlan,
+            eventService,
+          } = yield* providerHostInputs;
           const downloader = yield* Downloader;
           const runtimeState = yield* makePluginRuntimeState(ctx);
           const settings = yield* RuntimeNetworkSettings;
@@ -1070,6 +1119,7 @@ export const plugin = definePlugin({
             artifactDownload: makePluginArtifactDownload(downloader),
             ...(eventService === undefined ? {} : { eventService }),
             nftCacheDir: paths.toolDownloadsDir("nft"),
+            locateContainerHelper,
             resolveContainerHelper,
             sanitizeAppliedPlan,
             ...network,

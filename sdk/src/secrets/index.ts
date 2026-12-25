@@ -36,6 +36,7 @@ export {
   nameSegments,
 } from "./secret-names.ts";
 export { redactProseField } from "./secret-prose.ts";
+export type { RedactedPrefix } from "./secret-readings.ts";
 export { findOpenSecretConstruct, maskOpenSecretConstruct } from "./secret-scanner.ts";
 export { encodeUriComponent } from "./uri-component.ts";
 export {

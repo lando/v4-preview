@@ -79,6 +79,7 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
       database: "postgres:16",
       worker: "true",
       scheduler: "true",
+      redis: "true",
     },
     expectedServices: [
       { name: "appserver", type: "php:8.3" },
@@ -95,7 +96,6 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
     expectedServices: [
       { name: "appserver", type: "php:8.3" },
       { name: "database", type: "postgres:16" },
-      { name: "cache", type: "redis" },
     ],
     expectedTooling: ["console", "create-project"],
   },

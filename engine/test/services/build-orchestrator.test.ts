@@ -64,6 +64,7 @@ import {
 // Each layer build gets its own in-memory store, so one test never observes another test's build results.
 const stateStoreLayer = Layer.suspend(() => Layer.succeed(StateStore, makeTestStateStore().service));
 
+import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 import { withArtifactOutcomes } from "../../src/services/build-artifact-outcomes.ts";
 import {
@@ -1936,9 +1937,9 @@ describe("BuildOrchestratorLayer.layer", () => {
       RedactionService.of({
         ...makeRedactionService(),
         payloadValues: (options) =>
-          Effect.succeed(() => ({ substring: [options?.sourceEnv?.BUN_AUTH_TOKEN ?? ""], wholeToken: [] })),
+          Effect.succeed(() => ({ substring: [options?.hostEnv?.BUN_AUTH_TOKEN ?? ""], wholeToken: [] })),
         forProfile: (_profile, options) =>
-          Effect.succeed(createRedactor("secrets", { values: [options?.sourceEnv?.BUN_AUTH_TOKEN ?? ""] })),
+          Effect.succeed(createRedactor("secrets", { values: [options?.hostEnv?.BUN_AUTH_TOKEN ?? ""] })),
       } satisfies Context.Service.Shape<typeof RedactionService>),
     );
 
@@ -2656,7 +2657,7 @@ describe("BuildOrchestratorLayer.layer", () => {
   test("skips an identical warm scratch redirect artifact build", async () => {
     await withTempUserRoots(async () => {
       const calls: string[] = [];
-      const context = await mkdtemp(join(tmpdir(), "lando-build-orchestrator-context-"));
+      const context = makeProcessTestDir("lando-build-orchestrator-context-");
       await writeFile(join(context, "Dockerfile"), "FROM alpine\n");
       const planWithRedirect: AppPlan = makeAppPlanFixture({
         ...plan,
@@ -2723,7 +2724,7 @@ describe("BuildOrchestratorLayer.layer", () => {
   test("rebuilds when redirect build inputs change and retries cached failures", async () => {
     await withTempUserRoots(async () => {
       const calls: string[] = [];
-      const context = await mkdtemp(join(tmpdir(), "lando-build-orchestrator-context-"));
+      const context = makeProcessTestDir("lando-build-orchestrator-context-");
       await writeFile(join(context, "Dockerfile"), "FROM alpine\n");
       const planWithRedirect = (commandPath: string): AppPlan =>
         makeAppPlanFixture({

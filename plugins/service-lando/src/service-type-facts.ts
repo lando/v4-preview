@@ -42,6 +42,7 @@ import {
 import { APP_MOUNT_TARGET as TOMCAT_APP_MOUNT, TOMCAT_LISTENER } from "./services/tomcat.ts";
 import { VALKEY_LISTENER } from "./services/valkey.ts";
 import { VARNISH_LISTENER } from "./services/varnish.ts";
+import { XHGUI_LISTENER } from "./services/xhgui.ts";
 
 /**
  * Frozen registry of listener contracts. Family keys are the default variant;
@@ -87,6 +88,7 @@ export const listenerContracts = (): Readonly<Record<string, ListenerContract>> 
   tomcat: TOMCAT_LISTENER,
   valkey: VALKEY_LISTENER,
   varnish: VARNISH_LISTENER,
+  xhgui: XHGUI_LISTENER,
 });
 
 export type ServiceTypeFacts = {
@@ -152,6 +154,7 @@ export const buildServiceTypeFacts = (
     tomcat: { ...http(TOMCAT_LISTENER), appMountTarget: TOMCAT_APP_MOUNT },
     valkey: { listener: VALKEY_LISTENER },
     varnish: http(VARNISH_LISTENER),
+    xhgui: http(XHGUI_LISTENER),
   };
   const versions = new Map<string, Set<string>>();
   for (const [id, type] of types) {

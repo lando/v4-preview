@@ -11,6 +11,10 @@ export type ProviderErrorContext = {
   readonly remediation: string;
   /** Replaces `remediation` when a request cannot connect to the engine, e.g. to name the command that starts it. */
   readonly unreachableRemediation?: string;
+  /** Replaces the advice to restart the engine when it stopped answering, for an engine the user never started. */
+  readonly silentRemediation?: string;
+  /** Used instead when the engine is there but its socket refuses this user. */
+  readonly socketAccessRemediation?: string;
   /** Explicit host env snapshot for heuristic secret collection. Never read process.env here. */
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly redactor?: Redactor;

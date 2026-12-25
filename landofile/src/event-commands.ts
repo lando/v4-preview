@@ -135,6 +135,8 @@ export const EVENT_COMMAND_APPROVAL: Readonly<Record<string, CommandApproval>> =
   "db:snapshots:prune": { flags: ["from-app", "from-path"] },
   "github-actions:list": "never",
   "github-actions:plan": "never",
+  "profile:list": "never",
+  "profile:show": "never",
   "schedule:list": "never",
   "schedule:run": "never",
 };

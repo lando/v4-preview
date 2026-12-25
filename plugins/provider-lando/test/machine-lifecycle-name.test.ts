@@ -17,6 +17,11 @@ describe("native lifecycle acceptance machine names", () => {
     expect(makeLifecycleMachineName("system")).toStartWith("lando-lifecycle-system-");
   });
 
+  test("names fit Podman's 30-character limit", () => {
+    for (const kind of ["managed", "system"] as const)
+      expect(makeLifecycleMachineName(kind).length).toBeLessThanOrEqual(30);
+  });
+
   test("the machine runner targets the generated name for the lifecycle", async () => {
     const machineName = makeLifecycleMachineName("managed");
     const calls: string[][] = [];

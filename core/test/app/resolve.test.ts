@@ -526,17 +526,25 @@ describe("resolveApp", () => {
     expect(exit._tag).toBe("Failure");
   });
 
-  test("a decoded Landofile selector rejects the reserved global app id", async () => {
+  test.each([
+    ["global", "global Lando app"],
+    ["scratch-shop-a1b2c3", "used by scratch apps"],
+  ])("a decoded Landofile selector rejects the reserved app id %s", async (name, reason) => {
     await withTempApp(async (dir) => {
       const error = await Effect.runPromise(
-        resolveApp({ landofile: { name: "global" }, root: AbsolutePath.make(dir) }).pipe(
+        resolveApp({ landofile: { name }, root: AbsolutePath.make(dir) }).pipe(
           Effect.scoped,
           Effect.provide(appLayer()),
           Effect.flip,
         ),
       );
 
-      expect(error).toMatchObject({ _tag: "AppResolveError", reason: "not-found", detail: "reserved-id" });
+      expect(error).toMatchObject({
+        _tag: "AppResolveError",
+        reason: "not-found",
+        detail: "reserved-id",
+        message: expect.stringContaining(reason),
+      });
     });
   });
 
