@@ -43,6 +43,8 @@ export interface AppConfigWriteOptions {
   readonly key?: string;
   readonly path?: string;
   readonly value?: string;
+  /** The value was read from a file or stdin (`--value-file`); failures must not echo it. */
+  readonly redactValue?: boolean;
   readonly type?: ValueType;
   readonly dryRun?: boolean;
   readonly cwd?: string;
@@ -54,7 +56,7 @@ const missingKey = (verb: string) =>
     message: `\`app config ${verb}\` requires a <key.path>${verb === "set" ? " and a <value>" : ""}.`,
     file: "",
     issues: [validationIssue([], "Missing key path or value.")],
-    remediation: `Usage: \`lando app config ${verb} <key.path>${verb === "set" ? " <value>" : ""}\`.`,
+    remediation: `Usage: \`lando app config ${verb} <key.path>${verb === "set" ? " <value>` or `lando app config set <key.path> --value-file <path>" : ""}\`.`,
   });
 
 type AppConfigVerb = "set" | "unset" | "edit";
@@ -155,6 +157,7 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
         key,
         raw,
         type,
+        options.redactValue === true,
       );
       return yield* runSetVerb({
         ...appConfigDocument(root, store.file, attempt, "set", key),
@@ -163,6 +166,7 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
         key,
         raw,
         type,
+        redactValue: options.redactValue === true,
         dryRun,
       });
     }),

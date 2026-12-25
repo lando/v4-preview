@@ -444,7 +444,7 @@ expect(JSON.parse(ambiguous.stdout).error.issues).toMatchObject([{ path: ["jobs"
     </Step>
   </Scenario>
 
-`set` works out the value type for you. It reads `true` and `false` as booleans wherever the key accepts one. It tries any other value as text first, then as a YAML document: a number, null, or a flow collection such as `[a, b]` or `{key: value}`. It keeps the first reading the config schema accepts. Pass `--type` when a field accepts more than one type and you want a later reading, for example `--type=number` to store `8080` as a number in a field that also accepts text, `--type=string` to store the word `true` there, or `--type yaml` to store a list in a field that also accepts text.
+`set` works out the value type for you. It reads `true` and `false` as booleans wherever the key accepts one. It tries any other value as text first, then as a YAML document: a number, null, or a flow collection such as `[a, b]` or `{key: value}`. It keeps the first reading the config schema accepts. Pass `--type` when a field accepts more than one type and you want a later reading, for example `--type=number` to store `8080` as a number in a field that also accepts text, `--type=string` to store the word `true` there, or `--type yaml` to store a list in a field that also accepts text. For a long or multiline value, `--value-file <path>` reads the value from a file and `--value-file -` reads it from stdin, with the same `--type` reading and refusals as an argument; pass either the argument or `--value-file`, not both.
 
 When no reading of the value fits, the error reports the one that got past the type check, so `lando config set router.httpPort 99999999` fails with `Expected a value between 1 and 65535`, and its remediation names what the key takes: an integer from 1 to 65535. Each issue in `--format=json` carries `kind`: `type` when the value is the wrong kind of value, `value` when the kind fits but a limit or allowed value rejects it, and `unexpected` or `missing` for a key that shouldn't or must be there.
 
@@ -549,6 +549,27 @@ try {
     <Step name="remove-text-value">
       <Cleanup />
       <Run command="lando config unset defaultFileSyncEngine" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="value-file" render={false} reason="--value-file reads the value from a file, and a boolean key stores false as a boolean">
+    <Step name="set-from-file">
+      <Run runtime="library" displayCode="lando config set telemetry.enabled --value-file flag.txt --format=json" code={`const { join } = yield* Effect.promise(() => import("node:path"));
+yield* Effect.promise(() => Bun.write(join(context.testDir, "flag.txt"), "false\n"));
+const set = yield* context.runCli("lando config set telemetry.enabled --value-file flag.txt --format=json");
+expect(set.exitCode, set.stdout + set.stderr).toBe(0);
+expect(JSON.parse(set.stdout).result.value).toBe(false);
+const both = yield* context.runCli("lando config set telemetry.enabled true --value-file flag.txt --format=json");
+expect(both.exitCode).toBe(2);
+const neither = yield* context.runCli("lando config set telemetry.enabled --format=json");
+expect(neither.exitCode).toBe(2);
+const missing = yield* context.runCli("lando config set telemetry.enabled --value-file absent.txt --format=json");
+expect(missing.exitCode).toBe(2);
+expect(JSON.parse(missing.stdout).error).toMatchObject({ _tag: "CommandInputValidationError", field: "value-file", reason: "missing" });
+const read = yield* context.runCli("lando config get telemetry.enabled --format=json");
+expect(JSON.parse(read.stdout).result.value).toBe(false);
+const unset = yield* context.runCli("lando config unset telemetry.enabled --format=json");
+expect(unset.exitCode, unset.stdout + unset.stderr).toBe(0);`} />
     </Step>
   </Scenario>
 

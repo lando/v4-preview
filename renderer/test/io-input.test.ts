@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { createBufferedRendererIO, createStdioRendererIO } from "@lando/renderer/io";
+import { createBufferedRendererIO, createStdioRendererIO, isHostStdinStream } from "@lando/renderer/io";
 
 const makeStdin = (initiallyPaused: boolean, initiallyRaw: boolean) => {
   let paused = initiallyPaused;
@@ -54,6 +54,17 @@ describe("createBufferedRendererIO — input seam", () => {
   test("terminalRows is readable and configurable", () => {
     const io = createBufferedRendererIO({ terminalRows: 24 });
     expect(io.terminalRows).toBe(24);
+  });
+});
+
+describe("createStdioRendererIO — host stdin stream", () => {
+  test("the host stream is one cached, marked stream per IO", () => {
+    const io = createStdioRendererIO();
+    expect(io.stdin).toBeDefined();
+    expect(io.stdin).toBe(io.stdin);
+    expect(isHostStdinStream(io.stdin)).toBe(true);
+    expect(isHostStdinStream(new ReadableStream<Uint8Array>())).toBe(false);
+    expect(isHostStdinStream(undefined)).toBe(false);
   });
 });
 
