@@ -1,16 +1,9 @@
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { Effect, Result } from "effect";
 import { mapFailures } from "../command-result/failure.ts";
-import {
-  AbsolutePath,
-  AppId,
-  type CurrentExecutableAppPlan,
-  ServiceName,
-  landoNetworkingPlan,
-} from "../schema/index.ts";
+import { AppId, type CurrentExecutableAppPlan, ServiceName, landoNetworkingPlan } from "../schema/index.ts";
 import type { RuntimeProviderShape } from "../services/index.ts";
 import { type ContractFailure, contractFailure, makeTestServicePlan, mapProviderFailure } from "./_shared.ts";
+import { removingContractFixture } from "./provider-contract-cleanup.ts";
 
 export const checkProviderStartupDns = Effect.fnUntraced(function* (
   provider: RuntimeProviderShape,
@@ -36,9 +29,9 @@ export const checkProviderStartupDns = Effect.fnUntraced(function* (
     id: AppId.make(slug),
     name: slug,
     slug,
-    root: AbsolutePath.make(join(tmpdir(), slug)),
     networking: landoNetworkingPlan({
       slug,
+      identity: fixture.identity,
       serviceNames: [service],
       sharedCrossAppNetwork: provider.capabilities.sharedCrossAppNetwork,
     }),
@@ -92,11 +85,5 @@ export const checkProviderStartupDns = Effect.fnUntraced(function* (
       yield* checkExit(observed.success.exitCode);
     }
     return yield* Effect.fail(contractFailure("apply succeeds for the startup DNS fixture", applied.failure));
-  }).pipe(
-    Effect.onExit(() =>
-      provider
-        .bringDown({ app: plan.id, plan }, { containers: "remove", volumes: true })
-        .pipe(mapFailures(mapProviderFailure("destroy cleans up the startup DNS fixture")), Effect.asVoid),
-    ),
-  );
+  }).pipe(removingContractFixture(provider, plan));
 });

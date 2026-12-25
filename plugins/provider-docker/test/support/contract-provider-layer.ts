@@ -1,5 +1,3 @@
-import { tmpdir } from "node:os";
-import path from "node:path";
 import {
   fixtureHelperOptionsFor,
   resolveBuiltContainerHelperForTest,
@@ -11,12 +9,13 @@ import { layer as providerLayer } from "@lando/provider-docker";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
+import { makeProcessTestDir } from "../../../../scripts/test-preload-teardown.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
 
 export const testPluginState = () =>
   makePluginStateStore(
     makeTestStateStore().service,
-    AbsolutePath.make(path.join(tmpdir(), `docker-contract-${crypto.randomUUID()}`)),
+    AbsolutePath.make(makeProcessTestDir("docker-contract-")),
     ownerOnlyFileAccess,
   );
 export const makeProviderLayer = (options: NonNullable<Parameters<typeof providerLayer>[0]> = {}) =>

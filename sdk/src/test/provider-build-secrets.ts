@@ -10,7 +10,7 @@ import {
   type ServicePlan,
 } from "../schema/index.ts";
 import type { RuntimeProviderShape } from "../services/index.ts";
-import { TEST_APP_ID, TEST_SERVICE_NAME, makeTestServicePlan, requireContract, utf8 } from "./_shared.ts";
+import { TEST_SERVICE_NAME, makeTestServicePlan, requireContract, utf8 } from "./_shared.ts";
 import { providerContractStep } from "./provider-contract-step.ts";
 
 const SECRET: BuildSecretPlan = {
@@ -38,11 +38,11 @@ export const checkBuildSecrets = Effect.fnUntraced(function* (provider: RuntimeP
     const { id, uid, gid, mode } = SECRET;
     return Effect.scoped(
       provider.buildArtifact({
-        app: TEST_APP_ID,
+        app: plan.id,
         service: TEST_SERVICE_NAME,
         plan: { ...plan, services: { [TEST_SERVICE_NAME]: service } },
-        buildKey: `contract-build-secret-${label}`,
-        ref: `lando-contract-build-secret-${label}:latest`,
+        buildKey: `lando-${plan.id}-build-secret-${label}`,
+        ref: `lando-${plan.id}-build-secret-${label}:latest`,
         labels: {},
         secrets: [{ id, uid, gid, mode, content: Redacted.make(utf8(value)) }],
       }),
