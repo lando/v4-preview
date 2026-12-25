@@ -9,7 +9,7 @@ type Operation = PreviewAppResult["operation"];
 
 /** Completes "keeps running, unless ...". */
 const FACTS = {
-  "image-build": "the image that Lando has to build or pull first is different",
+  "image-build": "the new image is different",
   "host-proxy": "its connection to Lando on this machine changes",
   "agent-forwarding": "its SSH or GPG agent connection changes",
   "route-urls": "the app's public URLs change",
@@ -65,7 +65,7 @@ const serviceRow = (entry: PreviewedService, operation: Operation): UiRow => {
         value: `${settledAction(entry.otherwise, operation)}, unless ${entry.open.map((fact) => FACTS[fact]).join(", or ")}`,
       };
     case "unknown":
-      return { label, tone: "info", value: "unknown, because Lando could not read its container" };
+      return { label, tone: "info", value: "unknown; the notes say why" };
     default:
       return entry satisfies never;
   }
@@ -128,7 +128,7 @@ const buildPreviewSummary = (result: PreviewAppResult): UiDocument => ({
     ...(result.secrets.length === 0 ? [] : [uiSection("Secrets", [uiRows(result.secrets.map(secretRow))])]),
     ...(result.notes.length === 0
       ? []
-      : [uiSection("Not known yet", [uiList(result.notes.map(({ message }) => message))])]),
+      : [uiSection("Notes", [uiList(result.notes.map(({ message }) => message))])]),
   ],
 });
 

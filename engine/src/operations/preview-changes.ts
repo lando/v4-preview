@@ -383,7 +383,14 @@ const previewTarget = Effect.fnUntraced(function* (options: PreviewAppOptions, t
               "The container runtime is not running, and the preview does not start it. Lando did not read any container or image.",
           },
         ]
-      : []),
+      : previews === undefined
+        ? [
+            {
+              code: "provider-cannot-preview" as const,
+              message: `The ${plan.provider} provider cannot tell what a command would do to its containers.`,
+            },
+          ]
+        : []),
     ...(pending === null
       ? []
       : [

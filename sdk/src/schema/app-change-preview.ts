@@ -22,47 +22,46 @@ export const ServiceChangeFact = Schema.Literals([
 ]);
 export type ServiceChangeFact = typeof ServiceChangeFact.Type;
 
-const service = Schema.String.annotate({ description: "Service the entry is about." });
+const service = Schema.String.annotate({ description: "Service name." });
 
 export const PreviewedService = Schema.Union([
   Schema.Struct({
     service,
     action: Schema.Literals(["keep", "start", "create", "idle"]).annotate({
       description:
-        "`keep` leaves the container running, `start` starts the existing container, `create` makes a new one, and `idle` is a one-shot job that does not run.",
+        "`start` uses the existing container, `create` makes one, and `idle` is a one-shot job that does not run.",
     }),
   }),
   Schema.Struct({
     service,
-    action: Schema.Literal("replace").annotate({ description: "Lando replaces the container." }),
+    action: Schema.Literal("replace").annotate({ description: "Lando makes a new container." }),
     reason: Schema.Union([ServiceReplacementReason, Schema.Literal("file-sync")]).annotate({
-      description:
-        "Why Lando replaces the container. `file-sync` means the app's accelerated file sync changed; the other values are the ones a start reports.",
+      description: "Why. `file-sync`: the app's accelerated file sync changed.",
     }),
     changedSettings: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
       description:
-        "Names of the settings that changed since the last start, such as `environment.API_URL`, never their values. Absent when Lando has no record of that start or finds no named difference.",
+        "Names of the settings that changed, such as `environment.API_URL`, when Lando knows them.",
     }),
   }),
   Schema.Struct({
     service,
     action: Schema.Literal("undecided").annotate({
-      description: "Lando cannot know yet whether it replaces the container.",
+      description: "Lando does not know yet.",
     }),
     otherwise: Schema.Literals(["keep", "start", "idle"]).annotate({
-      description: "What happens when every open fact turns out to be unchanged.",
+      description: "What happens if nothing in `open` changed.",
     }),
     open: Schema.NonEmptyArray(ServiceChangeFact).annotate({
-      description: "What Lando finds out only during the real command.",
+      description: "What only the real command finds out.",
     }),
   }),
   Schema.Struct({
     service,
     action: Schema.Literal("unknown").annotate({
-      description: "The containers could not be read, so Lando cannot say what happens.",
+      description: "A note says why.",
     }),
   }),
-]).annotate({ description: "What the command would do to one planned service." });
+]);
 export type PreviewedService = typeof PreviewedService.Type;
 
 export const PreviewedSecret = Schema.Struct({
@@ -88,34 +87,36 @@ export const PreviewedSecret = Schema.Struct({
   remediation: Schema.optionalKey(Schema.String).annotate({
     description: "How to provide a missing secret.",
   }),
-}).annotate({ description: "One secret the command needs, by name." });
+}).annotate({
+  description: "`status` of the secret `name`: `available`, `missing`, or `unchecked`.",
+});
 export type PreviewedSecret = typeof PreviewedSecret.Type;
 
 export const PreviewNote = Schema.Struct({
   code: Schema.Literals([
     "runtime-not-observed",
+    "provider-cannot-preview",
     "events-not-run",
     "data-version-unchecked",
     "unfinished-start",
     "certificate-renewal",
     "secret-file-can-appear",
   ]).annotate({ description: "Stable code for the note." }),
-  message: Schema.String.annotate({ description: "What the preview cannot tell." }),
-}).annotate({ description: "Something this preview leaves open." });
+  message: Schema.String.annotate({ description: "The note in plain words." }),
+}).annotate({ description: "A stable `code` and a `message`." });
 export type PreviewNote = typeof PreviewNote.Type;
 
 export const PreviewAppResult = Schema.Struct({
-  dryRun: Schema.Literal(true).annotate({ description: "Always true: the command changed nothing." }),
+  dryRun: Schema.Literal(true).annotate({ description: "Nothing was changed." }),
   app: Schema.String.annotate({ description: "Name of the app." }),
   operation: Schema.Literals(["start", "restart", "rebuild"]).annotate({
     description: "The command this previews.",
   }),
   runtime: Schema.Literals(["running", "idle", "unavailable"]).annotate({
-    description:
-      "State of the container runtime. Unless it is `running`, Lando read no container and did not start the runtime.",
+    description: "Container runtime. Lando reads containers only when it is `running`.",
   }),
   services: Schema.Array(PreviewedService).annotate({
-    description: "Each planned service the command covers.",
+    description: "What the command would do to each service it covers.",
   }),
   imageBuilds: Schema.Array(Schema.String).annotate({
     description: "Services whose image Lando would build first.",
@@ -131,16 +132,18 @@ export const PreviewAppResult = Schema.Struct({
       }),
     }),
   ).annotate({
-    description: "Containers the command would remove because the app no longer has their service or name.",
+    description:
+      "Containers the command would remove, by `service`: the app dropped the service or changed its name.",
   }),
   volumesLeftUnused: Schema.Array(Schema.String).annotate({
-    description:
-      "Data volumes that the last start used and no service would use after the command. Lando keeps their data.",
+    description: "Data volumes left without a service. Lando keeps their data.",
   }),
   secrets: Schema.Array(PreviewedSecret).annotate({
-    description: "Secrets the command needs, by name and never by value.",
+    description: "Secrets the command needs, by name only.",
     [SchemaNotCredentialAnnotationId]: true,
   }),
-  notes: Schema.Array(PreviewNote).annotate({ description: "What the preview cannot tell." }),
+  notes: Schema.Array(PreviewNote).annotate({
+    description: "What else happens or stays open.",
+  }),
 }).annotate({ description: "What start, restart, or rebuild would change; nothing was changed." });
 export type PreviewAppResult = typeof PreviewAppResult.Type;

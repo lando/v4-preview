@@ -103,6 +103,7 @@ const makeWorld = (
     readonly applied?: AppPlan;
     readonly secretStore?: SecretStoreShape;
     readonly provider?: Partial<RuntimeProviderShape>;
+    readonly canPreview?: false;
     readonly layer?: Layer.Layer<CertificateAuthorityResolver | PathsService>;
     readonly records?: Pick<
       NonNullable<Parameters<typeof makeHarness>[0]>,
@@ -144,6 +145,23 @@ const makeWorld = (
       else if (container.status === "running") container.status = "exited";
     }
   };
+  const previewApply: NonNullable<RuntimeProviderShape["previewApply"]> = (
+    previewed,
+    { reconcile, ...rest },
+  ) =>
+    previewBringUp(
+      previewed,
+      {
+        ...fixtureHelperOptions,
+        api,
+        ctx,
+        reconcile,
+        platform: "linux",
+        probeBind: () => Effect.succeed({ kind: "success" }),
+        applied: Effect.succeed(applied),
+      },
+      rest,
+    );
   const store = options.secretStore;
   const harness = makeHarness({
     plannedApp: planned,
@@ -177,20 +195,7 @@ const makeWorld = (
             action: containers === "stop" ? ("stopped" as const) : ("removed" as const),
           };
         }),
-      previewApply: (previewed, { reconcile, ...rest }) =>
-        previewBringUp(
-          previewed,
-          {
-            ...fixtureHelperOptions,
-            api,
-            ctx,
-            reconcile,
-            platform: "linux",
-            probeBind: () => Effect.succeed({ kind: "success" }),
-            applied: Effect.succeed(applied),
-          },
-          rest,
-        ),
+      ...(options.canPreview === false ? {} : { previewApply }),
       ...options.provider,
     },
   });
@@ -613,6 +618,13 @@ test("a due certificate replaces its container and is noted, even while the imag
   const previewed = Result.getOrThrow(await world.preview({ operation: "start" }));
   expect<unknown>(previewed.services).toEqual([{ service: "web", action: "replace", reason: "config" }]);
   expect(previewed.notes.map(({ code }) => code)).toEqual(["certificate-renewal"]);
+});
+
+test("a running provider without a preview says so instead of claiming nothing runs", async () => {
+  const world = makeWorld(appWith([web]), { canPreview: false });
+  const previewed = Result.getOrThrow(await world.preview({ operation: "start" }));
+  expect(previewed).toMatchObject({ runtime: "running", services: [{ service: "web", action: "unknown" }] });
+  expect(previewed.notes.map(({ code }) => code)).toEqual(["provider-cannot-preview"]);
 });
 
 test("the app's event steps are named once and not run", async () => {
