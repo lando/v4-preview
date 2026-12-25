@@ -1,5 +1,11 @@
+import {
+  inputLabel,
+  inputOptionRemedy,
+  inputTypeRemedy,
+  missingInputRemedy,
+  unknownInputRemedy,
+} from "@lando/landofile/input-remedy";
 import { CommandInputValidationError } from "@lando/sdk/errors";
-import { suggestionForUnknownKey } from "@lando/sdk/schema";
 
 /**
  * What a canonical command accepts from an event step, and the check of a step's input against it.
@@ -40,12 +46,11 @@ export const commandInputOptionError = (
   options: readonly string[] | undefined,
 ): CommandInputValidationError | undefined => {
   if (options === undefined || (typeof value === "string" && options.includes(value))) return undefined;
-  const suggestion = typeof value === "string" ? suggestionForUnknownKey(value, options) : undefined;
   return new CommandInputValidationError({
     ...input,
     reason: "option",
     message: `${input.target} does not accept that ${input.field}.`,
-    remediation: `${suggestion === undefined ? "" : `${suggestion} `}${input.field} takes one of: ${options.join(", ")}.`,
+    remediation: inputOptionRemedy(input.field, value, options),
   });
 };
 
@@ -53,8 +58,8 @@ const typeError = (input: InputField, expected: string): CommandInputValidationE
   new CommandInputValidationError({
     ...input,
     reason: "type",
-    message: `${input.kind === "arg" ? "argument" : "flag"} ${input.field} for ${input.target} must be ${expected}.`,
-    remediation: `Pass ${expected} for ${input.field}.`,
+    message: `${inputLabel(input.kind)} ${input.field} for ${input.target} must be ${expected}.`,
+    remediation: inputTypeRemedy(input.field, expected),
   });
 
 /** The kind of value a definition takes that `value` is not, or undefined when it fits. */
@@ -95,19 +100,13 @@ const valueError = (
   return undefined;
 };
 
-const unknownError = (input: InputField, names: ReadonlyArray<string>): CommandInputValidationError => {
-  const label = input.kind === "arg" ? "argument" : "flag";
-  return new CommandInputValidationError({
+const unknownError = (input: InputField, names: ReadonlyArray<string>): CommandInputValidationError =>
+  new CommandInputValidationError({
     ...input,
     reason: "unknown",
-    message: `Unknown ${label} ${input.field} for ${input.target}.`,
-    remediation:
-      suggestionForUnknownKey(input.field, names) ??
-      (names.length === 0
-        ? `Remove ${input.field}. ${input.target} takes no ${label}s.`
-        : `Remove ${input.field}, or use one of: ${names.join(", ")}.`),
+    message: `Unknown ${inputLabel(input.kind)} ${input.field} for ${input.target}.`,
+    remediation: unknownInputRemedy(input.target, input.kind, input.field, names),
   });
-};
 
 const recordErrors = (
   target: string,
@@ -133,8 +132,8 @@ const recordErrors = (
           new CommandInputValidationError({
             ...input,
             reason: "required",
-            message: `Missing required ${kind === "arg" ? "argument" : "flag"} ${field} for ${target}.`,
-            remediation: `Provide ${field}.`,
+            message: `Missing required ${inputLabel(kind)} ${field} for ${target}.`,
+            remediation: missingInputRemedy(field, definition.options),
           }),
         ]
       : [];

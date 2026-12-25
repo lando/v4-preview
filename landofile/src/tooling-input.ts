@@ -8,6 +8,13 @@ import type {
   ToolingInvocationInput,
 } from "@lando/sdk/schema";
 import { Result } from "effect";
+import {
+  inputLabel,
+  inputOptionRemedy,
+  inputTypeRemedy,
+  missingInputRemedy,
+  unknownInputRemedy,
+} from "./input-remedy.ts";
 import type { ToolingServiceRef } from "./tooling-normalize.ts";
 
 export interface ToolingInputSubject {
@@ -15,18 +22,95 @@ export interface ToolingInputSubject {
   readonly source?: { readonly path: string; readonly task: string };
 }
 
-export const toolingInputError = (
-  subject: ToolingInputSubject,
-  message: string,
-  field?: string,
-): ToolingInputError =>
+interface ToolingInputProblem {
+  readonly message: string;
+  readonly reason: NonNullable<ToolingInputError["reason"]>;
+  readonly kind: NonNullable<ToolingInputError["kind"]>;
+  /** Left out when the input has no name, or when its name could hold a value. */
+  readonly field?: string;
+  readonly remediation: string;
+}
+
+const toolingInputError = (subject: ToolingInputSubject, problem: ToolingInputProblem): ToolingInputError =>
   new ToolingInputError({
-    message,
+    ...problem,
     tool: subject.name,
-    ...(field === undefined ? {} : { field }),
     ...(subject.source === undefined ? {} : { source: subject.source }),
-    remediation: `Check the declared inputs for lando ${subject.name}.`,
   });
+
+/** Refuses a `yes` that is not true or false, as a named flag or as typed `--yes=<value>`. */
+export const consentTypeError = (subject: ToolingInputSubject): ToolingInputError =>
+  toolingInputError(subject, {
+    message: "Flag yes needs true or false.",
+    reason: "type",
+    kind: "flag",
+    field: "yes",
+    remediation: inputTypeRemedy("yes", "true or false"),
+  });
+
+const unknownInput = (
+  subject: ToolingInputSubject,
+  declaration: ToolingInputDeclaration,
+  kind: "flag" | "arg",
+  field: string,
+): ToolingInputError =>
+  toolingInputError(subject, {
+    message: `Unknown ${inputLabel(kind)} ${field}.`,
+    reason: "unknown",
+    kind,
+    field,
+    remediation: unknownInputRemedy(
+      `lando ${subject.name}`,
+      kind,
+      field,
+      (kind === "flag" ? declaration.flags : declaration.args).map(({ name }) => name),
+    ),
+  });
+
+const missingInput = (
+  subject: ToolingInputSubject,
+  kind: "flag" | "arg",
+  { name, choices }: Pick<NormalizedToolingFlag | NormalizedToolingArg, "name" | "choices">,
+): ToolingInputError =>
+  toolingInputError(subject, {
+    message: `Missing required ${inputLabel(kind)} ${name}.`,
+    reason: "required",
+    kind,
+    field: name,
+    remediation: missingInputRemedy(name, choices),
+  });
+
+const wrongType = (
+  subject: ToolingInputSubject,
+  kind: "flag" | "arg",
+  field: string,
+  expected: "true or false" | "a string",
+): ToolingInputError =>
+  toolingInputError(subject, {
+    message: `Invalid type for ${inputLabel(kind)} ${field}.`,
+    reason: "type",
+    kind,
+    field,
+    remediation: inputTypeRemedy(field, expected),
+  });
+
+const undeclaredChoice = (
+  subject: ToolingInputSubject,
+  kind: "flag" | "arg",
+  field: string,
+  value: string,
+  choices: ReadonlyArray<string>,
+): ToolingInputError =>
+  toolingInputError(subject, {
+    message: `${kind === "flag" ? "Flag" : "Argument"} ${field} must match a declared choice.`,
+    reason: "option",
+    kind,
+    field,
+    remediation: inputOptionRemedy(field, value, choices),
+  });
+
+const refusedRaw = (subject: ToolingInputSubject, message: string, remediation: string): ToolingInputError =>
+  toolingInputError(subject, { message, reason: "strict", kind: "raw", remediation });
 
 /**
  * Takes Lando's own `yes` off the named flags of a destructive target, which cannot declare one.
@@ -43,7 +127,7 @@ export const takeNamedConsent = (
   const { yes, ...declared } = flags;
   return typeof yes === "boolean"
     ? Result.succeed({ yes, flags: declared })
-    : Result.fail(toolingInputError(target, "Flag yes needs true or false.", "yes"));
+    : Result.fail(consentTypeError(target));
 };
 
 export const validateToolingInputRevision = (
@@ -73,7 +157,6 @@ const readRawInput = (
   { readonly flags: Readonly<Record<string, unknown>>; readonly args: Readonly<Record<string, unknown>> },
   ToolingInputError
 > => {
-  const fail = (message: string, field?: string) => Result.fail(toolingInputError(subject, message, field));
   const flags = new Map<string, unknown>();
   const positionals: string[] = [];
   let parsingFlags = true;
@@ -95,23 +178,65 @@ const readRawInput = (
     const flag = declaration.flags.find((candidate) =>
       long ? candidate.name === key : candidate.alias === key,
     );
-    if (flag === undefined) return fail("Unknown tooling flag.");
+    if (flag === undefined)
+      return Result.fail(
+        // Only a plain long name is safe to repeat: `-psecret` can hold a value.
+        long && /^[a-z][\w-]*$/iu.test(key)
+          ? unknownInput(subject, declaration, "flag", key)
+          : toolingInputError(subject, {
+              message: "Unknown tooling flag.",
+              reason: "unknown",
+              kind: "flag",
+              remediation: unknownInputRemedy(
+                `lando ${subject.name}`,
+                "flag",
+                undefined,
+                declaration.flags.map(({ name }) => name),
+              ),
+            }),
+      );
     if (flag.boolean) {
       const value = equals < 0 ? "true" : option.slice(equals + 1);
       if (value !== "true" && value !== "false")
-        return fail(`Boolean flag ${flag.name} needs true or false.`, flag.name);
+        return Result.fail(wrongType(subject, "flag", flag.name, "true or false"));
       flags.set(flag.name, value === "true");
       continue;
     }
     const value = equals >= 0 ? option.slice(equals + 1) : argv[index + 1];
     if (value === undefined || (equals < 0 && value.startsWith("-") && value !== "-"))
-      return fail(`Flag ${flag.name} needs a value.`, flag.name);
+      return Result.fail(
+        toolingInputError(subject, {
+          message: `Flag ${flag.name} needs a value.`,
+          reason: "type",
+          kind: "flag",
+          field: flag.name,
+          remediation:
+            flag.choices === undefined
+              ? inputTypeRemedy(flag.name, "a value")
+              : inputOptionRemedy(flag.name, undefined, flag.choices),
+        }),
+      );
     flags.set(flag.name, value);
     if (equals < 0) index++;
   }
   if (!declaration.acceptsArguments && positionals.length > 0)
-    return fail("Tooling command does not accept positional arguments.");
-  if (positionals.length > declaration.args.length) return fail("Too many positional arguments.");
+    return Result.fail(
+      refusedRaw(
+        subject,
+        "Tooling command does not accept positional arguments.",
+        `Remove the arguments. lando ${subject.name} takes none.`,
+      ),
+    );
+  if (positionals.length > declaration.args.length)
+    return Result.fail(
+      refusedRaw(
+        subject,
+        "Too many positional arguments.",
+        declaration.args.length === 0
+          ? `Remove the arguments. lando ${subject.name} takes none.`
+          : `Remove the extra arguments. lando ${subject.name} takes: ${declaration.args.map(({ name }) => name).join(", ")}.`,
+      ),
+    );
   return Result.succeed({
     flags: Object.fromEntries(flags),
     args: Object.fromEntries(
@@ -134,14 +259,19 @@ const readSuppliedInput = (
   declaration: ToolingInputDeclaration,
   invocation: ToolingInvocationInput,
 ): Result.Result<SuppliedToolingInput, ToolingInputError> => {
-  const fail = (message: string, field?: string) => Result.fail(toolingInputError(subject, message, field));
   const declared = declaration.flags.length + declaration.args.length > 0;
   let supplied: SuppliedToolingInput;
   switch (invocation._tag) {
     case "RawArgv": {
       if (!declared) {
         if (!declaration.acceptsArguments && invocation.argv.length > 0)
-          return fail("Tooling command does not accept arguments.");
+          return Result.fail(
+            refusedRaw(
+              subject,
+              "Tooling command does not accept arguments.",
+              `Remove the arguments. lando ${subject.name} takes none.`,
+            ),
+          );
         return Result.succeed({ flags: {}, args: {} });
       }
       const parsed = readRawInput(subject, declaration, invocation.argv);
@@ -150,16 +280,24 @@ const readSuppliedInput = (
       break;
     }
     case "NamedMaps":
-      if (
-        (invocation.passthroughArgv?.length ?? 0) > 0 &&
-        (declared || Object.keys(invocation.args).length > 0)
-      )
-        return fail("Named declared inputs cannot be mixed with a raw argument tail.");
-      if (
-        !declaration.acceptsArguments &&
-        (Object.keys(invocation.args).length > 0 || (invocation.passthroughArgv?.length ?? 0) > 0)
-      )
-        return fail("Tooling command does not accept positional arguments.");
+      if ((invocation.passthroughArgv?.length ?? 0) > 0) {
+        if (declared || Object.keys(invocation.args).length > 0)
+          return Result.fail(
+            refusedRaw(
+              subject,
+              "Named declared inputs cannot be mixed with a raw argument tail.",
+              "Remove the raw arguments, and pass each declared input by name.",
+            ),
+          );
+        if (!declaration.acceptsArguments)
+          return Result.fail(
+            refusedRaw(
+              subject,
+              "Tooling command does not accept positional arguments.",
+              `Remove the raw arguments. lando ${subject.name} takes none.`,
+            ),
+          );
+      }
       supplied = invocation;
       break;
     default:
@@ -168,11 +306,11 @@ const readSuppliedInput = (
   const unknownFlag = Object.keys(supplied.flags).find(
     (key) => !declaration.flags.some((flag) => flag.name === key),
   );
-  if (unknownFlag !== undefined) return fail(`Unknown flag ${unknownFlag}.`, unknownFlag);
+  if (unknownFlag !== undefined) return Result.fail(unknownInput(subject, declaration, "flag", unknownFlag));
   const unknownArg = Object.keys(supplied.args).find(
     (key) => !declaration.args.some((arg) => arg.name === key),
   );
-  if (unknownArg !== undefined) return fail(`Unknown argument ${unknownArg}.`, unknownArg);
+  if (unknownArg !== undefined) return Result.fail(unknownInput(subject, declaration, "arg", unknownArg));
   return Result.succeed(supplied);
 };
 
@@ -184,40 +322,37 @@ const bindSuppliedInput = (
   supplied: SuppliedToolingInput,
   answers: ToolingInputValues,
 ): Result.Result<ToolingInputValues, ToolingInputError> => {
-  const fail = (message: string, field?: string) => Result.fail(toolingInputError(subject, message, field));
   const flags = new Map<string, string | boolean>();
   const args = new Map<string, string>();
   for (const flag of declaration.flags) {
     const value = Object.hasOwn(supplied.flags, flag.name)
       ? supplied.flags[flag.name]
       : (ownValue(answers.flags, flag.name) ?? flag.default);
-    if (value === undefined) {
-      if (Object.hasOwn(supplied.flags, flag.name))
-        return fail(`Invalid type for flag ${flag.name}.`, flag.name);
-      if (flag.required) return fail(`Missing required flag ${flag.name}.`, flag.name);
+    if (value === undefined && !Object.hasOwn(supplied.flags, flag.name)) {
+      if (flag.required) return Result.fail(missingInput(subject, "flag", flag));
       continue;
     }
-    if (flag.boolean ? typeof value !== "boolean" : typeof value !== "string")
-      return fail(`Invalid type for flag ${flag.name}.`, flag.name);
-    if (typeof value !== "string" && typeof value !== "boolean")
-      return fail(`Invalid type for flag ${flag.name}.`, flag.name);
-    if (flag.choices !== undefined && (typeof value !== "string" || !flag.choices.includes(value)))
-      return fail(`Flag ${flag.name} must match a declared choice.`, flag.name);
+    if (flag.boolean) {
+      if (typeof value !== "boolean")
+        return Result.fail(wrongType(subject, "flag", flag.name, "true or false"));
+    } else {
+      if (typeof value !== "string") return Result.fail(wrongType(subject, "flag", flag.name, "a string"));
+      if (flag.choices !== undefined && !flag.choices.includes(value))
+        return Result.fail(undeclaredChoice(subject, "flag", flag.name, value, flag.choices));
+    }
     flags.set(flag.name, value);
   }
   for (const arg of declaration.args) {
     const value = Object.hasOwn(supplied.args, arg.name)
       ? supplied.args[arg.name]
       : (ownValue(answers.args, arg.name) ?? arg.default);
-    if (value === undefined) {
-      if (Object.hasOwn(supplied.args, arg.name))
-        return fail(`Invalid type for argument ${arg.name}.`, arg.name);
-      if (arg.required) return fail(`Missing required argument ${arg.name}.`, arg.name);
+    if (value === undefined && !Object.hasOwn(supplied.args, arg.name)) {
+      if (arg.required) return Result.fail(missingInput(subject, "arg", arg));
       continue;
     }
-    if (typeof value !== "string") return fail(`Invalid type for argument ${arg.name}.`, arg.name);
+    if (typeof value !== "string") return Result.fail(wrongType(subject, "arg", arg.name, "a string"));
     if (arg.choices !== undefined && !arg.choices.includes(value))
-      return fail(`Argument ${arg.name} must match a declared choice.`, arg.name);
+      return Result.fail(undeclaredChoice(subject, "arg", arg.name, value, arg.choices));
     args.set(arg.name, value);
   }
   return Result.succeed({ flags: Object.fromEntries(flags), args: Object.fromEntries(args) });
@@ -307,11 +442,16 @@ export const lowerToolingInput = (
     }
     if (omitted !== undefined)
       return Result.fail(
-        toolingInputError(
-          subject,
-          `Positional argument ${omitted} cannot be omitted before a later value.`,
-          omitted,
-        ),
+        toolingInputError(subject, {
+          message: `Positional argument ${omitted} cannot be omitted before a later value.`,
+          reason: "required",
+          kind: "arg",
+          field: omitted,
+          remediation: missingInputRemedy(
+            omitted,
+            declaration.args.find(({ name }) => name === omitted)?.choices,
+          ),
+        }),
       );
     positionals.push(value);
   }
@@ -334,11 +474,13 @@ export const resolveServiceRef = (
       return typeof value === "string" && value.length > 0 && !value.startsWith(":")
         ? Result.succeed(value)
         : Result.fail(
-            toolingInputError(
-              task ?? { name: ref.flag },
-              `Service flag ${ref.flag} needs a non-empty service name without a leading colon.`,
-              ref.flag,
-            ),
+            toolingInputError(task ?? { name: ref.flag }, {
+              message: `Service flag ${ref.flag} needs a non-empty service name without a leading colon.`,
+              reason: value === undefined ? "required" : "option",
+              kind: "flag",
+              field: ref.flag,
+              remediation: `Pass the name of a service in this app for ${ref.flag}.`,
+            }),
           );
     }
     default:

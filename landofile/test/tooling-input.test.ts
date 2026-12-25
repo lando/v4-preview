@@ -387,3 +387,67 @@ describe("service reference admission", () => {
     });
   });
 });
+
+const reportInput = (task: Parameters<typeof normalizeToolingTask>[1]) => {
+  const normalized = normalizeToolingTask("report", { service: "web", cmd: "true", ...task });
+  if (Result.isFailure(normalized)) throw normalized.failure;
+  return normalized.success;
+};
+const declaresBoth = {
+  flags: { level: { choices: ["short", "full"] }, force: { boolean: true }, name: {} },
+  args: { target: { required: true, choices: ["dev", "prod"] } },
+} as const;
+
+test.each([
+  {
+    argv: ["--level=verbose", "dev"],
+    says: { reason: "option", kind: "flag", field: "level", remediation: "level takes one of: short, full." },
+  },
+  {
+    argv: ["--level"],
+    says: { reason: "type", kind: "flag", field: "level", remediation: "level takes one of: short, full." },
+  },
+  {
+    argv: ["--name"],
+    says: { reason: "type", kind: "flag", field: "name", remediation: "Pass a value for name." },
+  },
+  {
+    argv: ["--force=canary", "dev"],
+    says: { reason: "type", kind: "flag", field: "force", remediation: "Pass true or false for force." },
+  },
+  {
+    argv: ["--levle=canary", "dev"],
+    says: { reason: "unknown", kind: "flag", field: "levle", remediation: 'Did you mean "level"?' },
+  },
+  {
+    argv: ["-pcanary", "dev"],
+    says: {
+      reason: "unknown",
+      kind: "flag",
+      remediation: "Remove the unknown flag, or use one of: level, force, name.",
+    },
+  },
+  {
+    argv: [],
+    says: {
+      reason: "required",
+      kind: "arg",
+      field: "target",
+      remediation: "Provide target. It takes one of: dev, prod.",
+    },
+  },
+  {
+    argv: ["dev", "canary"],
+    says: {
+      reason: "strict",
+      kind: "raw",
+      remediation: "Remove the extra arguments. lando report takes: target.",
+    },
+  },
+])("says what is wrong with lando report $argv and how to fix it", ({ argv, says }) => {
+  const task = reportInput(declaresBoth);
+  const bound = bindToolingInput(task, task.input, { _tag: "RawArgv", argv });
+  const failure = Result.isFailure(bound) ? bound.failure : undefined;
+  expect(failure).toMatchObject(says);
+  expect(JSON.stringify(failure)).not.toContain("canary");
+});

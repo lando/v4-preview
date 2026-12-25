@@ -122,26 +122,72 @@ const rows = [
   {
     reason: "missing-input",
     step: { command: "app:deploy", flags: { env: "prod" } },
-    says: "target",
+    at: "args.target",
+    says: "Provide target.",
     hidden: true,
   },
   {
     reason: "input-type",
     step: { command: "app:deploy", args: { target: "a" }, flags: { env: 3 } },
-    says: "env",
+    at: "flags.env",
+    says: "Pass a string for env.",
     hidden: true,
   },
   {
     reason: "input-option",
     step: { command: "app:deploy", args: { target: "a" }, flags: { env: "prd" } },
-    says: "env",
+    at: "flags.env",
+    says: "env takes one of: dev, prod.",
     hidden: true,
   },
   {
     reason: "raw-input",
     step: { command: "app:deploy", raw: ["extra"] },
+    at: "raw",
     says: "raw argument tail",
     hidden: true,
+  },
+  {
+    reason: "unknown-input",
+    step: { command: "app:deploy", flags: { target: "x" } },
+    at: "flags.target",
+    says: "Remove target, or use one of: env, force.",
+    hidden: true,
+  },
+  {
+    reason: "unknown-input",
+    step: { command: "app:deploy", args: { env: "dev" } },
+    at: "args.env",
+    says: "Remove env, or use one of: target.",
+    hidden: true,
+  },
+  {
+    reason: "unknown-input",
+    step: { command: "app:good", flags: { yes: true } },
+    at: "flags.yes",
+    says: "Remove yes. lando good takes no flags.",
+    hidden: true,
+  },
+  {
+    reason: "input-type",
+    step: { command: "app:deploy", args: { target: "a" }, flags: { force: "yes" } },
+    at: "flags.force",
+    says: "Pass true or false for force.",
+    hidden: true,
+  },
+  {
+    reason: "input-type",
+    step: { command: "app:wipe", flags: { yes: "yes" } },
+    at: "flags.yes",
+    says: "Pass true or false for yes.",
+    hidden: true,
+  },
+  {
+    reason: "input-type",
+    step: { command: "app:destroy", flags: { yes: "yes" } },
+    at: "flags.yes",
+    says: "Pass true or false for yes.",
+    hidden: false,
   },
   { reason: "needs-yes", step: { task: "wipe" }, says: "does not approve", hidden: false },
   { reason: "needs-yes", step: { task: "clean" }, says: "does not approve", hidden: false },
@@ -166,7 +212,7 @@ const withApp = async <A>(step: object, use: (root: string, landofile: object) =
         good: task,
         deploy: {
           ...task,
-          flags: { env: { choices: ["dev", "prod"] } },
+          flags: { env: { choices: ["dev", "prod"] }, force: { boolean: true } },
           args: { target: { required: true } },
         },
       },
@@ -262,11 +308,18 @@ const run = async (root: string, landofile: object) => {
 
 test.each(rows.map((row) => ({ ...row, label: JSON.stringify(row.step) })))(
   "lint and the run agree about ignoreError on $label",
-  async ({ reason, step, says, hidden }) => {
+  async ({ reason, step, says, hidden, ...row }) => {
     await withApp(step, async (root, landofile) => {
       const result = await run(root, landofile);
       expect(JSON.stringify(Result.isFailure(result) ? result.failure : result)).toContain(says);
-      expect(await lint(root)).toMatchObject([{ reason, severity: "error" }]);
+      const findings = await lint(root);
+      expect(findings).toMatchObject([{ reason, severity: "error" }]);
+      if (!("at" in row)) return;
+      expect(findings[0]?.path.slice(3).join(".")).toBe(row.at);
+      // Lint and the run give the same advice, once.
+      const failure = Result.isFailure(result) ? result.failure : undefined;
+      expect(failure).toMatchObject({ remediation: findings[0]?.suggestion });
+      expect(`${findings[0]?.message} ${findings[0]?.suggestion}`).toContain(says);
     });
     await withApp({ ...step, ignoreError: true }, async (root, landofile) => {
       const [finding, ...others] = await lint(root);

@@ -917,7 +917,7 @@ expect(JSON.parse(run.stdout).error.issues).toContainEqual(expect.objectContaini
     <Step name="lint-command-input">
       <UseFixture name="config-lint-command-input" />
       <Run command="lando app:config:lint" expectExit={1} />
-      <Verify command={`lando app:config:lint --jq '[.result.violations[] | [.reason, .line, .suggestion]]'`} expectExit={1} expect={{ stdout: "[[\"unknown-input\",17,\"Remove nope, or use one of: dry-run.\"],[\"missing-input\",15,\"Provide key.\"],[\"input-type\",20,\"Pass true or false for timestamps.\"],[\"raw-input\",22,\"Remove raw arguments.\"],[\"input-option\",25,\"Check the declared inputs for lando report.\"],[\"unknown-input\",30,\"Did you mean \\\"follow\\\"?\"]]\n" }} />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | [.reason, .line, .suggestion]]'`} expectExit={1} expect={{ stdout: "[[\"unknown-input\",17,\"Remove nope, or use one of: dry-run.\"],[\"missing-input\",15,\"Provide key.\"],[\"input-type\",20,\"Pass true or false for timestamps.\"],[\"raw-input\",22,\"Remove raw arguments.\"],[\"input-option\",25,\"level takes one of: short, full.\"],[\"unknown-input\",30,\"Did you mean \\\"follow\\\"?\"]]\n" }} />
     </Step>
     <Hidden reason="Refresh reports the same refused input as warnings and still succeeds">
       <Step name="refresh-warns-for-command-input">

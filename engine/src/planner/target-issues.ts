@@ -258,6 +258,10 @@ const declaresInput = (scope: TargetScope, name: string): boolean =>
     return !isDynamic(scope.sites, path) && !pathIsBlocked(scope.blocked, path);
   });
 
+/** The run refuses a `yes` it cannot read before it asks whether the step approves its command. */
+const refusesConsent = (findings: readonly EventInputFinding[]): boolean =>
+  findings.some(({ reason, target }) => reason === "input-type" && target === "yes");
+
 const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly TargetIssue[] => {
   const { event, index, step } = entry;
   if (typeof step === "string" || bracketDisabled(scope.tasks, event)) return [];
@@ -405,8 +409,8 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
           ...(scope.blocked ?? []).flatMap((path) => (pathsOverlap(path, at) ? [path.slice(at.length)] : [])),
         ];
         const inputSpec = owner === "tooling" ? undefined : scope.commands.inputs.get(command);
-        const refusedInput =
-          inputSpec === undefined ? [] : inputIssues(commandInputFindings(inputSpec, leaf, hidden), waits);
+        const inputFindings = inputSpec === undefined ? [] : commandInputFindings(inputSpec, leaf, hidden);
+        const refusedInput = inputIssues(inputFindings, waits);
         if (isInactiveEventStep(step)) return refusedInput;
         if (reenteredEvent({ command, flags: leaf.flags, tasks: scope.tasks }, [event]) !== undefined)
           return [
@@ -418,18 +422,21 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
             }),
           ];
         const known = owner === "tooling" ? taskTarget(scope, command.slice("app:".length)) : undefined;
-        if (known !== undefined)
+        if (known !== undefined) {
+          const found =
+            known.kind === "task" && hidden.length === 0 && declaresInput(scope, known.name)
+              ? taskInputFindings(known.name, scope.tasks[known.name] ?? {}, leaf)
+              : [];
           return [
-            ...refused("command", command, known),
+            ...(refusesConsent(found) ? [] : refused("command", command, known)),
             // The run reads a task's input only when it reaches the step.
-            ...(known.kind === "task" && hidden.length === 0 && declaresInput(scope, known.name)
-              ? inputIssues(taskInputFindings(known.name, scope.tasks[known.name] ?? {}, leaf), true)
-              : []),
+            ...inputIssues(found, true),
           ];
+        }
         const asks = owner === "plugin" ? scope.commands.pluginAsks : builtInEventCommands().asks;
         return [
           ...refusedInput,
-          ...(asks.has(command)
+          ...(asks.has(command) && !refusesConsent(inputFindings)
             ? needsApproval("command", command, `${command}, which is destructive,`)
             : []),
         ];
