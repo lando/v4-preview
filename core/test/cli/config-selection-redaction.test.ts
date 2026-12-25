@@ -51,8 +51,9 @@ const execute = (root: string, service: Redaction, spec: LandoCommandSpec, input
             ConfigLayer.layer,
             FileSystemLayer.layer,
             Layer.succeed(ConfigLayer.GlobalConfigSources, {
-              env: { LANDO_USER_CONF_ROOT: join(root, "conf") },
+              env: {},
               host: {},
+              rootOverrides: { userConfRoot: join(root, "conf") },
               sources: { user: true, env: false },
             }),
             PrivateFileAccessService.layer,
@@ -130,6 +131,28 @@ const pathsOf = (node: unknown, path: Path = []): ReadonlyArray<Path> => [
       ? Object.entries(node).flatMap(([key, item]) => pathsOf(item, [...path, key]))
       : []),
 ];
+
+/** Every selector a user can write for a path: canonical, dotted indexes, quoted keys, and entries by field. */
+const spellingsOf = (document: unknown, path: Path): ReadonlySet<string> => {
+  const bare = (segment: string | number) =>
+    /^\w+$/u.test(String(segment)) ? `.${segment}` : `[${JSON.stringify(segment)}]`;
+  const quoted = (segment: string | number) => `[${JSON.stringify(segment)}]`;
+  const matching = (segment: string | number, position: number) => {
+    const list = at(document, path.slice(0, position));
+    if (typeof segment !== "number" || !Array.isArray(list)) return bare(segment);
+    const field = Object.entries(Object(list[segment])).find(
+      ([name, value]) =>
+        typeof list[segment] === "object" &&
+        typeof value === "string" &&
+        list.filter((entry) => Object(entry)[name] === value).length === 1,
+    );
+    return field === undefined ? bare(segment) : `[${JSON.stringify(field[0])}=${JSON.stringify(field[1])}]`;
+  };
+  return new Set([
+    formatValidationIssuePath(path),
+    ...[bare, quoted, matching].map((spell) => path.map(spell).join("").replace(/^\./u, "")),
+  ]);
+};
 
 const layerDocument = (layers: unknown) =>
   Array.isArray(layers) ? (layers[0] as { readonly document?: unknown }).document : undefined;
@@ -237,12 +260,13 @@ test("a selected value is masked as the whole-document view masks it, at every p
     Schema.Struct({
       name: names,
       inner: names,
-      branch: Schema.Literals(["scalar", "list", "map", "secret map"]),
+      branch: Schema.Literals(["scalar", "list", "map", "secret map", "integer map"]),
       first: leaf,
       second: leaf,
     }),
   );
   let masked = 0;
+  let matched = 0;
   await withRoot(async (root) => {
     const samples = Effect.runSync(
       Arbitrary.sampleEffect(Arbitrary.array(entry, { minLength: 2, maxLength: 4 }), {
@@ -276,6 +300,7 @@ test("a selected value is masked as the whole-document view masks it, at every p
             scalar: one,
             list: [one, { [inner]: two }],
             map: { note: one, other: [two] },
+            "integer map": { "0": one, "1": [two] },
             "secret map": { [inner]: one, plain: { [inner]: two } },
           };
           return [index === 0 ? name : `${name}${index}`, shapes[shape]];
@@ -288,12 +313,17 @@ test("a selected value is masked as the whole-document view masks it, at every p
         const whole = read.documentOf(
           await envelope(root, service, read.documentSpec ?? read.spec, read.document),
         );
+        expect(Object.keys(Object(at(whole, ["x-data"]))), read.name).toEqual(Object.keys(data));
         for (const path of pathsOf(document)) {
+          const expected = at(whole, path);
+          const spellings = spellingsOf(document, path);
+          for (const spelling of spellings) {
+            if (spelling.includes("=")) matched += 1;
+            const result = await envelope(root, service, read.spec, read.select(spelling));
+            expect(read.valueOf(result), `${read.name} ${spelling}`).toEqual(expected);
+          }
           const selector = formatValidationIssuePath(path);
           const input = read.select(selector);
-          const selected = read.valueOf(await envelope(root, service, read.spec, input));
-          const expected = at(whole, path);
-          expect(selected, `${read.name} ${selector}`).toEqual(expected);
           const original = at(document, path);
           if (typeof original !== "number" || expected !== "[redacted]") continue;
           masked += 1;
@@ -304,6 +334,7 @@ test("a selected value is masked as the whole-document view masks it, at every p
     }
   });
   expect(masked).toBeGreaterThan(100);
+  expect(matched).toBeGreaterThan(40);
 }, 120_000);
 
 test.each([
@@ -325,6 +356,8 @@ test.each([
       expect(text).toContain("[redacted]");
       expect(text).not.toContain("80000002");
     }
+    const appended = { args: { key: "x-data.tokens[+]", value: "80000004" }, flags: { type: "number" } };
+    expect(await envelope(root, service, spec, appended)).toMatchObject({ value: "[redacted]" });
     const plain = { args: { key: "x-data.port", value: "80000003" }, flags: { type: "number" } };
     expect(await envelope(root, service, spec, plain)).toMatchObject({ value: 80_000_003 });
   });
@@ -369,6 +402,58 @@ test("list selectors, secret references and published defaults select what the d
       );
       expect(await select(["services", "web", "secrets", ...path].join("."))).toEqual(expected);
     }
+  });
+});
+
+test("a selector below a field the view masks whole shows that mask, and a missing one shows nothing", async () => {
+  await withRoot(async (root) => {
+    const tokens = { "0": 80_000_001, "1": true, "2": null, "3": { note: ["kept"] } };
+    await writeDocument(root, { "x-data": { tokens } });
+    const service = makeRedactionService();
+    const read = (key: string) => ({ args: { subcommand: "get", key }, flags: { source: "merged" } });
+    const { landofile } = await envelope(root, service, appConfigSpec, { flags: { source: "merged" } });
+    expect(at(landofile, ["x-data", "tokens"])).toBe("[redacted]");
+    for (const below of [".0", '["0"]', ".1", ".2", '["2"]', ".3", ".3.note", ".3.note[0]", ".3.note.0"]) {
+      const input = read(`x-data.tokens${below}`);
+      expect((await envelope(root, service, appConfigSpec, input)).value, below).toBe("[redacted]");
+      for (const text of await texts(root, service, appConfigSpec, input))
+        expect(text.trim(), below).toBe("[redacted]");
+    }
+    for (const missing of [".9", ".3.other", ".3.note[1]", ".0.deeper"])
+      expect(
+        await envelope(root, service, appConfigSpec, read(`x-data.tokens${missing}`)),
+      ).not.toHaveProperty("value");
+  });
+});
+
+test("a masked selection still masks other copies of its secret", async () => {
+  await withRoot(async (root) => {
+    await writeDocument(root, { "x-data": { api_token: "planted-copy-1", note: "uses planted-copy-1" } });
+    const input = { args: { subcommand: "get", key: "x-data" }, flags: { source: "raw" } };
+    expect(await envelope(root, makeRedactionService(), metaConfigSpec, input)).toMatchObject({
+      value: { api_token: "[redacted]", note: "uses [redacted]" },
+    });
+  });
+});
+
+test("a raw variant selector masks fields below a native replacement value", async () => {
+  await withRoot(async (root) => {
+    await writeDocument(root, {});
+    await writeFile(
+      join(root, ".lando.yml"),
+      "name: selection\nvariants:\n  - config:\n      x-data: !override\n        api_token: 80000001\n        plain: 7\n",
+    );
+    const service = makeRedactionService();
+    const select = async (key: string) =>
+      layerDocument(
+        (await envelope(root, service, appConfigSpec, { args: { subcommand: "get", key } })).value,
+      );
+    expect(await select("variants[0].config.x-data")).toEqual({
+      _tag: "LandofileOverride",
+      value: { api_token: "[redacted]", plain: 7 },
+    });
+    expect(await select("variants[0].config.x-data.api_token")).toBe("[redacted]");
+    expect(await select("variants[0].config.x-data.plain")).toBe(7);
   });
 });
 

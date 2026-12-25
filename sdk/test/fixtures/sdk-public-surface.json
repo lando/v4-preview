@@ -1318,6 +1318,7 @@
       "declaredConfigTranslateSourceIds",
       "decodeLandofileAuthoringLayer",
       "decodeLandofileLayer",
+      "decodeLandofileSourceValue",
       "directivePathProblem",
       "eligibleBindingPath",
       "emitLandofileYaml",

@@ -1,18 +1,20 @@
+import { getAtPath } from "@lando/engine/config-write/dot-path";
+import type { ConfigReader } from "@lando/engine/config-write/selector";
 import { collectSecretEnvValues, collectSecretStructuralValues } from "@lando/redaction/service";
 import {
   type StructuralRedactionNode,
   redactValueWithPolicy,
   structuralRedaction,
 } from "@lando/sdk/command-result";
-import { isPlainRecord } from "@lando/sdk/landofile";
+import { decodeLandofileSourceValue, encodeLandofileSourceValue } from "@lando/sdk/landofile";
 import {
-  type ConfigSelectorSegment,
   type ValidationIssuePath,
+  formatValidationIssuePath,
   parseConfigSelector,
   parseValidationIssuePath,
 } from "@lando/sdk/schema";
-import { isSecretStructuralName } from "@lando/sdk/secrets";
-import { Schema } from "effect";
+import { isSecretFieldName, isSecretStructuralName } from "@lando/sdk/secrets";
+import { Effect, Schema } from "effect";
 
 const collectConfigValues = (
   result: unknown,
@@ -59,79 +61,77 @@ export const configRedactionTokens = (result: unknown): readonly string[] => {
   ];
 };
 
-/** The published reference shapes a path can select into. Their tag is what tells the schema they hold no secret. */
-const referenceTags: Readonly<Record<string, string>> = { reference: "SecretRef", parts: "BoundText" };
-
 /**
- * The key a segment selects in a map; `undefined` selects a list entry. A bare integer (`list.0`) reads as a list
- * index because the result does not say what it met. In a map whose own name is secret, that keeps a boolean or
- * `null` the document view masks; text and numbers are masked under either reading.
+ * Applies the secret-named-field rule to a whole document; the output boundary masks secrets inside text. Without a
+ * `policy` the document is authored data, whose native merge directives masking sees in their encoded form.
  */
-const mapKeyOf = (segment: ConfigSelectorSegment): string | undefined =>
-  segment._tag !== "Key" || (segment.bare && /^(0|[1-9]\d*)$/u.test(segment.key)) ? undefined : segment.key;
-
-/** One entry stands for any index: every list in the config schemas masks all of its entries by the same type. */
-const containerOf = (segment: ConfigSelectorSegment, child: unknown): unknown => {
-  const key = mapKeyOf(segment);
-  if (key === undefined) return [child];
-  const tag = Object.hasOwn(referenceTags, key) ? referenceTags[key] : undefined;
-  return { ...(tag === undefined ? {} : { _tag: tag }), [key]: child };
+const maskDocument = (document: unknown, policy?: StructuralRedactionNode): unknown => {
+  const mask = (value: unknown, node: StructuralRedactionNode) =>
+    redactValueWithPolicy({ redactString: (text) => text }, node, value);
+  return policy === undefined
+    ? decodeLandofileSourceValue(
+        mask(encodeLandofileSourceValue(document), structuralRedaction(Schema.Unknown)),
+      )
+    : mask(document, policy);
 };
 
 /**
- * A result that carries a value beside its key path hides the secret-named field the boundary masks by, so this
- * applies that one rule to the value where its document holds it. `policy` describes the whole document. The
- * boundary still masks secrets inside text. A value below a field the document view masks whole is masked whole.
+ * Reads the value at a path from the masked document, so it is what the whole-document view shows there. A value
+ * below a field that is masked whole reads as that mask, and a value the original lacks stays missing.
  */
-export const maskNamedValue = <A>(
-  path: string,
-  value: A,
-  policy: StructuralRedactionNode = structuralRedaction(Schema.Unknown),
-): A => {
-  const segments = parseConfigSelector(path);
-  if (segments === undefined) return value;
-  let masked: unknown = redactValueWithPolicy(
-    { redactString: (text) => text },
-    policy,
-    segments.reduceRight((child: unknown, segment) => containerOf(segment, child), value),
-  );
-  for (const segment of segments) {
-    if (typeof masked !== "object" || masked === null) return masked as A;
-    masked = Reflect.get(masked, mapKeyOf(segment) ?? 0);
+export const readMasked: ConfigReader = (document, path, policy) => {
+  if (getAtPath(document, path) === undefined) return undefined;
+  let node = maskDocument(document, policy);
+  for (const segment of path) {
+    if (typeof node !== "object" || node === null) return node;
+    node = getAtPath(node, [segment]);
   }
-  return masked as A;
+  return node;
 };
 
 /**
- * Masks the value a command result selects by `key` or `path`, once, before any output format sees it. The
- * redaction tokens are read first, so the boundary still masks other copies of the value.
+ * Runs a config command with {@link readMasked}, so no output format sees the unmasked value. The redaction tokens
+ * still come from the unmasked value, so the output boundary masks other copies of it.
  */
-export const maskSelectedValue = <A extends object>(result: A, policy?: StructuralRedactionNode): A => {
-  const path =
-    "key" in result && typeof result.key === "string"
-      ? result.key
-      : "path" in result && typeof result.path === "string"
-        ? result.path
-        : undefined;
-  if (path === undefined) return result;
-  const layers = (entries: ReadonlyArray<unknown>) =>
-    entries.map((entry) =>
-      isPlainRecord(entry) && Object.hasOwn(entry, "document")
-        ? { ...entry, document: maskNamedValue(path, entry.document, policy) }
-        : entry,
+export const withMaskedSelection = <A extends object, E, R>(
+  run: (read: ConfigReader) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  Effect.suspend(() => {
+    let selected: { readonly key: string; readonly value: unknown } | undefined;
+    const read: ConfigReader = (document, path, policy) => {
+      selected = { key: formatValidationIssuePath(path), value: getAtPath(document, path) };
+      return readMasked(document, path, policy);
+    };
+    return run(read).pipe(
+      Effect.map((result) =>
+        selected === undefined
+          ? result
+          : { ...result, redactionTokens: configRedactionTokens({ ...result, ...selected }) },
+      ),
     );
-  const raw = "source" in result && result.source === "raw";
-  return {
-    ...result,
-    ...("value" in result && result.value !== undefined
-      ? {
-          value:
-            raw && Array.isArray(result.value)
-              ? layers(result.value)
-              : maskNamedValue(path, result.value, policy),
-        }
-      : {}),
-    ...("layers" in result && Array.isArray(result.layers) ? { layers: layers(result.layers) } : {}),
-    redactionTokens: configRedactionTokens(result),
-  };
+  });
+
+/** Masks a value that has a name but no document. */
+export const maskNamedField = <A>(name: string, value: A): A => readMasked({ [name]: value }, [name]) as A;
+
+/**
+ * For a host that renders a library result, which holds the selected value but not its document. A secret name
+ * anywhere on the path masks the value, so this can hide a reference the CLI would show.
+ */
+export const maskSelectionByName = <A extends object>(result: A): A => {
+  const path = "key" in result ? result.key : "path" in result ? result.path : undefined;
+  const name = (typeof path === "string" ? parseConfigSelector(path) : undefined)
+    ?.flatMap((segment) => (segment._tag === "Key" ? [segment.key] : []))
+    .find(isSecretFieldName);
+  if (name === undefined) return result;
+  const entries = Object.entries(result).map(([field, value]) => {
+    if (field !== "value" && field !== "layers") return [field, value];
+    if (!("source" in result && result.source === "raw" && Array.isArray(value)))
+      return [field, maskNamedField(name, value)];
+    const layers = value.map((layer) =>
+      layer.document === undefined ? layer : { ...layer, document: maskNamedField(name, layer.document) },
+    );
+    return [field, layers];
+  });
+  return Object.fromEntries(entries);
 };
