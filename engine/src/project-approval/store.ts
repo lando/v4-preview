@@ -27,7 +27,7 @@ export const PendingProjectApprovals = Context.Reference<
   | {
       readonly entries: Approval[];
       /** The project whose saved approvals these take the place of. */
-      readonly replaces?: string;
+      readonly replaces: string;
       readonly checks: Effect.Effect<void, HostApprovalRequiredError>[];
     }
   | undefined

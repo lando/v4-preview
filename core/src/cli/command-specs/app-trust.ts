@@ -10,7 +10,6 @@ import {
 import { projectGitApprovalLayer } from "@lando/engine/project-approval/git";
 import { admitProjectHostCode } from "@lando/engine/project-approval/host-code";
 import { itemsForReport } from "@lando/engine/project-approval/masking";
-import { admitProjectScripts } from "@lando/engine/project-approval/scripts";
 import { admitProjectTypeScript, revokeProjectHostApproval } from "@lando/engine/project-approval/typescript";
 import { layerDefault as landofileLayer, loadLandofileLayers } from "@lando/engine/services/landofile-live";
 import { type PendingApproval, typeScriptApproval } from "@lando/landofile/approval-text";
@@ -72,7 +71,6 @@ const run = Effect.fn("AppTrustCommand.run")(function* (input: unknown) {
       const layers = yield* presentLandofileLayers(root);
       const files = layers.filter(({ filePath }) => filePath.endsWith(".ts")).map(({ filePath }) => filePath);
       yield* admitProjectTypeScript(root, files, () => Effect.succeed(true));
-      const scriptItems = yield* admitProjectScripts(root);
       const gitItems: PendingApproval[] = [];
       const authored = yield* (
         managed
@@ -91,12 +89,7 @@ const run = Effect.fn("AppTrustCommand.run")(function* (input: unknown) {
       return {
         appRoot: root,
         action: "approved" as const,
-        items: yield* itemsForReport([
-          ...files.map(typeScriptApproval),
-          ...scriptItems,
-          ...gitItems,
-          ...hostCode,
-        ]),
+        items: yield* itemsForReport([...files.map(typeScriptApproval), ...gitItems, ...hostCode]),
       };
     }),
     root,

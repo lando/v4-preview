@@ -14,7 +14,6 @@ import { PluginContributionGraph } from "../../src/plugins/contribution-graph.ts
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import { projectApprovalLayer } from "../../src/project-approval/authorize.ts";
 import { admitProjectHostCode, projectHostCodeGrants } from "../../src/project-approval/host-code.ts";
-import { admitProjectScripts } from "../../src/project-approval/scripts.ts";
 import { HOST_APPROVAL_VERSION, HostApprovals } from "../../src/project-approval/store.ts";
 import { planApp } from "../plan-app.ts";
 
@@ -247,7 +246,6 @@ events:
             return results.flatMap(({ _tag }, index) => (_tag === "Failure" ? [index] : []));
           }).pipe(Effect.provide(projectApprovalLayer()));
           const before = yield* refused;
-          yield* admitProjectScripts(project);
           yield* admitProjectHostCode(loaded).pipe(Effect.provideService(PluginRegistry, registry));
           return { before, after: yield* refused };
         }).pipe(

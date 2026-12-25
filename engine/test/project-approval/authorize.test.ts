@@ -125,11 +125,12 @@ test("a late refusal leaves earlier pending approval absent from durable state",
             expect(yield* has(state, first)).toBe(true);
             return yield* Effect.fail("late discovery refusal");
           }),
+          first.canonicalRoot,
         ),
       );
       expect(result).toBe("late discovery refusal");
       expect(yield* has(state, first)).toBe(false);
-      yield* withProjectApprovalTransaction(staged);
+      yield* withProjectApprovalTransaction(staged, first.canonicalRoot);
       expect(yield* has(state, first)).toBe(true);
     }).pipe(Effect.provideService(StateStore, state)),
   );
@@ -379,7 +380,7 @@ test.each(["direct", "transaction"] as const)(
           verifyUnchanged: Effect.suspend(() => (insideMutation ? drifted("changed content") : Effect.void)),
         }, () => Effect.succeed(true));
         const denied = yield* Effect.flip(
-          mode === "direct" ? approval : withProjectApprovalTransaction(approval),
+          mode === "direct" ? approval : withProjectApprovalTransaction(approval, first.canonicalRoot),
         );
         expect(denied).toMatchObject({ message: "changed content" });
         expect(yield* has(storeWithDrift, first)).toBe(false);

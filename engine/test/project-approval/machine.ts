@@ -36,7 +36,6 @@ import { RESERVED_EVENT_NAMES } from "../../src/planner/event-names.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import { type DecideProjectApproval, projectApprovalLayer } from "../../src/project-approval/authorize.ts";
 import { admitProjectHostCode } from "../../src/project-approval/host-code.ts";
-import { admitProjectScripts } from "../../src/project-approval/scripts.ts";
 import { HOST_APPROVAL_VERSION, HostApprovals } from "../../src/project-approval/store.ts";
 import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import { EventCommandExecutor } from "../../src/services/event-command-executor.ts";
@@ -340,15 +339,7 @@ export const makeMachine = (
         ),
       ),
     trust: async () =>
-      (
-        await inProject(
-          Effect.gen(function* () {
-            const loaded = yield* load;
-            const scripts = yield* admitProjectScripts(project);
-            return [...(yield* admitProjectHostCode(loaded)), ...scripts];
-          }),
-        )
-      ).map((item) => writeApproval(item)),
+      (await inProject(Effect.flatMap(load, admitProjectHostCode))).map((item) => writeApproval(item)),
     /** The warnings `trust` reports beside its result. */
     trustWarnings: async () => {
       const warnings = makeCommandWarnings();

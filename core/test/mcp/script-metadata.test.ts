@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compileInspectedAppCommands } from "@lando/engine/cache/command-compiler";
 import { projectApprovalLayer } from "@lando/engine/project-approval/authorize";
-import { admitProjectScripts } from "@lando/engine/project-approval/scripts";
 import * as BunProcessRunner from "@lando/engine/services/process-runner";
 import { inspectBunShellScripts } from "@lando/landofile/bun-sh-discovery";
 import { buildCatalog, computeEffectiveAllowlist } from "@lando/mcp/catalog";
@@ -18,6 +17,7 @@ import { Context, Effect, Layer } from "effect";
 import { mcpRegistryWithToolingEntries } from "../../src/cli/commands/meta/mcp.ts";
 import { MCP_BUILT_IN_COMMAND_FACTS } from "../../src/cli/commands/meta/mcp-registry";
 import { toolingCatalogFromCache } from "../../src/cli/commands/meta/mcp-tooling-catalog.ts";
+import { approveProjectScripts } from "../_support/project-approval.ts";
 import * as BunShellRunner from "../_support/shell-runner.ts";
 import { withCwd } from "../_support/temp-cwd.ts";
 import { environmentResolverLayer, literalLandofile } from "../_support/value-contracts.ts";
@@ -64,7 +64,7 @@ const project = async (root: string) =>
   );
 
 const approveScript = async (root: string, state = makeTestStateStore().service) => {
-  await Effect.runPromise(admitProjectScripts(root).pipe(Effect.provideService(StateStore, state)));
+  await Effect.runPromise(approveProjectScripts(root).pipe(Effect.provideService(StateStore, state)));
   return state;
 };
 

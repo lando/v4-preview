@@ -3,11 +3,10 @@ import { type PendingApproval, gitCredentialsApproval, writeApprovals } from "@l
 import { AuthorizeProjectGitHostAccess } from "@lando/landofile/ports";
 import { mapFailures } from "@lando/sdk/command-result";
 import { HostApprovalRequiredError } from "@lando/sdk/errors";
-import { InteractionService, Renderer, StateStore } from "@lando/sdk/services";
-import { Effect, Layer, Option } from "effect";
+import { StateStore } from "@lando/sdk/services";
+import { Effect, Layer } from "effect";
 import {
   type DecideProjectApproval,
-  ProjectApprovalPrompt,
   confirmProjectHostApproval,
   requireProjectApprovals,
 } from "./authorize.ts";
@@ -17,16 +16,14 @@ import { coveredContentDigest } from "./store.ts";
 /** Preserve anonymous access while requiring a grant for the repository's host credentials. */
 export const projectGitApprovalLayer = (
   explicitRoot?: string,
-  decide?: DecideProjectApproval,
+  decide: DecideProjectApproval = confirmProjectHostApproval,
   onAdmitted?: (item: PendingApproval) => void,
 ) =>
   Layer.effect(
     AuthorizeProjectGitHostAccess,
     Effect.gen(function* () {
       const stateStore = yield* StateStore;
-      const interaction = yield* Effect.serviceOption(InteractionService);
-      const renderer = yield* Effect.serviceOption(Renderer);
-      const prompt = yield* ProjectApprovalPrompt;
+      const context = yield* Effect.context<never>();
       return ({ appRoot, origin, url, authentication }) => {
         const item = gitCredentialsApproval(origin, { url, authentication });
         const items = [item] as const;
@@ -58,16 +55,10 @@ export const projectGitApprovalLayer = (
                 observed === canonicalRoot ? Effect.void : Effect.fail(failure()),
               ),
             },
-            (request) => {
-              if (explicitRoot === canonicalRoot) return Effect.succeed(true);
-              if (decide !== undefined) return decide(request);
-              if (Option.isNone(interaction) || (Option.isSome(renderer) && renderer.value.id === "json"))
-                return Effect.succeed(false);
-              return confirmProjectHostApproval(request).pipe(
-                Effect.provideService(InteractionService, interaction.value),
-                Effect.provideService(ProjectApprovalPrompt, prompt),
-              );
-            },
+            (request) =>
+              explicitRoot === canonicalRoot
+                ? Effect.succeed(true)
+                : decide(request).pipe(Effect.provide(context)),
           );
           onAdmitted?.(item);
         }).pipe(

@@ -2,15 +2,13 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { type PendingApproval, writeApproval } from "@lando/landofile/approval-text";
-import { bunShellScriptPaths } from "@lando/landofile/bun-sh-discovery";
 import { projectScriptId } from "@lando/landofile/host-code";
 import { readFileContent } from "@lando/landofile/source";
 import { mapFailures } from "@lando/sdk/command-result";
 import { HostApprovalRequiredError } from "@lando/sdk/errors";
-import { StateStore } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { resolveScriptPath } from "../services/host-tooling-engine.ts";
-import { requireApprovals, requireProjectApprovals } from "./authorize.ts";
+import { requireApprovals } from "./authorize.ts";
 import { coveredContentDigest } from "./store.ts";
 
 /** `file` is a script under a project's `.lando/scripts/`. */
@@ -27,27 +25,34 @@ export const scriptApproval = (file: string): PendingApproval => {
   };
 };
 
-const reviewScript = Effect.fnUntraced(function* (appRoot: string, file: string, relativePath: string) {
-  const canonicalRoot = yield* Effect.tryPromise({
-    try: () => realpath(appRoot),
-    catch: () => denied(appRoot, file),
-  });
-  const physical = yield* resolveScriptPath(file, [canonicalRoot]);
-  const { content, digest } = yield* readFileContent(physical);
-  const verifyUnchanged = Effect.gen(function* () {
-    const selected = yield* resolveScriptPath(file, [canonicalRoot]);
-    const reread = yield* readFileContent(selected);
-    if (selected !== physical || reread.digest !== digest) return yield* denied(canonicalRoot, file);
-  }).pipe(mapFailures(() => denied(canonicalRoot, file)));
-  return {
-    canonicalRoot,
-    scope: `script:${relativePath}`,
-    digest: coveredContentDigest("script", [physical, digest]),
-    items: [scriptApproval(file)] as const,
-    verifyUnchanged,
-    content,
-  };
-});
+/** One script's approval, with the content it covers. */
+export const reviewProjectScript = Effect.fnUntraced(
+  function* (appRoot: string, file: string, relativePath: string) {
+    const canonicalRoot = yield* Effect.tryPromise({
+      try: () => realpath(appRoot),
+      catch: () => denied(appRoot, file),
+    });
+    const physical = yield* resolveScriptPath(file, [canonicalRoot]);
+    const { content, digest } = yield* readFileContent(physical);
+    const verifyUnchanged = Effect.gen(function* () {
+      const selected = yield* resolveScriptPath(file, [canonicalRoot]);
+      const reread = yield* readFileContent(selected);
+      if (selected !== physical || reread.digest !== digest) return yield* denied(canonicalRoot, file);
+    }).pipe(mapFailures(() => denied(canonicalRoot, file)));
+    return {
+      canonicalRoot,
+      scope: `script:${relativePath}`,
+      digest: coveredContentDigest("script", [physical, digest]),
+      items: [scriptApproval(file)] as const,
+      verifyUnchanged,
+      content,
+    };
+  },
+  (review, appRoot, file) =>
+    review.pipe(
+      mapFailures((error) => (error._tag === "HostApprovalRequiredError" ? error : denied(appRoot, file))),
+    ),
+);
 
 const denied = (appRoot: string, file: string) =>
   new HostApprovalRequiredError({
@@ -56,23 +61,6 @@ const denied = (appRoot: string, file: string) =>
     message: "Lando could not verify the reviewed project script.",
     remediation: "Review the script and run `lando app:trust` again.",
   });
-
-/** One script's approval, with the content it covers. */
-export const reviewProjectScript = (appRoot: string, file: string, relativePath: string) =>
-  reviewScript(appRoot, file, relativePath).pipe(
-    mapFailures((error) => (error._tag === "HostApprovalRequiredError" ? error : denied(appRoot, file))),
-  );
-
-export const admitProjectScripts = Effect.fnUntraced(function* (appRoot: string) {
-  const reviews = yield* Effect.forEach(yield* bunShellScriptPaths(appRoot), (script) =>
-    reviewScript(appRoot, script.absolutePath, script.relativePath),
-  );
-  const canonicalRoot = reviews[0]?.canonicalRoot ?? appRoot;
-  yield* requireProjectApprovals(yield* StateStore, { canonicalRoot, grants: reviews }, () =>
-    Effect.succeed(true),
-  );
-  return reviews.flatMap(({ items }) => items);
-});
 
 /** The content of a script that is about to run, once it is approved. */
 export const readApprovedProjectScript = Effect.fnUntraced(function* (

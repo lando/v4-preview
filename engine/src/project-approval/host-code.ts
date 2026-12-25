@@ -52,6 +52,7 @@ import {
   literalTargets,
   outsideApproval,
 } from "./outside-files.ts";
+import { reviewProjectScript } from "./scripts.ts";
 import { coveredContentDigest } from "./store.ts";
 
 export type HostCodeLocation = { readonly file: string; readonly path: ValidationIssuePath };
@@ -283,7 +284,7 @@ const coversPath = (at: ValidationIssuePath, path: ValidationIssuePath): boolean
     : at.every((part, index) => String(part) === String(path[index]));
 
 /**
- * Approve everything a run of the project will ask for, except for its scripts, and return it. Host code
+ * Approve everything a run of the project will ask for, and return it. Host code
  * whose content cannot be resolved is refused by name, and nothing is approved, and so is an event step
  * that Lando would not run. When the problem is elsewhere in the project, the rest is approved and a
  * warning says what the approval may lack.
@@ -319,9 +320,11 @@ export const admitProjectHostCode = Effect.fnUntraced(function* (landofile: Load
       ? { landofile }
       : { ...planned, landofile: retainGeneratedGlobalDefaults(landofile, planned.landofile) },
   );
-  yield* requireProjectApprovals(yield* StateStore, yield* projectRequest(appRoot, grants), () =>
-    Effect.succeed(true),
+  const reviews = yield* Effect.forEach(scripts, ({ absolutePath, relativePath }) =>
+    reviewProjectScript(appRoot, absolutePath, relativePath),
   );
+  const request = yield* projectRequest(appRoot, [...reviews, ...grants]);
+  yield* requireProjectApprovals(yield* StateStore, request, () => Effect.succeed(true));
   if (unresolved !== undefined)
     yield* publishCommandWarnings([
       {
@@ -331,5 +334,5 @@ export const admitProjectHostCode = Effect.fnUntraced(function* (landofile: Load
         context: { appRoot, reason: unresolved.reason },
       },
     ]);
-  return [...exposures, ...grants.flatMap(({ items }) => items)];
+  return [...exposures, ...request.grants.flatMap(({ items }) => items)];
 });

@@ -8,10 +8,7 @@ import {
   pinProjectApprovalRoot,
   saveHeldProjectApprovals,
   verifyNativeProjectRootPin,
-  withProjectApprovalTransaction,
 } from "@lando/engine/project-approval/authorize";
-import { admitProjectScripts } from "@lando/engine/project-approval/scripts";
-import { PendingProjectApprovals } from "@lando/engine/project-approval/store";
 import { admitProjectTypeScript } from "@lando/engine/project-approval/typescript";
 import { layer as processRunnerLayer } from "@lando/engine/services/process-runner";
 import { CORE_VERSION } from "@lando/engine/version";
@@ -77,7 +74,7 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
   const split = staticDispatcherSplit(argv, head);
   const globals = input.dispatcherGlobals ?? head.headGlobals;
   const explicit = globals.includes("--trust-project");
-  if (files.length === 0 && !explicit) return { pin, root, explicit };
+  if (files.length === 0) return { pin, root, explicit };
   const output = preCommandOutputMode({
     argv: globals,
     env: context.env,
@@ -89,20 +86,14 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
   const interaction =
     (!nonInteractive && getInteractionServiceOverride()) ||
     makeInteractionService({ defaultMode: nonInteractive ? "non-interactive" : "auto" });
-  const typeScript = admitProjectTypeScript(root, files, (request) =>
+  const roots = (globalPaths ?? makeLandoPaths(context)).roots;
+  yield* admitProjectTypeScript(root, files, (request) =>
     explicit
       ? Effect.succeed(true)
       : confirmProjectHostApproval(request).pipe(
           Effect.provideService(InteractionService, interaction),
           Effect.provideService(ProjectApprovalPrompt, context.projectApprovalPrompt),
         ),
-  );
-  const roots = (globalPaths ?? makeLandoPaths(context)).roots;
-  yield* withProjectApprovalTransaction(
-    Effect.gen(function* () {
-      yield* typeScript;
-      if (explicit && !input.targetGlobalLandofile) yield* admitProjectScripts(root);
-    }),
   ).pipe(
     Effect.provideService(ProjectApprovalRootPin, pin),
     Effect.provide(Layer.merge(processRunnerLayer, layerAt(roots, { writer: CORE_VERSION }))),

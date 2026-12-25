@@ -1,8 +1,10 @@
 import { realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { projectApprovalLayer } from "@lando/engine/project-approval/authorize";
+import { readApprovedProjectScript } from "@lando/engine/project-approval/scripts";
 import { projectTypeScriptApprovalLayer } from "@lando/engine/project-approval/typescript";
 import { layer as processRunnerLayer } from "@lando/engine/services/process-runner";
+import { bunShellScriptPaths } from "@lando/landofile/bun-sh-discovery";
 import { isPathWithin } from "@lando/paths";
 import { StateStore } from "@lando/sdk/services";
 import { makeTestStateStore } from "@lando/state-store/testing";
@@ -32,3 +34,14 @@ export const approvedScratchFixtureLayer = (source: string, scratch: string) => 
     Layer.provide(Layer.merge(processRunnerLayer, fixtureStateStore())),
   );
 };
+
+/** A user who runs each script of the project at `root` once and says yes, on the given state store. */
+export const approveProjectScripts = (root: string) =>
+  bunShellScriptPaths(root).pipe(
+    Effect.flatMap((scripts) =>
+      Effect.forEach(scripts, ({ absolutePath, relativePath }) =>
+        readApprovedProjectScript(root, absolutePath, relativePath),
+      ),
+    ),
+    Effect.provide(projectApprovalLayer(undefined, fixtureDecision(root))),
+  );

@@ -53,29 +53,23 @@ export const ProjectApprovalRootPin = Context.Reference<RootPin | undefined>(
   { defaultValue: () => undefined },
 );
 
-/**
- * Hold invocation-local receipts through discovery, then commit all verified grants in one mutation.
- * `replaces` is a project that keeps only the approvals `work` asked for.
- */
+/** Save all that `work` approves in one change, once it is done. The project `replaces` keeps nothing else. */
 export const withProjectApprovalTransaction = Effect.fnUntraced(function* <A, E, R>(
   work: Effect.Effect<A, E, R>,
-  replaces?: string,
+  replaces: string,
 ) {
-  if ((yield* PendingProjectApprovals) !== undefined) return yield* work;
   const pending: NonNullable<typeof PendingProjectApprovals.Service> = {
     entries: [],
     checks: [],
-    ...(replaces === undefined ? {} : { replaces }),
+    replaces,
   };
   const result = yield* work.pipe(Effect.provideService(PendingProjectApprovals, pending));
-  if (pending.entries.length > 0 || replaces !== undefined) {
-    const store = yield* makeHostApprovalStore(yield* StateStore);
-    yield* store.commit(
-      pending.entries,
-      Effect.forEach(pending.checks, (check) => check, { discard: true }),
-      replaces,
-    );
-  }
+  const store = yield* makeHostApprovalStore(yield* StateStore);
+  yield* store.commit(
+    pending.entries,
+    Effect.forEach(pending.checks, (check) => check, { discard: true }),
+    replaces,
+  );
   return result;
 });
 

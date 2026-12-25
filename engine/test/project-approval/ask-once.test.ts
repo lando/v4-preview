@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import type { HostApprovalRequiredError } from "@lando/sdk/errors";
 import { Effect } from "effect";
 import type { DecideProjectApproval } from "../../src/project-approval/authorize.ts";
 import { itemsForDecision } from "../../src/project-approval/masking.ts";
@@ -115,6 +116,31 @@ test("a step is listed once with everything it reaches, and a yes covers its tas
   expect(question?.text).toContain(
     "Approving this also lets you run `lando greet` yourself, from any folder.",
   );
+});
+
+test("without somebody to ask, the error lists everything at once, in the order of the question", async () => {
+  await approvesEverything();
+  const machine = makeMachine(project, { decide: () => Effect.succeed(false) });
+  const error = await machine.start().then(
+    () => undefined,
+    (cause: HostApprovalRequiredError) => cause,
+  );
+  expect(error?._tag).toBe("HostApprovalRequiredError");
+  // A machine reads one item for each approval, so a step is followed by what it reaches.
+  expect(error?.items.map(({ path, file }) => path.join(".") || basename(file))).toEqual([
+    "services.web.cap_add",
+    "services.web.mounts.0",
+    "events.pre-start.0",
+    "tooling.build.cmd",
+    "events.post-build.0",
+    "tooling.leaf.cmd",
+    "events.post-stop.0",
+    "events.post-stop.1",
+    "events.post-stop.2",
+    "greet.bun.sh",
+    "events.post-destroy.0",
+  ]);
+  expect(machine.everything).toEqual([]);
 });
 
 test("app:trust covers all that a start asks about", async () => {
