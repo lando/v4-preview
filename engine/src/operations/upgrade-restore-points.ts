@@ -75,6 +75,9 @@ export type JudgeAcquired = (
   acquired: ReadonlyMap<ServiceName, ServiceDataVersion>,
 ) => Effect.Effect<void, UpgradeError, EventService>;
 
+/** Judges the images Lando built for a plan, each once. */
+export type JudgeBuilt = (plan: AppPlanBase) => Effect.Effect<void, UpgradeError, EventService>;
+
 type OpenDataError =
   | UpgradeError
   | Effect.Error<ReturnType<EnvironmentValueResolverSession["resolveEnvironment"]>>
@@ -128,6 +131,7 @@ export const withUpgradeRestorePoints =
     body: (preparation: {
       readonly prepareUpgrade: PrepareUpgrade;
       readonly judgeAcquired: JudgeAcquired;
+      readonly judgeBuilt: JudgeBuilt;
       readonly openData: OpenData;
       /** The transitions that apply, from capture's final decisions once it has run. */
       readonly changes: () => readonly DataVersionTransition[];
@@ -346,26 +350,42 @@ export const withUpgradeRestorePoints =
       });
 
       const readsVersion = provider.capabilities.artifactPull;
-      const readBuilds = new Set<ServiceName>();
+      /** By service, the id of the image read last. */
+      const readImages = new Map<ServiceName, string | undefined>();
       /**
        * Reads an image that only now exists: Lando built it, or it was downloaded late. An unchanged
-       * build is read too, because its name says what went in, not what a rebuild made of it.
+       * build is read too, because its name says what went in, not what a rebuild made of it. The name
+       * can also mean another image after the stop, which is judged again.
        */
       const readBuilt = Effect.fnUntraced(function* (service: ServicePlan) {
         const { artifact, name } = service;
         const contract = contracts.get(name) ?? service.dataVersion;
-        if (contract === undefined || artifact?.kind !== "ref" || readBuilds.has(name)) return;
+        if (contract === undefined || artifact?.kind !== "ref") return;
+        const read = readImages.has(name);
         const awaited = awaitsImage({ ...service, dataVersion: contract });
-        if (!awaited && !isProducedArtifact(service)) return;
+        if (!read && !awaited && !isProducedArtifact(service)) return;
         const image = yield* provider.pullArtifact(sourceImagePull(service, artifact.ref, "never"));
         const stamped = stampDataVersionImage(contract, image);
+        if (read && readImages.get(name) === stamped.series?.imageId) return;
         contracts.set(name, stamped);
-        readBuilds.add(name);
+        readImages.set(name, stamped.series?.imageId);
         // Build steps can't change a version that admission already judged on the image they start from.
-        if (!awaited && stamped.series?.image !== undefined) return;
+        const judged = read ? stamped.series?.image === contract.series?.image : !awaited;
+        if (judged && stamped.series?.image !== undefined) return;
         const mount = dataMount(service, contract.target);
         if (mount === undefined || discardedStores.has(mount.store)) return;
+        // An upgrade to the version of the earlier image no longer applies.
+        if (read) {
+          applicable.delete(name);
+          pending.delete(name);
+          oldImages.delete(name);
+        }
         yield* judge([{ ...service, dataVersion: stamped }]);
+      });
+      const judgeBuilt: JudgeBuilt = Effect.fnUntraced(function* (plan) {
+        if (!readsVersion) return;
+        for (const service of Object.values(plan.services))
+          if (service.dataVersion?.series !== undefined) yield* readBuilt(service);
       });
 
       const migrate = Effect.fnUntraced(function* (
@@ -417,7 +437,7 @@ export const withUpgradeRestorePoints =
           for (const { name } of versioned) reached.add(name);
           const contractsReached = () => new Map([...contracts].filter(([name]) => reached.has(name)));
           if (versioned.length === 0) return { contracts: contractsReached(), opened: Effect.void };
-          if (readsVersion) for (const service of versioned) yield* readBuilt(service);
+          yield* judgeBuilt(plan);
           yield* prepareUpgrade;
           const stamped = Object.values(withContracts(plan, contracts).services);
           const moving = stamped.flatMap((service) => {
@@ -464,7 +484,7 @@ export const withUpgradeRestorePoints =
       );
 
       const activation = Effect.suspend(() =>
-        body({ prepareUpgrade, judgeAcquired, openData, changes, upgrades }),
+        body({ prepareUpgrade, judgeAcquired, judgeBuilt, openData, changes, upgrades }),
       );
       const settle = Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {

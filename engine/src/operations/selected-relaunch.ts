@@ -175,6 +175,7 @@ export const relaunchSelectedServices = Effect.fnUntraced(function* (
               admitted.secrets.session() ?? (yield* openDatabaseCredentialSession(runtimePlan));
             yield* verifyGlobalConsumerAdmission;
             yield* admitted.acquireImages;
+            yield* admitted.judgeBuilt(runtimePlan);
             yield* admitted.prepareUpgrade;
             // A build.prepare job writes through its service's sync volume during apply, so the
             // session must be running and settled before the job can run.

@@ -4,6 +4,7 @@ import { fixtureHelperOptions } from "@lando/container-runtime/testing/exec-supe
 import { seededEngine } from "@lando/container-runtime/testing/seeded-engine";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
+  AbsolutePath,
   type AppPlan,
   SecretReference,
   type ServiceConfig,
@@ -13,6 +14,7 @@ import {
 import type { ArtifactPullSpec } from "@lando/sdk/services";
 import { makeAppPlanFixture } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
+import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
 import { startApp } from "../../src/operations/start.ts";
@@ -82,6 +84,10 @@ const databaseApp = (input: {
   readonly failedPulls?: number;
   /** Lando adds a build step, so the service runs this image, built on top of the one it names. */
   readonly built?: { readonly imageId: string } | "unreadable";
+  /** The service is built from a Dockerfile. */
+  readonly dockerfile?: boolean;
+  /** Runs once the app is down. */
+  readonly onHalt?: (image: { current: Image }) => void;
   /** Gives the service an environment secret, read from here. */
   readonly secretEnvironment?: Readonly<Record<string, string>>;
   /** The database service as the Landofile writes it. */
@@ -91,6 +97,11 @@ const databaseApp = (input: {
     withRef(unstamped(versionedPlan(plan, web, "11.4", input.upgrade)), input.ref),
     (service) => ({
       ...service,
+      ...(input.dockerfile === true
+        ? {
+            artifact: { kind: "build" as const, context: AbsolutePath.make(makeProcessTestDir("lando-db-")) },
+          }
+        : {}),
       ...(input.secretEnvironment === undefined
         ? {}
         : {
@@ -114,12 +125,13 @@ const databaseApp = (input: {
   const warnings: string[] = [];
   const advice: (string | undefined)[] = [];
   let failures = input.failedPulls ?? 0;
+  const image = { current: input.image };
   const sourceImage = (ref: string) => ({
     ref,
     providerId: plan.provider,
-    ...(input.image.digest === undefined ? {} : { digest: input.image.digest }),
-    imageId: input.image.id,
-    env: input.image.env ?? {},
+    ...(image.current.digest === undefined ? {} : { digest: image.current.digest }),
+    imageId: image.current.id,
+    env: image.current.env ?? {},
   });
   const { layer } = makeHarness({
     plannedApp: desired,
@@ -213,6 +225,10 @@ const databaseApp = (input: {
       }),
     onStop: () => {
       calls.push("stop");
+    },
+    onDestroy: () => {
+      calls.push("stop");
+      input.onHalt?.(image);
     },
   });
   return {
@@ -430,6 +446,54 @@ describe("an image that Lando adds build steps to", () => {
     const error = await Effect.runPromise(start(app).pipe(Effect.flip));
 
     expect(error).toMatchObject({ _tag: "ProviderUnavailableError", operation: "pullArtifact" });
+    expect(app.calls).not.toContain("apply");
+  });
+});
+
+describe("a database built from a Dockerfile", () => {
+  const relaunches = [
+    ["restart", restartApp, undefined],
+    ["restart", restartApp, [web.name]],
+    ["rebuild", rebuildApp, undefined],
+    ["rebuild", rebuildApp, [web.name]],
+  ] as const;
+  const older = { ref: "unused", dockerfile: true, onDisk: "11.4", image: mariadb("10.6") } as const;
+
+  test.each(relaunches)("%s refuses an older version before it stops anything", async (_n, run, services) => {
+    const app = databaseApp({ ...older, applied });
+    const error = await Effect.runPromise(
+      run(services === undefined ? {} : { services }, app.target).pipe(
+        Effect.provide(app.layer),
+        Effect.flip,
+      ),
+    );
+
+    expect(error).toMatchObject({
+      _tag: "ServiceDataVersionError",
+      dataVersion: { direction: "downgrade", dataVersion: "11.4", imageVersion: "10.6" },
+    });
+    expect(app.calls).not.toContain("stop");
+    expect(app.calls).not.toContain("apply");
+  });
+
+  test("a restart refuses an older version that the image got during the stop", async () => {
+    const app = databaseApp({
+      ...older,
+      applied,
+      image: mariadb("11.4"),
+      onHalt: (image) => {
+        image.current = mariadb("10.6");
+      },
+    });
+    const error = await Effect.runPromise(
+      restartApp({}, app.target).pipe(Effect.provide(app.layer), Effect.flip),
+    );
+
+    expect(error).toMatchObject({
+      _tag: "ServiceDataVersionError",
+      dataVersion: { direction: "downgrade", imageVersion: "10.6" },
+    });
+    expect(app.calls).toContain("stop");
     expect(app.calls).not.toContain("apply");
   });
 });

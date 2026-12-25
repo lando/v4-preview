@@ -338,7 +338,7 @@ A cold `app:start` follows this canonical order; optional global and build detai
 11. exactly one of `cli-app:start-run` or `cli-app:start-error`
 12. `before-exit`
 
-The global bracket MUST emit on every required-service check; `cached` distinguishes warm no-op from cold work. Build phases remain ordered while sibling steps run concurrently (§6.13). Stop, rebuild, and destroy use analogous pairs. Whole-app restart MUST order `pre-restart`, stop pair, start pair, `post-restart`; selected restart orders `pre-restart`, one service stop pair per selected service, the services' start events from apply, `post-restart`. `post-restart` MUST NOT report success after either body fails.
+The global bracket MUST emit on every required-service check; `cached` distinguishes warm no-op from cold work. Build phases remain ordered while sibling steps run concurrently (§6.13). Stop, rebuild, and destroy use analogous pairs. Whole-app restart MUST order `pre-restart`, artifact builds, stop pair, start pair, `post-restart`, and whole-app rebuild the same inside its own pair. The builds come before the stop pair so that a failed one stops nothing (§6.15); the build phase in the start pair then publishes build events only when an input or image changed since; selected restart orders `pre-restart`, one service stop pair per selected service, the services' start events from apply, `post-restart`. `post-restart` MUST NOT report success after either body fails.
 
 `app:storage:reset` publishes CLI events under its own canonical id and follows the selected-start lifecycle, with per-service stop pairs for the approved holders it removes before apply (§6.15). It emits no rebuild hooks.
 

@@ -13,7 +13,8 @@ import {
 import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProvider } from "@lando/sdk/test";
 import { Effect, Layer, Queue, Redacted } from "effect";
 import { openArtifactBuildResults } from "../../src/services/build-artifact-results.ts";
-import { withAppServices, withOperationBuilds } from "../../src/services/build-orchestrator.ts";
+import { withAppServices } from "../../src/services/build-orchestrator.ts";
+import { withRefreshedImages } from "../../src/services/operation-images.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { makeLayer, withTempRoots } from "./build-app-runner-test-support.ts";
 
@@ -135,12 +136,11 @@ test.each([
         Effect.gen(function* () {
           const builds = yield* BuildOrchestrator;
           const options = { refresh: true };
-          const [early, main] = yield* withOperationBuilds(
+          const [early, main] = yield* withRefreshedImages(
             Effect.all([
               builds.build(selected({ ...worker, ...overrides }), options),
               builds.build(selected({ ...web, ...overrides }), options),
             ]),
-            options,
           );
           return [early, main, yield* builds.build(selected(edited))] as const;
         }).pipe(Effect.provide(layer)),

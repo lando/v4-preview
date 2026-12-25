@@ -46,6 +46,7 @@ import { openBuildStepOutput } from "./build-step-output.ts";
 import type { BuildTaskProgress } from "./build-task-progress.ts";
 import { buildTranscriptExists, makeBuildTranscriptPath } from "./build-transcript.ts";
 import { publishCommandWarnings } from "./command-warnings.ts";
+import type { OperationBuild } from "./operation-images.ts";
 import { resolveSourceArtifact } from "./source-artifact.ts";
 
 const timestamp = DateTime.now;
@@ -59,6 +60,11 @@ const transcriptPathFor = (userDataRoot: string, plan: AppPlanBase, step: Artifa
     serviceName: String(step.service.name),
     buildKey: step.buildKey,
   });
+
+export interface BuiltService extends OperationBuild {
+  readonly service: ServicePlan;
+  readonly dispatched: boolean;
+}
 
 export const buildService = Effect.fn("BuildOrchestrator.buildService")(function* (input: {
   readonly events: Context.Service.Shape<typeof EventService>;
@@ -84,7 +90,7 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
     Effect.gen(function* () {
       const context = redactedBuildContext(redaction.redactor, plan, service);
       const sourceArtifact = yield* resolveSourceArtifact(provider, service, {
-        refresh: input.refresh && input.previousBuildKey === undefined,
+        refresh: input.refresh,
         stateStore,
         events,
         redactor: redaction.redactor,
@@ -137,7 +143,14 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
           yield* progress.startTask(service, recordedTranscript);
           yield* publishArtifactBuildStepSkip(events, context, step);
           yield* progress.completeTask(service, artifactProgress(service.name, outcome));
-          return { service: serviceWithArtifact(service, artifact), buildKey, dispatched: false, outcome };
+          return {
+            service: serviceWithArtifact(service, artifact),
+            buildKey,
+            source: sourceArtifact,
+            artifact,
+            outcome,
+            dispatched: false,
+          } satisfies BuiltService;
         }
       }
 
@@ -268,7 +281,14 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
       });
       const outcome = resolvedArtifactOutcome(artifact, builds);
       yield* progress.completeTask(service, artifactProgress(service.name, outcome));
-      return { service: serviceWithArtifact(service, artifact), buildKey, dispatched: true, outcome };
+      return {
+        service: serviceWithArtifact(service, artifact),
+        buildKey,
+        source: sourceArtifact,
+        artifact,
+        outcome,
+        dispatched: true,
+      } satisfies BuiltService;
     }),
   ).pipe(
     Effect.onExit((exit) => {

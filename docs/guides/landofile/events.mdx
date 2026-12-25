@@ -296,6 +296,22 @@ yield* context.runCli("lando destroy -y");
 
 You can attach tasks to `pre-init`, `post-init`, `pre-start`, `post-start`, `pre-stop`, `post-stop`, `pre-restart`, `post-restart`, `pre-rebuild`, `post-rebuild`, `pre-destroy`, and `post-destroy`. Steps run in declaration order. `lando restart` fires `pre-restart`, then the stop and start event trees, then `post-restart`. `lando destroy` brings the app down like `lando stop`, so it fires `pre-destroy`, then `pre-stop`, removes the app, then fires `post-stop` and `post-destroy`.
 
+### Prepare a build with a step
+
+`lando restart` and `lando rebuild` build and pull every image after `pre-restart` or `pre-rebuild`, and before `pre-stop`. A failed build then leaves your app running. Put a step that writes something your Dockerfile copies in the event of each command that needs it:
+
+```yaml
+events:
+  pre-start:
+    - cmd: git rev-parse HEAD > version.txt
+      service: ":host"
+  pre-rebuild:
+    - cmd: git rev-parse HEAD > version.txt
+      service: ":host"
+```
+
+`lando start` builds after `pre-start`, so that step covers it. `lando rebuild` runs `pre-start` too, but only after it stopped the app. If the step changes a build input then, Lando builds again and your containers get the new image. If the first build fails because the file isn't there yet, Lando says so, stops the app, and builds after the step.
+
 Earlier Lando 4 versions ran no stop steps on `lando destroy`. If your `pre-stop` steps should not run before a destroy, or a step is listed under both `pre-stop` and `pre-destroy` and should run once, keep it in one of them.
 
 Every non-internal tooling task also gets `pre-<task>` and `post-<task>`. Unlike lifecycle events, a bare command in a tooling bracket follows the task's resolved container service, including a flag-selected service. Earlier Lando 4 versions used the primary service for those commands. Name the primary service on a step to preserve that behavior. See [Run steps before and after a tooling task](../events/task-events.mdx).

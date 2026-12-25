@@ -17,7 +17,7 @@ import type {
   RuntimeProviderShape,
   StateStore,
 } from "@lando/sdk/services";
-import { Context, DateTime, Effect, Result } from "effect";
+import { type Context, DateTime, Effect, Result } from "effect";
 import {
   acquireReferencedArtifact,
   decideArtifactPull,
@@ -27,6 +27,7 @@ import {
   recordPullCheck,
 } from "./artifact-refresh.ts";
 import { publishCommandWarnings } from "./command-warnings.ts";
+import { OperationImagesRef } from "./operation-images.ts";
 
 interface SourceArtifactOptions {
   readonly refresh: boolean;
@@ -37,25 +38,20 @@ interface SourceArtifactOptions {
 
 type SourceRef = Extract<NonNullable<ServicePlan["artifact"]>, { readonly kind: "ref" }>;
 
-const sourceKey = (service: ServicePlan, refresh: boolean) =>
+const runtimeIdOf = (provider: Pick<RuntimeProviderShape, "id" | "platform" | "runtimeIdentity">) =>
+  provider.runtimeIdentity ?? `${provider.id}:${provider.platform}`;
+
+/** What decides which image an acquisition gives. A policy that ignores `refresh` gives the same one either way. */
+const sourceKey = (provider: RuntimeProviderShape, service: ServicePlan, refresh: boolean) =>
   JSON.stringify([
+    runtimeIdOf(provider),
     service.name,
     service.artifact,
     serviceImagePlatform(service),
     service.pullPolicy,
     readArtifactRefreshAfterMs(service.extensions),
-    refresh,
+    acquisitionPolicy(service, refresh),
   ]);
-
-interface AcquiredSourceArtifacts {
-  readonly provider: RuntimeProviderShape;
-  readonly artifacts: ReadonlyMap<string, ProviderArtifactRef>;
-}
-
-const PrefetchedSourceArtifacts = Context.Reference<AcquiredSourceArtifacts | undefined>(
-  "@lando/engine/PrefetchedSourceArtifacts",
-  { defaultValue: () => undefined },
-);
 
 const artifactRef = ({ providerId, ref, digest }: PulledArtifact): ProviderArtifactRef => ({
   providerId,
@@ -64,7 +60,6 @@ const artifactRef = ({ providerId, ref, digest }: PulledArtifact): ProviderArtif
 });
 
 export interface AcquiredDatabaseImages {
-  readonly acquired: AcquiredSourceArtifacts;
   /** Each service's version contract, stamped with the image acquired for it. */
   readonly contracts: ReadonlyMap<ServiceName, ServiceDataVersion>;
   /** Services whose image could not be acquired. The build phase tries again and reports the failure. */
@@ -101,7 +96,6 @@ export const acquireDatabaseImages = Effect.fnUntraced(function* (input: {
   readonly options: SourceArtifactOptions;
 }): Effect.fn.Return<AcquiredDatabaseImages> {
   const { provider, services, options } = input;
-  const artifacts = new Map<string, ProviderArtifactRef>();
   const contracts = new Map<ServiceName, ServiceDataVersion>();
   const failed: ServicePlan[] = [];
   for (const service of provider.capabilities.artifactPull ? services : []) {
@@ -117,10 +111,9 @@ export const acquireDatabaseImages = Effect.fnUntraced(function* (input: {
       continue;
     }
     if (pulled.success === undefined) continue;
-    artifacts.set(sourceKey(service, options.refresh), artifactRef(pulled.success));
     contracts.set(service.name, stampDataVersionImage(contract, pulled.success));
   }
-  return { acquired: { provider, artifacts }, contracts, failed };
+  return { contracts, failed };
 });
 
 /** Tries again to acquire images that failed before, and stamps their contracts. A second failure is final. */
@@ -137,12 +130,6 @@ export const retryDatabaseImages = Effect.fnUntraced(function* (input: {
   }
   return contracts;
 });
-
-/** Lets the build phase inside `body` use images already acquired, so nothing is pulled twice. */
-export const withPrefetchedSourceArtifacts =
-  (acquired: AcquiredSourceArtifacts) =>
-  <A, E, R>(body: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-    Effect.provideService(body, PrefetchedSourceArtifacts, acquired);
 
 /**
  * Pull policy for one acquisition. An explicit service policy is authoritative on start and rebuild;
@@ -205,12 +192,6 @@ export const resolveSourceArtifact = Effect.fnUntraced(function* (
   service: ServicePlan,
   options: SourceArtifactOptions,
 ): Effect.fn.Return<ProviderArtifactRef | undefined, ProviderError> {
-  const prefetched = yield* PrefetchedSourceArtifacts;
-  const acquired =
-    prefetched?.provider === provider
-      ? prefetched.artifacts.get(sourceKey(service, options.refresh))
-      : undefined;
-  if (acquired !== undefined) return acquired;
   const pulled = yield* acquireSourceArtifact(provider, service, options);
   return pulled === undefined ? undefined : artifactRef(pulled);
 });
@@ -261,12 +242,27 @@ const sourcePullCheckKey = (
   ref: string,
 ) =>
   pullCheckKey({
-    runtimeId: provider.runtimeIdentity ?? `${provider.id}:${provider.platform}`,
+    runtimeId: runtimeIdOf(provider),
     platform: provider.platform,
     ref,
   });
 
-const acquireSourceArtifact = (
+/** Acquires a service's source image, once in an operation. */
+const acquireSourceArtifact = Effect.fnUntraced(function* (
+  provider: RuntimeProviderShape,
+  service: ServicePlan,
+  options: SourceArtifactOptions,
+): Effect.fn.Return<PulledArtifact | undefined, ProviderError> {
+  const sources = (yield* OperationImagesRef)?.sources;
+  const key = sourceKey(provider, service, options.refresh);
+  const known = sources?.get(key);
+  if (known !== undefined) return known;
+  const acquired = yield* pullSourceArtifact(provider, service, options);
+  if (acquired !== undefined) sources?.set(key, acquired);
+  return acquired;
+});
+
+const pullSourceArtifact = (
   provider: RuntimeProviderShape,
   service: ServicePlan,
   options: SourceArtifactOptions,
@@ -292,7 +288,6 @@ const acquireSourceArtifact = (
   }
   const refreshAfterMs = readArtifactRefreshAfterMs(service.extensions);
   return Effect.gen(function* () {
-    const runtimeId = provider.runtimeIdentity ?? `${provider.id}:${provider.platform}`;
     const key = sourcePullCheckKey(provider, artifact.ref);
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     const checks = yield* openPullChecks(options.stateStore).pipe(
@@ -308,7 +303,7 @@ const acquireSourceArtifact = (
             yield* recordPullCheck(bucket, key, {
               ref: artifact.ref,
               platform: provider.platform,
-              runtimeId,
+              runtimeId: runtimeIdOf(provider),
               checkedAt,
               afterMs: refreshAfterMs,
             });

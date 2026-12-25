@@ -52,6 +52,7 @@ import { recordedStartCommand } from "./accelerated-start-record.ts";
 import { refuseTakenAppId, withIdCollisionAdvice } from "./app-id-collision.ts";
 import { reconcileDesiredDataIdentity } from "./data-identity-reconcile.ts";
 import { withContracts } from "./data-version-types.ts";
+import { hasActiveStep } from "./event-step-availability.ts";
 import { validateDesiredFileSyncEngine } from "./file-sync-acquire.ts";
 import { fileSyncPriorIsCompatibleWithDesired, preflightSelectedStartFileSync } from "./file-sync-plan.ts";
 import { requireSelectableRouter } from "./global-consumer-admission.ts";
@@ -204,9 +205,6 @@ const mountedDataVolumes = (plans: readonly AppPlanBase[]): ReadonlySet<string> 
       return stores.flatMap(({ kind, name }) => (kind === "data" && mounted.has(name) ? [name] : []));
     }),
   );
-
-const hasActiveStep = (plan: AppPlan, event: string): boolean =>
-  plan.events?.[event]?.some(({ status }) => status === "active") === true;
 
 /** A missing file is not certain to stay missing: something the operation runs first can write it. */
 const unwrittenFileNote = (

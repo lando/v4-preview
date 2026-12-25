@@ -77,6 +77,7 @@ import { BuildOwner } from "../../src/services/build-owner.ts";
 import { BuildSourceStore } from "../../src/services/build-source-store.ts";
 import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
+import { withOperationImages, withRefreshedImages } from "../../src/services/operation-images.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 
 const providerId = ProviderId.make("test");
@@ -1478,18 +1479,93 @@ describe("BuildOrchestratorLayer.layer", () => {
       // An early step build and the operation's own build, both asked to refresh.
       const [early, main] = await Effect.runPromise(
         Effect.flatMap(BuildOrchestrator, (orchestrator) =>
-          BuildOrchestratorLayer.withOperationBuilds(
+          withRefreshedImages(
             Effect.all([
               orchestrator.build(operationPlan, { refresh: true }),
               orchestrator.build(operationPlan, { refresh: true }),
             ]),
-            { refresh: true },
           ),
         ).pipe(Effect.provide(layer(provider))),
       );
 
       expect(builds).toHaveLength(1);
       expect(main.plan.services[web.name]?.artifact).toEqual(early.plan.services[web.name]?.artifact);
+    });
+  });
+
+  test("a second build in one operation is silent, and gives the plan it gets the same image", async () => {
+    await withTempUserRoots(async () => {
+      const overlay: ServicePlan["mounts"][number] = {
+        type: "bind",
+        source: "/relay",
+        target: PortablePath.make("/run/lando/ssh-agent"),
+        readOnly: true,
+        realization: "passthrough",
+      };
+      const started = makeServicePlanFixture({
+        ...web,
+        environment: { ...web.environment, SSH_AUTH_SOCK: "/run/lando/ssh-agent/agent.sock" },
+        mounts: [...web.mounts, overlay],
+      });
+      const ref = { providerId, ref: "web:1", digest: "sha256:web" };
+      const provider = {
+        ...TestRuntimeProvider,
+        buildArtifact: () => Effect.succeed(ref),
+        findArtifact: () => Effect.succeed(ref),
+      };
+
+      const { first, second, events } = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const queue = yield* (yield* EventService).subscribeQueue;
+            const orchestrator = yield* BuildOrchestrator;
+            const early = yield* orchestrator.build({ ...plan, services: { [web.name]: web } });
+            expect(yield* Queue.clear(queue)).not.toEqual([]);
+            const again = yield* orchestrator.build({ ...plan, services: { [web.name]: started } });
+            return { first: early, second: again, events: yield* Queue.clear(queue) };
+          }),
+        ).pipe(withOperationImages, Effect.provide(layer(provider))),
+      );
+
+      expect(events).toEqual([]);
+      expect(second.artifacts).toEqual(first.artifacts);
+      expect(second.plan.services[web.name]).toMatchObject({
+        artifact: first.plan.services[web.name]?.artifact,
+        environment: { SSH_AUTH_SOCK: "/run/lando/ssh-agent/agent.sock" },
+        mounts: [...web.mounts, overlay],
+      });
+    });
+  });
+
+  test("an operation keeps the images of two apps' services with one name apart", async () => {
+    await withTempUserRoots(async () => {
+      const source = (app: string): ServicePlan =>
+        makeServicePlanFixture({ ...web, artifact: { kind: "ref", ref: `${app}/web:1` } });
+      const appOf = (app: string): AppPlan =>
+        makeAppPlanFixture({
+          ...plan,
+          id: AppId.make(app),
+          services: { [web.name]: source(app) },
+          primaryService: undefined,
+        });
+      const { images, events } = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const queue = yield* (yield* EventService).subscribeQueue;
+            const orchestrator = yield* BuildOrchestrator;
+            const image = Effect.fnUntraced(function* (app: string) {
+              const { plan: built } = yield* orchestrator.build(appOf(app));
+              return built.services[web.name]?.artifact;
+            });
+            const first = [yield* image("user"), yield* image("global")];
+            yield* Queue.clear(queue);
+            return { images: [...first, yield* image("user")], events: yield* Queue.clear(queue) };
+          }),
+        ).pipe(withOperationImages, Effect.provide(layer())),
+      );
+
+      expect(images).toMatchObject([{ ref: "user/web:1" }, { ref: "global/web:1" }, { ref: "user/web:1" }]);
+      expect(events).toEqual([]);
     });
   });
 
