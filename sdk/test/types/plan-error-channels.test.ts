@@ -455,6 +455,7 @@ describe("SDK plan-carrying error channels", () => {
       Equal<
         StartAppError,
         | LegacyStartAppError
+        | import("@lando/sdk/errors").AppIdCollisionError
         | import("@lando/sdk/errors").RouteUrlBindingError
         | import("@lando/sdk/errors").CaError
         | import("@lando/sdk/services").FileSystemError

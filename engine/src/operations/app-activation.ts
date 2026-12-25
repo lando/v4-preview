@@ -22,6 +22,7 @@ import { type PreparedRuntimeProvider, prepareProvider } from "../providers/prep
 import { withArtifactOutcomes } from "../services/build-artifact-outcomes.ts";
 import { resolvePendingAcceleratedStart } from "./accelerated-start-journal.ts";
 import { digest, recordedStartCommand } from "./accelerated-start-record.ts";
+import { refuseForeignContainers, withIdCollisionAdvice } from "./app-id-collision.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
 import { claimAppDataIdentity, claimDataIdentityBeforeRetirement } from "./data-identity-claim.ts";
 import { reconcileDesiredDataIdentity } from "./data-identity-reconcile.ts";
@@ -303,7 +304,12 @@ function activate<A, E, R, TE, TR>(
         yield* validateDesiredFileSyncEngine(request.operation === "start" ? selectedPlan : plan);
         const overlays = yield* prepareStartOverlays(withTargetPlan(target, selectedPlan), selectedProvider);
         const provider = yield* prepare;
-        if (!scoped) yield* claimDataIdentityBeforeRetirement(target, placement.superseded, provider);
+        // Our own applied record already proves the id is ours, so a warm start asks the engine nothing.
+        if (placement.plan === undefined) yield* refuseForeignContainers(target, provider);
+        if (!scoped)
+          yield* claimDataIdentityBeforeRetirement(target, placement.superseded, provider).pipe(
+            withIdCollisionAdvice(target),
+          );
         const prepareTransitions = Effect.fnUntraced(function* (prepareUpgrade: PrepareUpgrade) {
           if (!scoped && placement.superseded.length > 0) yield* prepareUpgrade;
           const retired = yield* retireSupersededRealizations(target, placement.superseded, {
@@ -319,7 +325,9 @@ function activate<A, E, R, TE, TR>(
         for (const { service, reason } of unverified) yield* warnDatabaseVersionUnverified(service, reason);
         const hasAppliedState = placement.plan !== undefined || placement.superseded.length > 0;
         const capture = (hasAppliedState && offlineChecks.length > 0) || dataUpgrades.length > 0;
-        const retiredBeforeCapture = capture ? undefined : yield* prepareTransitions(Effect.void);
+        const retiredBeforeCapture = capture
+          ? undefined
+          : yield* prepareTransitions(Effect.void).pipe(withIdCollisionAdvice(target));
         const stateStore = yield* StateStore;
         const withRestorePoints = withUpgradeRestorePoints({
           plan: selectedPlan,
@@ -458,7 +466,7 @@ function activate<A, E, R, TE, TR>(
               leaveToRelaunch:
                 (request.operation !== "start" || resetSelection !== undefined) && offlineChecks.length === 0,
             }).pipe(Effect.andThen(launch())),
-        });
+        }).pipe(withIdCollisionAdvice(target));
       }),
     ),
   );
