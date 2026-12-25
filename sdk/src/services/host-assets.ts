@@ -11,10 +11,12 @@ import type { ContainerHelperArtifact, ContainerHelperTarget } from "../schema/c
 export class ContainerHelperAssets extends Context.Service<
   ContainerHelperAssets,
   {
-    /** `locate` names the artifact a normal resolve delivers, and writes nothing. */
+    /** Names the artifact `resolve` delivers. Only reads, so the named file may not exist yet. */
+    readonly locate: (
+      target: ContainerHelperTarget,
+    ) => Effect.Effect<ContainerHelperArtifact, ContainerHelperUnavailableError>;
     readonly resolve: (
       target: ContainerHelperTarget,
-      mode?: "locate",
     ) => Effect.Effect<ContainerHelperArtifact, ContainerHelperUnavailableError>;
   }
 >()("@lando/core/ContainerHelperAssets") {}

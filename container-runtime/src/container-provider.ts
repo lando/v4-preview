@@ -176,6 +176,8 @@ export interface ContainerProviderAssemblyOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly eventService?: BringUpOptions["eventService"];
   readonly logFileAccess?: LogFileAccess;
+  /** Names the helper `resolveContainerHelper` delivers without writing it, for previews. */
+  readonly locateContainerHelper?: ResolveContainerHelper;
   readonly resolveContainerHelper?: ResolveContainerHelper;
   readonly crunExecDenied?: boolean;
   readonly serviceLogSources?: (bindingSupported: boolean, base: ProviderCapabilities) => boolean;
@@ -474,7 +476,8 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
           ...apiOptions,
           ...(dialect.lifecycle === undefined ? {} : { dialect: dialect.lifecycle }),
           ctx,
-          ...execHelper,
+          helperTarget: execHelper.helperTarget,
+          locateContainerHelper: options.locateContainerHelper,
           reconcile,
           applied: appliedPlans
             .resolvePlan(plan.id)

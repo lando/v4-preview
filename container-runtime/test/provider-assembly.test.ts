@@ -193,7 +193,7 @@ const sanitizeForPersistence = (value: AppPlanBase): AppliedAppPlan => ({
 });
 const hostLayer = Layer.mergeAll(
   Layer.succeed(PathsService, paths),
-  Layer.succeed(ContainerHelperAssets, { resolve: resolveContainerHelper }),
+  Layer.succeed(ContainerHelperAssets, { locate: resolveContainerHelper, resolve: resolveContainerHelper }),
   Layer.succeed(AppPlanSanitizer, { sanitizeForPersistence }),
 );
 

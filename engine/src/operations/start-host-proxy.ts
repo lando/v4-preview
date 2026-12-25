@@ -18,7 +18,7 @@ import { EventService, PathsService, type RootOverrides, type ShellRunner } from
 import { makeTaskTree, runWithTaskTree } from "@lando/sdk/task-progress";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, type Scope } from "effect";
-import { resolveContainerHelper } from "../composition.ts";
+import { locateContainerHelper, resolveContainerHelper } from "../composition.ts";
 import {
   HOST_PROXY_SOCKET_NAME,
   hostProxyContainerDirectory,
@@ -312,7 +312,7 @@ export const projectHostProxyOverlay = Effect.fnUntraced(function* <P extends Ap
       return undefined;
     const containerGeneration = yield* Effect.tryPromise(() => recordedHostProxyGeneration(runDir));
     if (containerGeneration === undefined) return undefined;
-    const helper = yield* resolveContainerHelper(yield* hostProxyShimTargetFor(capabilities), {
+    const helper = yield* locateContainerHelper(yield* hostProxyShimTargetFor(capabilities), {
       cacheRoot: makeLandoPaths(roots).toolDownloadsDir("container-helper"),
     });
     return yield* withHostProxyRunLando(plan, {

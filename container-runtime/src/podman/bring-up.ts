@@ -2206,7 +2206,8 @@ const mayStillChange = (setting: string, facts: ReadonlySet<ServiceChangeFact>):
  */
 export const previewBringUp = Effect.fn("RuntimeProvider.previewBringUp")(function* (
   logicalPlan: AppPlanBase,
-  options: Omit<BringUpOptions, "resolveSecretFiles"> & {
+  options: Omit<BringUpOptions, "resolveContainerHelper" | "resolveSecretFiles"> & {
+    readonly locateContainerHelper?: BringUpOptions["resolveContainerHelper"];
     readonly applied?: Effect.Effect<AppPlanBase | undefined, ProviderError>;
     readonly sanitize?: ((plan: AppPlanBase) => AppPlanBase) | undefined;
   },
@@ -2214,12 +2215,11 @@ export const previewBringUp = Effect.fn("RuntimeProvider.previewBringUp")(functi
 ): Effect.fn.Return<Readonly<Record<string, ServiceChangePreview>>, ProviderError> {
   const { api } = options;
   if (api?.request === undefined) return yield* missingApi(options.ctx, "previewApply");
-  const { resolveContainerHelper, sanitize = (recorded) => recorded } = options;
+  const { sanitize = (recorded) => recorded } = options;
   const withHelperMounts = (unmounted: AppPlanBase) =>
     prepareContainerHelperMounts(unmounted, {
       ...options,
-      resolveContainerHelper:
-        resolveContainerHelper && ((target) => resolveContainerHelper(target, "locate")),
+      resolveContainerHelper: options.locateContainerHelper,
     });
   const plan = yield* withHelperMounts(logicalPlan);
   const deps = bringUpDeps(api, options, plan);

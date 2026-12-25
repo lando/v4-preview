@@ -8,10 +8,8 @@ import type { Effect, Scope } from "effect";
 import type { DataPlaneApiClient } from "./data-plane.ts";
 import { scopedDockerLogFileAccess } from "./log-file-access.ts";
 
-/** `locate` names the artifact a normal resolve delivers, and writes nothing. */
 export type ResolveContainerHelper = (
   target: ContainerHelperTarget,
-  mode?: "locate",
 ) => Effect.Effect<ContainerHelperArtifact, ContainerHelperUnavailableError>;
 
 interface ProviderLogSourceOptions {

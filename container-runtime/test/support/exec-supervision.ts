@@ -34,7 +34,11 @@ const artifact = {
   digest: sha256Hex(bytes),
 };
 const resolveHelper: ResolveContainerHelper = (target) => Effect.succeed({ ...artifact, target });
-export const fixtureHelperOptions = { resolveContainerHelper: resolveHelper, helperTarget: artifact.target };
+export const fixtureHelperOptions = {
+  locateContainerHelper: resolveHelper,
+  resolveContainerHelper: resolveHelper,
+  helperTarget: artifact.target,
+};
 export const fixtureHelperMount = {
   type: "bind" as const,
   origin: "integration" as const,

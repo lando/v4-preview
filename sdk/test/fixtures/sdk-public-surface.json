@@ -183,7 +183,8 @@
       "list:Effect.Effect<ReadonlyArray<ConfigTranslatorShape>,ConfigTranslatorConflictError|PluginDescriptorMismatchError|PluginLoadError,never>"
     ],
     "ContainerHelperAssets": [
-      "resolve:(target:ContainerHelperTarget,mode?:\"locate\") => Effect.Effect<ContainerHelperArtifact,ContainerHelperUnavailableError>"
+      "locate:(target:ContainerHelperTarget) => Effect.Effect<ContainerHelperArtifact,ContainerHelperUnavailableError>",
+      "resolve:(target:ContainerHelperTarget) => Effect.Effect<ContainerHelperArtifact,ContainerHelperUnavailableError>"
     ],
     "DatabaseCredentialConvergence": [
       "reconcile:(request:DatabaseCredentialConvergenceRequest) => Effect.Effect<DatabaseCredentialConvergenceResult,DatabaseCredentialConvergenceError>"

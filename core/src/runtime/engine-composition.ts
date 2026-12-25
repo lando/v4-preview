@@ -1,5 +1,8 @@
 import { resolve } from "node:path";
-import { resolveContainerHelper } from "@lando/container-runtime/container-helper/assets";
+import {
+  locateContainerHelper,
+  resolveContainerHelper,
+} from "@lando/container-runtime/container-helper/assets";
 import { resolveUserCacheRoot, resolveUserIncludesDir } from "@lando/engine/cache/paths";
 import { type EngineCompositionInputs, installEngineCompositionIfAbsent } from "@lando/engine/composition";
 import { makeSourceGitHttp } from "@lando/engine/runtime/source-git-http";
@@ -77,6 +80,7 @@ export const baseEngineCompositionInputs: EngineCompositionInputs = {
     entryPath: process.argv[1],
     bunSourceEntryPath: resolve(import.meta.dir, "../../bin/lando.ts"),
   }),
+  locateContainerHelper,
   resolveContainerHelper,
 };
 
