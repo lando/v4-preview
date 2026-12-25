@@ -23,6 +23,10 @@ export interface RuntimeNetwork {
   readonly digestKey: Effect.Effect<string, ProviderUnavailableError>;
 }
 
+/** Whether Lando config sets anything for the runtime to apply. */
+export const hasNetworkSettings = ({ proxy, ca, registryMirrors }: RuntimeNetworkSettingsShape): boolean =>
+  proxy !== undefined || ca !== undefined || registryMirrors !== undefined;
+
 /** The settings with every certificate read. */
 export interface LoadedRuntimeNetwork {
   readonly proxy?: NetworkTrustPlan["proxy"];

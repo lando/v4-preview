@@ -11,11 +11,12 @@ import { type HostPlatform, hostPlatformFamily } from "@lando/sdk/schema";
 import type { ProcessRunner } from "@lando/sdk/services";
 import { defineTransitions, illegalTransitionMessage } from "@lando/sdk/transitions";
 import { storeErrorRemediation } from "@lando/state-store";
-import { type Context, Effect, Option, Schema } from "effect";
+import { Clock, type Context, Effect, Option, Schema } from "effect";
 import {
   type LoadedRuntimeNetwork,
   type RuntimeNetwork,
   configuredProxyEnv,
+  hasNetworkSettings,
   loadRuntimeNetwork,
   registryMirrorsToml,
   runtimeNetworkDigest,
@@ -119,14 +120,17 @@ apply </dev/null
 `;
 };
 
-/** What Lando last put in the machine created at `createdAt`; absent when that is nothing. */
+/** What Lando last put in the machine created at `createdAt`; absent when it never put anything there. */
 export const MachineNetworkRecord = Schema.Union([
   /** Interrupted or still running, so the guest may hold any mix of old and new settings. */
   Schema.Struct({ createdAt: Schema.NonEmptyString, phase: Schema.Literal("applying") }),
   Schema.Struct({
     createdAt: Schema.NonEmptyString,
     phase: Schema.Literal("applied"),
-    digest: Schema.NonEmptyString,
+    /** Epoch milliseconds. A process whose config is older leaves these settings alone. */
+    appliedAt: Schema.Number,
+    /** Absent once the settings were removed. */
+    digest: Schema.optionalKey(Schema.NonEmptyString),
   }),
 ]);
 type MachineNetworkRecord = typeof MachineNetworkRecord.Type;
@@ -256,7 +260,10 @@ export const makeMachineNetworkSync = (input: {
           mapFailures((cause) => (cause instanceof ProviderUnavailableError ? cause : recordError(cause))),
         );
     const read = bucket.get.pipe(mapFailures(recordError));
-    if (input.network === undefined && (yield* read) === null) return;
+    const { network: configured } = input;
+    const settings =
+      configured !== undefined && hasNetworkSettings(configured.settings) ? configured.settings : undefined;
+    if (settings === undefined && (yield* read) === null) return;
 
     const ownership = yield* readExistingMachineOwnership(input.stateDir);
     const createdAt =
@@ -265,14 +272,20 @@ export const makeMachineNetworkSync = (input: {
         : undefined;
     // A record about another machine says nothing about this one, which starts out with no settings.
     const recorded = Effect.map(read, (record) => (record?.createdAt === createdAt ? record : null));
-    if (input.network === undefined && (yield* recorded) === null) return yield* change("forget", null);
+    if (settings === undefined && (yield* recorded) === null) return yield* change("forget", null);
     if (createdAt === undefined) return;
 
-    const network = input.network === undefined ? {} : yield* loadRuntimeNetwork(input.network.settings);
+    const network = settings === undefined ? {} : yield* loadRuntimeNetwork(settings);
     const digest =
-      input.network === undefined ? undefined : runtimeNetworkDigest(yield* input.network.digestKey, network);
+      configured === undefined || settings === undefined
+        ? undefined
+        : runtimeNetworkDigest(yield* configured.digestKey, network);
     const upToDate = Effect.map(recorded, (record) =>
-      digest === undefined ? record === null : record?.phase === "applied" && record.digest === digest,
+      record === null
+        ? digest === undefined
+        : record.phase === "applied" &&
+          (record.digest === digest ||
+            (configured !== undefined && record.appliedAt > configured.settings.configReadAt)),
     );
     if (yield* upToDate) return;
 
@@ -281,11 +294,16 @@ export const makeMachineNetworkSync = (input: {
         if (yield* upToDate) return;
         // The name could belong to a machine someone made after removing Lando's.
         if ((yield* machine.createdAt) !== createdAt) return;
+        // Taken before the change: config read from here on is at least as new as what it applies.
+        const appliedAt = yield* Clock.currentTimeMillis;
         yield* change("begin", { createdAt, phase: "applying" });
         yield* runInGuest(network);
-        yield* digest === undefined
-          ? change("forget", null)
-          : change("settle", { createdAt, phase: "applied", digest });
+        yield* change("settle", {
+          createdAt,
+          phase: "applied",
+          appliedAt,
+          ...(digest === undefined ? {} : { digest }),
+        });
       }),
     );
   });

@@ -1,6 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { delimiter } from "node:path";
-import { managedLaunchStatePath } from "@lando/container-runtime/podman/managed-invocation";
+import {
+  managedLaunchStatePath,
+  withoutManagedNetworkEnv,
+} from "@lando/container-runtime/podman/managed-invocation";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { writeFileAtomic } from "@lando/state-store/atomic";
 import { Effect, Predicate } from "effect";
@@ -11,6 +14,8 @@ import type { PodmanServiceSpec } from "./podman-service-runner.ts";
 interface RuntimeLaunchState {
   readonly pid: number;
   readonly env: Readonly<Record<string, string>>;
+  /** Epoch milliseconds; a record without it is older than any config. */
+  readonly launchedAt?: number;
   readonly runtimeBundleVersion?: string;
   /** Observed after the service is ready; absent for a launch that predates the observation. */
   readonly containerCgroups?: ContainerCgroups;
@@ -35,6 +40,8 @@ const parseRuntimeLaunchState = (raw: string): RuntimeLaunchState | undefined =>
     env[key] = value;
   }
 
+  const launchedAt = parsed.launchedAt;
+  if (launchedAt !== undefined && typeof launchedAt !== "number") return undefined;
   const runtimeBundleVersion = parsed.runtimeBundleVersion;
   if (runtimeBundleVersion !== undefined && typeof runtimeBundleVersion !== "string") return undefined;
   const containerCgroups = parsed.containerCgroups;
@@ -43,6 +50,7 @@ const parseRuntimeLaunchState = (raw: string): RuntimeLaunchState | undefined =>
   return {
     pid: parsed.pid,
     env,
+    ...(launchedAt === undefined ? {} : { launchedAt }),
     ...(runtimeBundleVersion === undefined ? {} : { runtimeBundleVersion }),
     ...(containerCgroups === undefined ? {} : { containerCgroups }),
   };
@@ -77,20 +85,29 @@ const sameSpecEnv = (
   );
 };
 
+/**
+ * Whether the service launched as `pid` is the one `spec` describes. Network settings from a launch
+ * after `configReadAt` may come from newer config than this process holds, so they always match.
+ */
 export const recordedLaunchMatchesSpec = (
   pidPath: string,
   pid: number,
   spec: PodmanServiceSpec,
   runtimeBundleVersion?: string,
+  configReadAt?: number,
 ): Effect.Effect<boolean> =>
   readLaunchState(pidPath).pipe(
-    Effect.map(
-      (state) =>
-        state !== undefined &&
-        state.pid === pid &&
-        sameSpecEnv(state.env, spec.env) &&
-        (runtimeBundleVersion === undefined || state.runtimeBundleVersion === runtimeBundleVersion),
-    ),
+    Effect.map((state) => {
+      if (state === undefined || state.pid !== pid) return false;
+      const launchedLater =
+        configReadAt !== undefined && state.launchedAt !== undefined && state.launchedAt > configReadAt;
+      return (
+        (launchedLater
+          ? sameSpecEnv(withoutManagedNetworkEnv(state.env), withoutManagedNetworkEnv(spec.env ?? {}))
+          : sameSpecEnv(state.env, spec.env)) &&
+        (runtimeBundleVersion === undefined || state.runtimeBundleVersion === runtimeBundleVersion)
+      );
+    }),
   );
 
 export const writeLaunchState = (
@@ -98,12 +115,14 @@ export const writeLaunchState = (
   pid: number,
   spec: PodmanServiceSpec,
   runtimeBundleVersion?: string,
+  launchedAt?: number,
 ): Effect.Effect<void, ProviderUnavailableError> =>
   Effect.tryPromise({
     try: async () => {
       const state: RuntimeLaunchState = {
         pid,
         env: spec.env ?? {},
+        ...(launchedAt === undefined ? {} : { launchedAt }),
         ...(runtimeBundleVersion === undefined ? {} : { runtimeBundleVersion }),
       };
       const path = launchStatePath(pidPath);

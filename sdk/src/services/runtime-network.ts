@@ -5,6 +5,11 @@ import type { RegistryMirrors } from "../schema/registry-mirrors.ts";
 
 /** Network settings from Lando's own config that a Lando-managed runtime pulls images with. */
 export interface RuntimeNetworkSettingsShape {
+  /**
+   * When this process read its config, in epoch milliseconds. A runtime keeps settings that were
+   * applied after this, because they may come from newer config.
+   */
+  readonly configReadAt: number;
   /** Absent when Lando config sets no proxy; the runtime then keeps the one it inherits. */
   readonly proxy?: NetworkTrustPlan["proxy"];
   /** Absent when Lando config adds no certificate authority. */
@@ -17,8 +22,8 @@ export interface RuntimeNetworkSettingsShape {
 }
 
 /**
- * Supplied when the host builds a runtime provider, and undefined when Lando config sets none of
- * these. Proxy variables from the caller's shell never appear here.
+ * Supplied when the host builds a runtime provider, with only `configReadAt` when Lando config sets
+ * none of these. Proxy variables from the caller's shell never appear here.
  */
 export const RuntimeNetworkSettings = Context.Reference<RuntimeNetworkSettingsShape | undefined>(
   "@lando/sdk/RuntimeNetworkSettings",

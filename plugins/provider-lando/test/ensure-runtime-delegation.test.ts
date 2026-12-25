@@ -118,7 +118,11 @@ describe("ensureRuntime delegated scope launch", () => {
       expect(recorded.scopes).toEqual([
         { systemdRun: "/usr/bin/systemd-run", userRuntimeDir: "/run/user/1000" },
       ]);
-      expect(await launchRecord(p)).toMatchObject({ pid: 9999, containerCgroups: "delegated" });
+      expect(await launchRecord(p)).toMatchObject({
+        pid: 9999,
+        containerCgroups: "delegated",
+        launchedAt: expect.any(Number),
+      });
     });
   });
 

@@ -24,8 +24,8 @@ import {
   RuntimeNetworkSettings,
 } from "@lando/sdk/services";
 import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Context, Effect, Option } from "effect";
-import { GlobalConfigSources } from "../services/config.ts";
+import { Clock, Context, Effect, Option } from "effect";
+import { type GlobalConfigSnapshot, GlobalConfigSources } from "../services/config.ts";
 import { resolveScopedHostEnv } from "../services/host-execution-context.ts";
 import { proxyCredentialRedactions } from "../services/proxy-redaction.ts";
 import { resolveRuntimeNetworkSettings } from "../services/runtime-network.ts";
@@ -52,6 +52,7 @@ interface ProviderRuntimeContext {
   readonly errorRedactor: Redactor;
   readonly configService: Context.Service.Shape<typeof ConfigService>;
   readonly configSources: Option.Option<Context.Service.Shape<typeof GlobalConfigSources>>;
+  readonly configSnapshot: Option.Option<Context.Service.Shape<typeof GlobalConfigSnapshot>>;
   readonly hostEnv?: Readonly<Record<string, string | undefined>>;
 }
 
@@ -69,7 +70,14 @@ export const makeProviderFactory = (services: ProviderRuntimeContext) => {
   const networkSettings = Effect.fnUntraced(function* (
     env: Readonly<Record<string, string | undefined>> | undefined,
   ) {
-    const settings = yield* resolveRuntimeNetworkSettings(services.configService, env ?? process.env).pipe(
+    const configReadAt = Option.isSome(services.configSnapshot)
+      ? services.configSnapshot.value.coldConfig.readAt
+      : yield* Clock.currentTimeMillis;
+    const settings = yield* resolveRuntimeNetworkSettings(
+      services.configService,
+      env ?? process.env,
+      configReadAt,
+    ).pipe(
       Effect.provide(
         Option.match(services.configSources, {
           onNone: Context.empty,
@@ -77,7 +85,7 @@ export const makeProviderFactory = (services: ProviderRuntimeContext) => {
         }),
       ),
     );
-    const { http, https } = settings?.proxy ?? {};
+    const { http, https } = settings.proxy ?? {};
     if (Option.isSome(redaction))
       yield* redaction.value.registerValues(
         proxyCredentialRedactions([http, https].filter((url) => url !== undefined)),

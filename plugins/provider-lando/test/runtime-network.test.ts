@@ -23,6 +23,8 @@ const CORP_PEM = "-----BEGIN CERTIFICATE-----\ncorp\n-----END CERTIFICATE-----\n
 const DEFAULT_REGISTRIES = 'unqualified-search-registries = ["docker.io"]\n';
 const DIGEST = "LANDO_MANAGED_NETWORK_SETTINGS";
 
+type NetworkSettings = Omit<RuntimeNetworkSettingsShape, "configReadAt">;
+
 const runtimePaths = (root: string) => ({
   podmanBin: join(root, "bin", "podman"),
   runtimeBinDir: join(root, "bin"),
@@ -52,9 +54,18 @@ const makeRuntime = (root: string) => {
   let running: number | undefined;
   let marker: string | null = null;
   const ensure = (
-    settings?: RuntimeNetworkSettingsShape,
-    key = "key",
-    env: Readonly<Record<string, string | undefined>> = process.env,
+    settings: NetworkSettings = {},
+    {
+      key = "key",
+      env = process.env,
+      configReadAt = Date.now(),
+      runtimeBundleVersion,
+    }: {
+      readonly key?: string;
+      readonly env?: Readonly<Record<string, string | undefined>>;
+      readonly configReadAt?: number;
+      readonly runtimeBundleVersion?: string;
+    } = {},
   ) =>
     Effect.runPromise(
       ensureRuntime({
@@ -101,7 +112,14 @@ const makeRuntime = (root: string) => {
         },
         bootIdReader: () => Effect.succeed("boot"),
         pidNamespaceReader: () => Effect.succeed("pid:[1]"),
-        ...(settings === undefined ? {} : { runtimeNetwork: { settings, digestKey: Effect.succeed(key) } }),
+        ...(runtimeBundleVersion === undefined ? {} : { runtimeBundleVersion }),
+        runtimeNetwork: {
+          settings: { configReadAt, ...settings },
+          digestKey:
+            Object.keys(settings).length === 0
+              ? Effect.die("nothing to tell apart when nothing is configured")
+              : Effect.succeed(key),
+        },
       }),
     );
   return { paths, launches, ensure };
@@ -138,7 +156,7 @@ describe("the managed Linux service", () => {
       const { launches, ensure } = makeRuntime(root);
       const mirrors = { "docker.io": ["mirror.gcr.io"], "ghcr.io": ["mirror.corp.example"] };
       const reordered = { "ghcr.io": ["mirror.corp.example"], "docker.io": ["mirror.gcr.io"] };
-      const steps: ReadonlyArray<readonly [RuntimeNetworkSettingsShape | undefined, number]> = [
+      const steps: ReadonlyArray<readonly [NetworkSettings | undefined, number]> = [
         [undefined, 1],
         [{ proxy: PROXY }, 2],
         [{ proxy: { ...PROXY } }, 2],
@@ -159,12 +177,12 @@ describe("the managed Linux service", () => {
   test("records only a keyed digest of the proxy", () =>
     withRoot(async (root) => {
       const { paths, launches, ensure } = makeRuntime(root);
-      await ensure({ proxy: PROXY }, "first-key");
+      await ensure({ proxy: PROXY }, { key: "first-key" });
       const record = await readFile(`${paths.pidPath}.launch.json`, "utf8");
       expect(record).toContain(DIGEST);
       expect(JSON.stringify(launches)).not.toContain(PASSWORD);
       expect(record).not.toContain("proxy.corp");
-      await ensure({ proxy: PROXY }, "second-key");
+      await ensure({ proxy: PROXY }, { key: "second-key" });
       expect(launches[1]?.env?.[DIGEST]).not.toBe(launches[0]?.env?.[DIGEST]);
     }));
 
@@ -193,6 +211,49 @@ describe("the managed Linux service", () => {
       expect(launches[0]?.env).not.toHaveProperty("SSL_CERT_DIR");
     }));
 
+  const MIRRORS = { registryMirrors: { "docker.io": ["mirror.gcr.io"] } };
+  test.each<readonly [string, NetworkSettings]>([
+    ["with other settings", { proxy: PROXY, ca: { trustHost: false, certificates: certificates(CORP_PEM) } }],
+    ["with no settings", {}],
+  ])("a process %s leaves a service launched after it read its config alone", (_name, stale) =>
+    withRoot(async (root) => {
+      const { paths, launches, ensure } = makeRuntime(root);
+      const registries = join(paths.configDir, "registries.conf");
+      const configReadAt = Date.now() - 1;
+      await ensure(MIRRORS);
+      const written = await readFile(registries, "utf8");
+      await ensure(stale, { configReadAt });
+      expect(launches).toHaveLength(1);
+      expect(await readFile(registries, "utf8")).toBe(written);
+
+      await ensure(stale, { configReadAt, runtimeBundleVersion: "9.9.9" });
+      expect(launches).toHaveLength(2);
+      expect(launches[1]?.env?.[DIGEST] === undefined).toBe(Object.keys(stale).length === 0);
+    }),
+  );
+
+  test("a process with older config leaves a service without settings alone", () =>
+    withRoot(async (root) => {
+      const { launches, ensure } = makeRuntime(root);
+      const configReadAt = Date.now() - 1;
+      await ensure();
+      await ensure({ proxy: PROXY }, { configReadAt });
+      expect(launches).toHaveLength(1);
+    }));
+
+  test("a launch record without a time counts as older than any config", () =>
+    withRoot(async (root) => {
+      const { paths, launches, ensure } = makeRuntime(root);
+      await ensure();
+      const file = `${paths.pidPath}.launch.json`;
+      const { launchedAt: _launchedAt, ...record } = JSON.parse(await readFile(file, "utf8"));
+      await writeFile(file, JSON.stringify(record));
+      await ensure({}, { configReadAt: 0 });
+      expect(launches).toHaveLength(1);
+      await ensure({ proxy: PROXY }, { configReadAt: 0 });
+      expect(launches).toHaveLength(2);
+    }));
+
   test("keeps the roots the user's own SSL_CERT_FILE supplies, and the host's when that file is gone", () =>
     withRoot(async (root) => {
       const { paths, ensure } = makeRuntime(root);
@@ -201,12 +262,12 @@ describe("the managed Linux service", () => {
       await writeFile(own, ownPem);
       const bundle = join(paths.configDir, "ca", "ca-bundle.pem");
       const ca = (pem: string) => ({ ca: { trustHost: true, certificates: certificates(pem) } });
-      await ensure(ca(CORP_PEM), "key", { ...process.env, SSL_CERT_FILE: own });
+      await ensure(ca(CORP_PEM), { env: { ...process.env, SSL_CERT_FILE: own } });
       expect(await readFile(bundle, "utf8")).toBe(ownPem + CORP_PEM);
 
       await rm(own);
       const next = CORP_PEM.replace("corp", "next");
-      await ensure(ca(next), "key", { ...process.env, SSL_CERT_FILE: own });
+      await ensure(ca(next), { env: { ...process.env, SSL_CERT_FILE: own } });
       const fallback = await readFile(bundle, "utf8");
       expect(fallback.endsWith(next)).toBe(true);
       expect(fallback.match(/BEGIN CERTIFICATE/gu)?.length ?? 0).toBeGreaterThan(20);
@@ -319,7 +380,7 @@ test.skipIf(process.platform !== "linux")(
             runtimeConfigDir: paths.configDir,
             providerSocketPath: paths.socketPath,
             providerPidPath: paths.pidPath,
-            runtimeNetwork: { settings: { proxy: PROXY }, digestKey: Effect.succeed("key") },
+            runtimeNetwork: { settings: { configReadAt: 0, proxy: PROXY }, digestKey: Effect.succeed("key") },
           }),
         );
         await Effect.runPromise(provider.ensureReady ?? Effect.void);

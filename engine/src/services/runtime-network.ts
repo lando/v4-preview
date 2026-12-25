@@ -20,14 +20,15 @@ const caError = (cause: { readonly message: string; readonly remediation: string
   });
 
 /**
- * The network settings from Lando config that a Lando-managed runtime applies, or undefined when it
- * sets none. The shell's proxy variables are left out on purpose: the runtime inherits them when it
- * launches, and reading them here would relaunch it whenever two shells differ.
+ * The network settings from Lando config that a Lando-managed runtime applies. The shell's proxy
+ * variables are left out on purpose: the runtime inherits them when it launches, and reading them
+ * here would relaunch it whenever two shells differ.
  */
 export const resolveRuntimeNetworkSettings = Effect.fnUntraced(function* (
   config: Context.Service.Shape<typeof ConfigService>,
   env: Readonly<Record<string, string | undefined>>,
-): Effect.fn.Return<RuntimeNetworkSettingsShape | undefined> {
+  configReadAt: number,
+): Effect.fn.Return<RuntimeNetworkSettingsShape> {
   const outboundProxy = yield* config.get("outboundProxy");
   const tls = yield* config.get("tls");
   const registryMirrors = yield* config.get("registryMirrors");
@@ -55,8 +56,8 @@ export const resolveRuntimeNetworkSettings = Effect.fnUntraced(function* (
         };
   const mirrors =
     registryMirrors === undefined || Object.keys(registryMirrors).length === 0 ? undefined : registryMirrors;
-  if (proxy === undefined && ca === undefined && mirrors === undefined) return undefined;
   return {
+    configReadAt,
     ...(proxy === undefined ? {} : { proxy }),
     ...(ca === undefined ? {} : { ca }),
     ...(mirrors === undefined ? {} : { registryMirrors: mirrors }),

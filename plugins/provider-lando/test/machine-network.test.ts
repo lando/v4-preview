@@ -13,6 +13,8 @@ import { guestNetworkScript, makeMachineNetworkSync } from "../src/machine-netwo
 import { type PodmanMachineRunner, providerStatePath } from "../src/setup.ts";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
+type NetworkSettings = Omit<RuntimeNetworkSettingsShape, "configReadAt">;
+
 const PASSWORD = 's3cret%"word';
 const PROXY = { https: `http://me:${PASSWORD}@localhost:8080`, noProxy: ["corp.example"] };
 const CORP_PEM = "-----BEGIN CERTIFICATE-----\ncorp\n-----END CERTIFICATE-----\n";
@@ -72,7 +74,7 @@ const makeMachine = async (options: {
     upgrade: Effect.die("must not upgrade"),
     teardown: Effect.die("must not tear down"),
   };
-  const ensure = (settings?: RuntimeNetworkSettingsShape) =>
+  const ensure = (settings: NetworkSettings = {}, configReadAt = Date.now()) =>
     Effect.runPromise(
       ensureRuntime({
         platform,
@@ -110,7 +112,7 @@ const makeMachine = async (options: {
             stream: () => Stream.die("unused"),
             streamWithExit: () => Stream.die("unused"),
           }),
-          ...(settings === undefined ? {} : { network: { settings, digestKey: Effect.succeed("key") } }),
+          network: { settings: { configReadAt, ...settings }, digestKey: Effect.succeed("key") },
         }),
       }),
     );
@@ -146,7 +148,7 @@ describe("bringing the machine in line with Lando config", () => {
 
   test("applies each change once, and removes everything once", async () => {
     await using machine = await makeMachine({});
-    const steps: ReadonlyArray<readonly [RuntimeNetworkSettingsShape | undefined, number]> = [
+    const steps: ReadonlyArray<readonly [NetworkSettings | undefined, number]> = [
       [{ proxy: PROXY }, 1],
       [{ proxy: PROXY }, 1],
       [{ registryMirrors: { "docker.io": ["mirror.gcr.io"] } }, 2],
@@ -158,6 +160,29 @@ describe("bringing the machine in line with Lando config", () => {
       expect(machine.spawned).toHaveLength(expected);
     }
     expect(machine.spawned[2]?.stdin).toBe(guestNetworkScript({}, { wsl: false }));
+  });
+
+  test("a process never replaces what was applied after it read its config", async () => {
+    await using machine = await makeMachine({});
+    const readBefore = Date.now() - 1;
+    await machine.ensure({ proxy: PROXY });
+    await machine.ensure({}, readBefore);
+    await machine.ensure({ registryMirrors: { "docker.io": ["mirror.gcr.io"] } }, readBefore);
+    expect(machine.spawned).toHaveLength(1);
+    await machine.ensure();
+    expect(machine.spawned).toHaveLength(2);
+    await machine.ensure({ proxy: PROXY }, readBefore);
+    expect(machine.spawned).toHaveLength(2);
+  });
+
+  test("any process redoes a change that was interrupted", async () => {
+    await using machine = await makeMachine({});
+    const readBefore = Date.now() - 1;
+    machine.failGuest(true);
+    await expect(machine.ensure({ proxy: PROXY })).rejects.toBeInstanceOf(ProviderUnavailableError);
+    machine.failGuest(false);
+    await machine.ensure({}, readBefore);
+    expect(machine.spawned.at(-1)?.stdin).toBe(guestNetworkScript({}, { wsl: false }));
   });
 
   test("sends the script over stdin to root, and shows no password in arguments or records", async () => {

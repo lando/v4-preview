@@ -86,6 +86,14 @@ const managedNetworkEnv = ({ digest, ca }: ManagedPodmanNetwork): Readonly<Recor
   ...(ca === undefined || ca.trustHost ? {} : { SSL_CERT_DIR: dirname(ca.bundlePath) }),
 });
 
+/** The launch identity without what {@link ManagedPodmanNetwork} adds to it. */
+export const withoutManagedNetworkEnv = ({
+  LANDO_MANAGED_NETWORK_SETTINGS: _digest,
+  SSL_CERT_FILE: _bundle,
+  SSL_CERT_DIR: _bundleDir,
+  ...identity
+}: Readonly<Record<string, string>>): Readonly<Record<string, string>> => identity;
+
 export const privateRuntimeDirName = (canonicalRuntimeDir: string): string => {
   const digest = createHash("sha256").update(canonicalRuntimeDir).digest("hex");
   return `${PRIVATE_RUNTIME_DIR_PREFIX}${digest.slice(0, PRIVATE_RUNTIME_HASH_HEX_LENGTH)}`;

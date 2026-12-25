@@ -11,7 +11,7 @@ import { type RetryPolicy, runProbe } from "@lando/sdk/probe";
 import { type HostPlatform, hostPlatformFamily } from "@lando/sdk/schema";
 import { storeErrorRemediation } from "@lando/state-store";
 import { writeFileAtomic } from "@lando/state-store/atomic";
-import { Duration, Effect, Exit } from "effect";
+import { Clock, Duration, Effect, Exit } from "effect";
 import { type EnsureManagedCatatonitOptions, ensureManagedCatatonit } from "./catatonit-provision.ts";
 import { needsDelegatedRelaunch, verifyServicePlacement } from "./delegated-launch.ts";
 import { type DelegatedScopeHost, delegatedLaunchEligibility } from "./delegated-scope.ts";
@@ -46,11 +46,12 @@ import {
   makeSystemRootlessProbes,
 } from "./rootless-preflight.ts";
 import type { ArtifactDownload } from "./runtime-bundle.ts";
-import { writeManagedRuntimeContainersConf } from "./runtime-config.ts";
+import { writeManagedRegistriesConf, writeManagedRuntimeContainersConf } from "./runtime-config.ts";
 import { writeLaunchState } from "./runtime-launch-state.ts";
 import {
   type LoadedRuntimeNetwork,
   type RuntimeNetwork,
+  hasNetworkSettings,
   loadRuntimeNetwork,
   managedPodmanNetwork,
   registryMirrorsToml,
@@ -65,8 +66,9 @@ import {
 
 const hostSecretsRedactor = () => standaloneSecretsRedactor({ ...process.env });
 
-export interface EnsureRuntimeDeps extends Omit<LinuxRuntimeHealthDeps, "privateRuntimeDir" | "network"> {
-  /** Lando config's proxy, CAs, and mirrors; absent when it sets none. */
+export interface EnsureRuntimeDeps
+  extends Omit<LinuxRuntimeHealthDeps, "privateRuntimeDir" | "network" | "configReadAt"> {
+  /** Lando config's proxy, CAs, and mirrors, and when it was read. */
   readonly runtimeNetwork?: RuntimeNetwork;
   readonly privateRuntimeDir?: string | undefined;
   /** Invocation environment used to resolve the runtime base, matching rootless preflight. */
@@ -211,7 +213,14 @@ const launchRuntime = Effect.fn("ProviderLando.launchRuntime")(function* (
   });
 
   yield* writeCaBundle(deps.configDir, deps.loadedNetwork?.ca, deps.env ?? process.env);
+  const mirrors = deps.loadedNetwork?.registryMirrors;
+  yield* writeManagedRegistriesConf(
+    deps.configDir,
+    mirrors === undefined ? undefined : registryMirrorsToml(mirrors),
+  );
   yield* deps.admit ?? Effect.void;
+  // Taken before the launch: config read from here on is at least as new as what it applies.
+  const launchedAt = yield* Clock.currentTimeMillis;
   const pid = yield* deps.serviceRunner.launch(spec, scope, resolution).pipe(
     Effect.catch((launchError: RuntimeLaunchError) => {
       const launchCause = launchError.cause;
@@ -228,9 +237,13 @@ const launchRuntime = Effect.fn("ProviderLando.launchRuntime")(function* (
 
   const recordLaunch =
     deps.recordLaunch?.(pid, spec) ??
-    writeLaunchState(deps.pidPath, pid, spec, deps.runtimeBundleVersion ?? deps.installedRuntimeVersion).pipe(
-      Effect.andThen(writePidFile(deps.pidPath, pid)),
-    );
+    writeLaunchState(
+      deps.pidPath,
+      pid,
+      spec,
+      deps.runtimeBundleVersion ?? deps.installedRuntimeVersion,
+      launchedAt,
+    ).pipe(Effect.andThen(writePidFile(deps.pidPath, pid)));
   yield* recordLaunch.pipe(
     Effect.onExit((exit) => (Exit.isFailure(exit) ? deps.serviceRunner.terminate(pid) : Effect.void)),
   );
@@ -358,11 +371,14 @@ const ensureLinuxRuntime = Effect.fn("ProviderLando.ensureLinuxRuntime")(functio
     const serviceHealthchecks = runtimeSchedulesNativeHealth(installedRuntimeVersion);
     const { runtimeNetwork } = input;
     const loadedNetwork =
-      runtimeNetwork === undefined ? undefined : yield* loadRuntimeNetwork(runtimeNetwork.settings);
+      runtimeNetwork !== undefined && hasNetworkSettings(runtimeNetwork.settings)
+        ? yield* loadRuntimeNetwork(runtimeNetwork.settings)
+        : undefined;
     const deps: EnsureRuntimeDeps & LinuxRuntimeHealthDeps & InstalledRuntime = {
       ...input,
       installedRuntimeVersion,
       serviceHealthchecks,
+      ...(runtimeNetwork === undefined ? {} : { configReadAt: runtimeNetwork.settings.configReadAt }),
       ...(runtimeNetwork === undefined || loadedNetwork === undefined
         ? {}
         : {
@@ -380,9 +396,6 @@ const ensureLinuxRuntime = Effect.fn("ProviderLando.ensureLinuxRuntime")(functio
           runtimeBinDir,
           runtimeConfigDir: deps.configDir,
           serviceHealthchecks,
-          ...(loadedNetwork?.registryMirrors === undefined
-            ? {}
-            : { registryMirrors: registryMirrorsToml(loadedNetwork.registryMirrors) }),
         });
       }
       if (deps.nftProvision !== undefined) {

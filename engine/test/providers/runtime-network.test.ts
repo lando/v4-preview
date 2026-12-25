@@ -3,7 +3,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import tls from "node:tls";
-import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { acquireColdConfig } from "@lando/paths";
+import { type ConfigError, ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   HostEnvironment,
   RuntimeNetworkSettings,
@@ -12,17 +13,22 @@ import {
 } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Effect, Layer, Result } from "effect";
-import { GlobalConfigSources } from "../../src/services/config.ts";
+import { TestClock } from "effect/testing";
+import { type GlobalConfigSnapshot, GlobalConfigSources, layerWith } from "../../src/services/config.ts";
 import { plan, registryLayer } from "./fixtures/error-registry.ts";
 
 const SHELL_PROXY = { HTTPS_PROXY: "http://shell.example:3128", ALL_PROXY: "http://shell.example:3128" };
 const [ROOT = ""] = tls.rootCertificates;
+
+/** The test clock stands at 0, so this is the time the settings were resolved. */
+const NOTHING = { configReadAt: 0 };
 
 /** What a provider sees when it is built under this config and shell. */
 const settingsFor = async (input: {
   readonly config?: Readonly<Record<string, unknown>>;
   readonly env?: Readonly<Record<string, string>>;
   readonly envSource?: boolean;
+  readonly configLayer?: Layer.Layer<GlobalConfigSources | GlobalConfigSnapshot, ConfigError>;
 }): Promise<RuntimeNetworkSettingsShape | undefined> => {
   const env = { ...SHELL_PROXY, ...input.env };
   const seen: Array<RuntimeNetworkSettingsShape | undefined> = [];
@@ -39,14 +45,16 @@ const settingsFor = async (input: {
           },
         }).pipe(
           Layer.provide(
-            Layer.succeed(GlobalConfigSources, {
-              env,
-              sources: { user: true, env: input.envSource ?? true },
-            }),
+            input.configLayer ??
+              Layer.succeed(GlobalConfigSources, {
+                env,
+                sources: { user: true, env: input.envSource ?? true },
+              }),
           ),
         ),
       ),
       Effect.provideService(HostEnvironment, env),
+      Effect.provide(TestClock.layer()),
     ),
   );
   expect(seen).toHaveLength(1);
@@ -65,8 +73,17 @@ const withPem = async <A>(run: (path: string) => Promise<A>): Promise<A> => {
 };
 
 test("a shell proxy alone gives the runtime no settings", async () => {
-  expect(await settingsFor({})).toBeUndefined();
-  expect(await settingsFor({ config: { registryMirrors: {}, tls: { ca: {} } } })).toBeUndefined();
+  expect(await settingsFor({})).toEqual(NOTHING);
+  expect(await settingsFor({ config: { registryMirrors: {}, tls: { ca: {} } } })).toEqual(NOTHING);
+});
+
+test("a provider built later still gets the time the config was read", async () => {
+  const inputs = { env: {}, sources: { user: false, env: false } };
+  const { coldConfig } = acquireColdConfig(inputs);
+  expect(coldConfig.readAt).toBeGreaterThan(0);
+  expect(await settingsFor({ configLayer: layerWith({ ...inputs, coldConfig }) })).toEqual({
+    configReadAt: coldConfig.readAt,
+  });
 });
 
 test("the configured proxy and mirrors reach the provider without the shell's proxy", async () => {
@@ -77,6 +94,7 @@ test("the configured proxy and mirrors reach the provider without the shell's pr
     },
   });
   expect(settings).toEqual({
+    ...NOTHING,
     proxy: { http: "http://proxy.corp:8080", noProxy: ["corp.example"] },
     registryMirrors: { "docker.io": ["mirror.gcr.io"] },
   });
@@ -84,7 +102,7 @@ test("the configured proxy and mirrors reach the provider without the shell's pr
 
 test("a proxy set to null still decides, so the shell's proxy does not", async () => {
   const settings = await settingsFor({ config: { outboundProxy: { https: null } } });
-  expect(settings).toEqual({ proxy: { noProxy: [] } });
+  expect(settings).toEqual({ ...NOTHING, proxy: { noProxy: [] } });
 });
 
 test("certificates come from config and LANDO_TLS_CA_CERTS", () =>
@@ -97,7 +115,7 @@ test("certificates come from config and LANDO_TLS_CA_CERTS", () =>
     const variable = await settingsFor({ env });
     expect(variable?.ca?.trustHost).toBe(true);
     expect(await Effect.runPromise(variable?.ca?.certificates ?? Effect.succeed([]))).toEqual([ROOT]);
-    expect(await settingsFor({ env, envSource: false })).toBeUndefined();
+    expect(await settingsFor({ env, envSource: false })).toEqual(NOTHING);
   }));
 
 test.each([

@@ -45,7 +45,7 @@ import { canonicalMissingAppRoot } from "../operations/app-mutation-lock.ts";
 import { makeLandoPluginContext } from "../plugins/context.ts";
 import { PluginContributionGraph } from "../plugins/contribution-graph.ts";
 import { makePluginCapabilityIndex } from "../plugins/module-set.ts";
-import { GlobalConfigSources } from "../services/config.ts";
+import { GlobalConfigSnapshot, GlobalConfigSources } from "../services/config.ts";
 import { resolveScopedHostEnv } from "../services/host-execution-context.ts";
 import { captureHostProbeRunners } from "../subsystems/healthcheck/attempt.ts";
 import { TeardownProvider } from "./app-placement.ts";
@@ -320,6 +320,7 @@ export const makeRuntimeProviderRegistry = (
         errorRedactor,
         configService,
         configSources: captured,
+        configSnapshot: yield* Effect.serviceOption(GlobalConfigSnapshot),
         ...(capturedEnv === undefined ? {} : { hostEnv: capturedEnv }),
       });
 

@@ -366,6 +366,7 @@ const expectPersistedLaunchState = async (
   expect(JSON.parse(await readFile(`${p.pidPath}.launch.json`, "utf8"))).toEqual({
     pid,
     env: canonicalEnv(p),
+    launchedAt: expect.any(Number),
     runtimeBundleVersion,
   });
 };

@@ -24,6 +24,8 @@ export interface LinuxRuntimeHealthDeps {
   readonly serviceHealthchecks?: boolean;
   /** The configured network settings the running service must have been launched with. */
   readonly network?: ManagedPodmanNetwork;
+  /** When this process read its config; it keeps network settings launched after that. */
+  readonly configReadAt?: number;
   readonly generationStore?: RuntimeGenerationStore;
   readonly bootIdReader?: () => Effect.Effect<string, unknown>;
   readonly pidNamespaceReader?: () => Effect.Effect<string, unknown>;
@@ -100,7 +102,8 @@ const currentRuntimeIsOwned = Effect.fnUntraced(function* (
   const serviceProcess = yield* deps.serviceRunner.isServiceProcess?.(pid, spec) ?? Effect.succeed(false);
   if (serviceProcess) yield* verifyRuntimeDirectoryTransition(deps);
   return (
-    serviceProcess && (yield* recordedLaunchMatchesSpec(deps.pidPath, pid, spec, deps.runtimeBundleVersion))
+    serviceProcess &&
+    (yield* recordedLaunchMatchesSpec(deps.pidPath, pid, spec, deps.runtimeBundleVersion, deps.configReadAt))
   );
 });
 
