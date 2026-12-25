@@ -647,7 +647,7 @@ describe("applied plan records", () => {
       layout === "per-app"
         ? Schema.decodeUnknownSync(AppliedPlan)(raw)
         : Schema.decodeUnknownSync(AppliedPlans)(raw)[plan.id];
-    expect(APPLIED_STATE_VERSION).toBe(25);
+    expect(APPLIED_STATE_VERSION).toBe(26);
     expect(decoded).toEqual(Schema.decodeUnknownSync(AppliedAppPlan)(historicalWriterValue));
     expect(decoded).toEqual(record);
   });
@@ -988,4 +988,23 @@ test("reads a v24 plan that has no key-value endpoint", () => {
   const migrated = migrateAppliedPlan(Schema.encodeSync(AppliedAppPlan)(source), 24);
   expect(migrated).toEqual(source);
   expect(migrated?.services[ServiceName.make("cache")]).not.toHaveProperty("keyValueEndpoint");
+});
+
+test("reads a v25 plan unchanged and round-trips the scratch-app reason", () => {
+  const service = ServiceName.make("web");
+  const planned = (reason: "service-opt-out" | "scratch-app") =>
+    makeAppliedAppPlanFixture({
+      id: AppId.make("before-scratch-reason"),
+      name: "Before Scratch Reason",
+      slug: "before-scratch-reason",
+      root: AbsolutePath.make("/tmp/before-scratch-reason"),
+      provider: ProviderId.make("lando"),
+      services: { [service]: makeServicePlanFixture({ name: service }) },
+      primaryService: service,
+      fileSyncPolicy: { reason, services: { [service]: { mode: "ordinary", reason } } },
+    });
+  const v25 = planned("service-opt-out");
+  expect(migrateAppliedPlan(Schema.encodeSync(AppliedAppPlan)(v25), 25)).toEqual(v25);
+  const v26 = planned("scratch-app");
+  expect(Schema.decodeUnknownSync(AppliedPlan)(Schema.encodeSync(AppliedAppPlan)(v26))).toEqual(v26);
 });
