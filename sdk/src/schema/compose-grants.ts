@@ -4,8 +4,14 @@ import { layerMerge } from "./layer-merge.ts";
 
 const REPLACE = { kind: "replace" } as const;
 
+// A grant names a secret and says where its file goes, so its own fields hold no secret bytes. Annotate each one,
+// not the entry: a key the entry does not know (a misplaced `content`) can hold the secret itself.
+const NotCredentialText = Schema.String.annotate({ [SchemaNotCredentialAnnotationId]: true });
+const NotCredentialNumber = Schema.Number.annotate({ [SchemaNotCredentialAnnotationId]: true });
+const NumberOrText = Schema.Union([NotCredentialNumber, NotCredentialText]);
+
 /** A file mode: a number, or an octal string. */
-export const PERMISSION_MODE = Schema.Union([Schema.Number, Schema.String]);
+export const PERMISSION_MODE = NumberOrText;
 
 export const ExtensionRecord = Schema.Record(
   Schema.TemplateLiteral(["x-", Schema.String]),
@@ -18,10 +24,10 @@ export const ExtensionRecord = Schema.Record(
 const composeGrantEntry = <Owner extends Schema.Top>(owner: Owner, target: string) =>
   Schema.StructWithRest(
     Schema.Struct({
-      source: Schema.optionalKey(Schema.String).annotate({
+      source: Schema.optionalKey(NotCredentialText).annotate({
         description: "Top-level configs or secrets entry name this grant references.",
       }),
-      target: Schema.optionalKey(Schema.String).annotate({ description: target }),
+      target: Schema.optionalKey(NotCredentialText).annotate({ description: target }),
       uid: Schema.optionalKey(owner).annotate({
         description: "Optional numeric user id applied to the granted file.",
       }),
@@ -40,27 +46,27 @@ export const ComposeConfigEntry = composeGrantEntry(
   "In-container path for the mounted config; defaults to /<source>.",
 );
 export const ComposeSecretEntry = composeGrantEntry(
-  Schema.Union([Schema.Number, Schema.String]),
+  NumberOrText,
   "In-container path for the secret file; a relative path is under /run/secrets, and the default is /run/secrets/<source>.",
 );
 
 export const BuildSecretEntry = composeGrantEntry(
-  Schema.Union([Schema.Number, Schema.String]),
+  NumberOrText,
   "Build secret id: the id in a Dockerfile RUN --mount=type=secret, and the file name under /run/secrets in build.artifact steps; the default is the source name.",
 );
 
-/** Source-name strings or long entries carry a reference and layout, never secret bytes. */
+/** Source-name strings or long entries. */
 export const composeGrantInput = <
   Entry extends typeof ComposeConfigEntry | typeof ComposeSecretEntry | typeof BuildSecretEntry,
 >(
   entry: Entry,
   description: string,
 ) =>
-  layerMerge(Schema.Array(Schema.Union([Schema.String, entry])), REPLACE)
-    .annotate({ description, [SchemaNotCredentialAnnotationId]: true })
+  layerMerge(Schema.Array(Schema.Union([NotCredentialText, entry])), REPLACE)
+    .annotate({ description })
     .pipe(
       Schema.decodeTo(
-        layerMerge(Schema.Array(entry), REPLACE).annotate({ [SchemaNotCredentialAnnotationId]: true }),
+        layerMerge(Schema.Array(entry), REPLACE),
         SchemaTransformation.transform<
           ReadonlyArray<Entry["Encoded"]>,
           ReadonlyArray<string | Entry["Type"]>
@@ -71,4 +77,4 @@ export const composeGrantInput = <
         }),
       ),
     )
-    .annotate({ description, [SchemaNotCredentialAnnotationId]: true });
+    .annotate({ description });

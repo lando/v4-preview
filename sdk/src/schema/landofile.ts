@@ -1253,16 +1253,19 @@ export const BunShellScriptFrontMatter = Schema.Struct({
 });
 export type BunShellScriptFrontMatter = typeof BunShellScriptFrontMatter.Type;
 
+const NotCredentialText = Schema.String.annotate({ [SchemaNotCredentialAnnotationId]: true });
+
+/** `content` is left unannotated: the text around its references can be the secret. */
 export const ComposeSecretConfig = Schema.Struct({
   content: Schema.optionalKey(EnvironmentValue).annotateKey({
     description:
       "Secret contents as a secret store reference such as ${secret:NAME}, or text around references. Set exactly one of content, file, and environment.",
   }),
-  file: Schema.optionalKey(Schema.String).annotateKey({
+  file: Schema.optionalKey(NotCredentialText).annotateKey({
     description:
       "Host file supplying the secret contents, relative to the app root and read when a container starts or an image is built.",
   }),
-  environment: Schema.optionalKey(Schema.String).annotateKey({
+  environment: Schema.optionalKey(NotCredentialText).annotateKey({
     description:
       "Host environment variable supplying the secret contents, read when a container starts or an image is built.",
   }),
@@ -1270,11 +1273,11 @@ export const ComposeSecretConfig = Schema.Struct({
     description:
       "Compose's marker for a secret the container engine already holds. Lando does not read those and refuses true; set content, file, or environment instead.",
   }),
-  name: Schema.optionalKey(Schema.String).annotateKey({
+  name: Schema.optionalKey(NotCredentialText).annotateKey({
     description:
       "Accepted for Compose compatibility and has no effect. Services and builds use the key of this entry.",
   }),
-}).annotate({ [SchemaNotCredentialAnnotationId]: true });
+});
 export type ComposeSecretConfig = typeof ComposeSecretConfig.Type;
 
 export { SshAgentConfig } from "./agent-forwarding.ts";
