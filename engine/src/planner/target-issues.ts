@@ -430,7 +430,10 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
         const known = owner === "tooling" ? taskTarget(scope, command.slice("app:".length)) : undefined;
         if (known !== undefined) {
           const found =
-            known.kind === "task" && hidden.length === 0 && declaresInput(scope, known.name)
+            known.kind === "task" &&
+            known.known.disabled !== true &&
+            hidden.length === 0 &&
+            declaresInput(scope, known.name)
               ? taskInputFindings(known.name, scope.tasks[known.name] ?? {}, leaf)
               : [];
           return [

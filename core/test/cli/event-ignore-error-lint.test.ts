@@ -50,6 +50,18 @@ const rows = [
   { reason: "disabled-task", step: { task: "app:parked" }, says: "disabled", hidden: true },
   { reason: "disabled-task", step: { command: "app:off" }, says: "disabled", hidden: true },
   { reason: "disabled-task", step: { command: "app:parked" }, says: "disabled", hidden: true },
+  {
+    reason: "disabled-task",
+    step: { command: "app:off", flags: { level: "short" } },
+    says: "disabled",
+    hidden: true,
+  },
+  {
+    reason: "disabled-task",
+    step: { command: "app:gone", flags: { level: "short" } },
+    says: "disabled",
+    hidden: true,
+  },
   { reason: "unknown-command", step: { command: "app:nosuch" }, says: "Unknown canonical", hidden: false },
   {
     reason: "unknown-command",
@@ -208,6 +220,7 @@ const withApp = async <A>(step: object, use: (root: string, landofile: object) =
       services: { web: { type: "compose", image: "alpine:3" } },
       tooling: {
         off: { ...task, disabled: true },
+        gone: false,
         wipe: { ...task, destructive: true },
         good: task,
         deploy: {
