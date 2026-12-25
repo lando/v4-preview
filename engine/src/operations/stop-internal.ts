@@ -471,6 +471,7 @@ export const stopAppWithPlanUnlocked = Effect.fnUntraced(function* <E>(
       return yield* publishAndRunPostAppEvent(eventPlan, "post-stop", postStop);
     }),
   );
+  if (Exit.hasInterrupts(completion)) yield* completion;
 
   return {
     result: {

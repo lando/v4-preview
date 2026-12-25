@@ -186,7 +186,7 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
   );
   const additionalWorkers = workerOwners.filter((owner) => !targetWorkers.includes(owner));
   const purgesSnapshots = plan.snapshots.length > 0 || plan.leftoverRoots.length > 0;
-  // A failure is raised once the app's post-stop and post-destroy steps have run.
+  // A failure is raised once the app's post-stop steps have run.
   let buildOutput: Exit.Exit<
     Effect.Success<typeof removeBuildOutput>,
     Effect.Error<typeof removeBuildOutput>
@@ -429,11 +429,14 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
       event,
     );
   });
-  // The app is already gone, so each remaining step runs even when an earlier one failed.
+  // The app is already gone, so a crash in post-stop does not keep post-destroy from running.
   const postStop = yield* Effect.exit(
     teardownEvents === undefined ? Effect.succeed(undefined) : runPostStop(teardownEvents),
   );
-  const postDestroy = yield* Effect.exit(publishDestroyCompletion({ ...plan, evidence }, result));
+  if (Exit.hasInterrupts(postStop)) yield* postStop;
+  const postDestroy = Exit.isSuccess(buildOutput)
+    ? yield* Effect.exit(publishDestroyCompletion({ ...plan, evidence }, result))
+    : Exit.succeed(undefined);
   yield* runAllAndMergeFailures<DestroyAppError, never>([
     Exit.asVoid(postStop),
     Exit.asVoid(buildOutput),

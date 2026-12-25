@@ -262,7 +262,7 @@ for (const scoped of [false, true])
   });
 
 test.each([false, true])(
-  "a post-stop crash still runs post-destroy and reports a build-output failure (locked=%s)",
+  "a post-stop crash is reported, and post-destroy runs only if the build output is gone (locked=%s)",
   async (locked) => {
     // Given post-stop and post-destroy commands, the first of which crashes
     const state = makeTestStateStore();
@@ -318,7 +318,7 @@ test.each([false, true])(
     );
 
     // Then teardown finishes and the crash leads the report
-    expect(commands).toEqual(["app:info", "app:logs"]);
+    expect(commands).toEqual(locked ? ["app:info"] : ["app:info", "app:logs"]);
     if (!Exit.isFailure(exit)) throw new TypeError("expected destroy to fail");
     const outcome = failureOutcomeFromCause(exit.cause);
     expect(outcome).toMatchObject({ kind: "defect", error: { message: "post-stop command crashed" } });

@@ -438,14 +438,16 @@ events:
         for (const [event, command, status] of [
           ["post-start", "start", "running"],
           ["post-stop", "stop", "stopped"],
+          ["post-stop", "restart", "stopped"],
+          ["post-stop", "rebuild --yes", "stopped"],
           ["post-destroy", "destroy --yes", "stopped"],
         ] as const) {
           yield* write(context, ".lando.yml", app(event));
           yield* context.runCli("lando app:trust --format=json");
           const crashed = yield* context.runCli(`lando ${command} --format=json`);
-          expect(crashed.exitCode, `${event}\n${crashed.stdout}`).toBe(1);
+          expect(crashed.exitCode, `${command}\n${crashed.stdout}`).toBe(1);
           const output = JSON.parse(crashed.stdout.trim().split("\n").at(-1) ?? "");
-          expect(output.envelope ?? output, event).toMatchObject({
+          expect(output.envelope ?? output, command).toMatchObject({
             ok: false,
             error: {
               _tag: "LandoInternalError",
@@ -453,7 +455,9 @@ events:
             },
           });
           const info = yield* context.runCli("lando info --format=json");
-          expect(JSON.parse(info.stdout).result.services, event).toMatchObject([{ service: "web", status }]);
+          expect(JSON.parse(info.stdout).result.services, command).toMatchObject([
+            { service: "web", status },
+          ]);
         }
         const list = yield* context.runCli("lando list --format=json");
         expect(JSON.parse(list.stdout).result.apps).toEqual([]);
