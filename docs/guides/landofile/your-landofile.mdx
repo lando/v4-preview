@@ -425,9 +425,11 @@ A `.lando.*.ts` layer uses the same operations through helpers. Save this as `.l
 
 A TypeScript Landofile runs code on your host, even when a command only reads configuration. Review the layer and its imports before you approve it. Run `lando app:trust` to save approval for this project. The command saves newly reviewed grants together after discovery succeeds. In a non-interactive invocation, `--trust-project` explicitly approves the reviewed configuration. Lando evaluates the reviewed module snapshot and asks for new approval when the TypeScript layer or its selected imports change. Use literal imports so Lando can capture the module graph. A graph that needs runtime module resolution is refused before evaluation. Use `lando app:trust --revoke` to remove the project's saved approval.
 
+Each question says what the project gets to do on your computer, shows the exact command, folder, or setting, and names the file it comes from. `lando app:trust` prints the same list for what it approved. See [Run tasks at app lifecycle events](./events.mdx) for an example. With `--format=json`, the list is `result.items`: each item has a `kind`, `file`, `path`, and `detail`, and `outside` when it leads to a file or folder outside the project.
+
 Lando also asks before it mounts a folder, config file, or [secret file](../config/secret-files.mdx) from outside the project. A link counts too, even though it looks like an ordinary folder. The question, `lando app:trust`, and `lando app:config:lint` all name the real path the link leads to. Check it before you approve. If the link later points somewhere else, Lando asks again.
 
-An interactive command asks at most once. If it discovers additional host access after loading an approved TypeScript layer, Lando lists the additional locations for review before that access takes effect.
+An interactive command asks at most once. If it discovers additional host access after loading an approved TypeScript layer, Lando lists what else needs approval and stops before that access takes effect.
 
 `--trust-project` can save each verified scope as the command proceeds. If a later step fails, Lando lists the newly saved scopes on stderr. Use `lando app:trust` to review project host access in one discovery operation and save its grants together.
 

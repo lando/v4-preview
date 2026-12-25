@@ -112,7 +112,7 @@ The registry is authoritative for ids, aliases, bootstrap levels, flags, and res
 | `app:storage:list` | `storage:list` | `app` | Read-only inventory of planned stores, reset eligibility, and unused volumes (§6.15); MCP default-allowed. |
 | `app:storage:prune` | `storage:prune` | `app` | Remove approved unused volumes and their listed leftover containers (§6.15). Prompts unless `--yes` or repeatable `--approve <token>` supplies consent. If any token matches no candidate, report it in `unmatchedApprovals` and exit 1, preserving the results for matching candidates. |
 | `app:storage:reset` | `storage:reset` | `app` | Delete selected volumes and run one selected start (§6.5.2, §6.15); required repeatable `-s`/`--service`, repeatable `--path`, confirmation unless `--yes`. |
-| `app:trust` | `trust` | `plugins` | Approve project host access (§7.9); `--revoke` removes the approval |
+| `app:trust` | `trust` | `plugins` | Approve project host access (§7.9) and return each approved item as `items`; `--revoke` removes the approval and returns none |
 | `app:worktree:create` | `worktree:create` | `app` | Create or adopt (`--adopt`) a git worktree as an isolated Lando app with managed `.lando.local.yml`, optional `--seed-data` / `--from-checkpoint`, and optional `--start` / `--profile` (§24.8) |
 | `app:worktree:destroy` | `worktree:destroy` | `app` | Destroy a worktree's Lando app and optionally remove the git worktree (`--remove-git-worktree`, refusing dirty/unmerged trees without `--force` and always refusing the main checkout, §24.8) |
 | `app:worktree:list` | `worktree:list` | `app` | List repository git worktrees paired with Lando app identity, status, routes, and connections (§24.8); MCP default-allowed |

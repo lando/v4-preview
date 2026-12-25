@@ -40,7 +40,33 @@ A plain-string step runs inside the app's primary service, and a `cmd` step runs
 
 Host commands use Lando's embedded Bun Shell, not Bash, zsh, or the container's shell. They use the same language as [host tooling and project scripts](../tooling/bun-shell-scripts.mdx#use-bun-shell-and-your-host-tools). Write `$NAME` rather than `${NAME}`, and `1>&2` rather than `>&2`. `lando app:config:lint` flags the forms Bun Shell can't run as `landofile.host-shell`, and `lando start` refuses to run while one is in a lifecycle event's host step. [Write host commands in Bun Shell syntax](../tooling/bun-shell-scripts.mdx#write-host-commands-in-bun-shell-syntax) lists each form and what to write instead.
 
-Lando asks for your approval before a step reaches your host, including through a host task, a project script, a hook it fires, or a Lando command that runs your project's code, such as `meta:bun`. It also asks before a command uses another app's data, or copies data to or from a file outside the project. That includes a direct path, such as `db:import` with `file: ../dump.sql`, and a path in the project that leads out through a link. Approving a task to run by hand doesn't approve an event that runs it, so review a new or changed step, then run `lando app:trust`. Its output lists each file outside the project that you approved, and the step that uses it.
+Lando asks for your approval before a step reaches your host, including through a host task, a project script, a hook it fires, or a Lando command that runs your project's code, such as `meta:bun`. It also asks before a command uses another app's data, or copies data to or from a file outside the project. That includes a direct path, such as `db:import` with `file: ../dump.sql`, and a path in the project that leads out through a link. Approving a task to run by hand doesn't approve an event that runs it, so review a new or changed step, then run `lando app:trust`.
+
+The question shows each step as it will run: the command with your project's values filled in, its folder, and the environment variables it sets. A step that runs a host task also shows that task's commands.
+
+```yaml
+events:
+  pre-start:
+    - cmd: ./setup.sh {{ app.name }}
+      service: ":host"
+      dir: scripts
+      env:
+        API_URL: https://example.com
+```
+
+For this step, Lando asks about these lines, then says which file and step they come from:
+
+```text
+Run before the app starts
+    ./setup.sh my-app
+  in ./scripts
+  with API_URL=https://example.com
+  Later changes to ./setup.sh won't ask again.
+```
+
+The last line appears when the command names a file in your project. Your approval covers the command, not what's in that file. Review the file too, because a later change to it runs without another question.
+
+`lando app:trust` prints the same text for everything it approves, including each file outside the project and where a link leads. In that output, in errors, and in lint findings, Lando masks text that looks like a password or token. If that hides part of a command, the item says so and names the file to read. The question itself shows the whole command and masks only secret values that Lando knows.
 
 `lando app:config:lint` lists every event step and tooling command that needs approval as `landofile.host-access`, at the location `lando app:trust` approves. For a file outside the project, the finding names the file it leads to. If the link later points at another file, Lando asks again. When the step runs, Lando checks the file an import actually opened, or the folder an export actually writes into, before it copies any data. If a link changed after Lando checked your approval, the step fails instead of reading or writing a file you didn't approve.
 
