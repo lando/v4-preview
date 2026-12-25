@@ -40,7 +40,36 @@ A plain-string step runs inside the app's primary service, and a `cmd` step runs
 
 Host commands use Lando's embedded Bun Shell, not Bash, zsh, or the container's shell. They use the same language as [host tooling and project scripts](../tooling/bun-shell-scripts.mdx#use-bun-shell-and-your-host-tools). Write `$NAME` rather than `${NAME}`, and `1>&2` rather than `>&2`. `lando app:config:lint` flags the forms Bun Shell can't run as `landofile.host-shell`, and `lando start` refuses to run while one is in a lifecycle event's host step. [Write host commands in Bun Shell syntax](../tooling/bun-shell-scripts.mdx#write-host-commands-in-bun-shell-syntax) lists each form and what to write instead.
 
-Lando asks for your approval before a step reaches your host, including through a host task, a project script, a hook it fires, or a Lando command that runs your project's code, such as `meta:bun`. It also asks before a command uses another app's data, or copies data to or from a file outside the project. That includes a direct path, such as `db:import` with `file: ../dump.sql`, and a path in the project that leads out through a link. Approving a task to run by hand doesn't approve an event that runs it, so review a new or changed step, then run `lando app:trust`. Its output lists each file outside the project that you approved, and the step that uses it.
+Lando asks for your approval before a step reaches your host, including through a host task, a project script, a hook it fires, or a Lando command that runs your project's code, such as `meta:bun`. It also asks before a command uses another app's data, or copies data to or from a file outside the project. That includes a direct path, such as `db:import` with `file: ../dump.sql`, and a path in the project that leads out through a link. Approving a task to run by hand doesn't approve an event that runs it, so review a new or changed step, then run `lando app:trust`.
+
+The question shows each step as it will run: the command with your project's values filled in, its folder, and the environment variables it sets. A step that runs a host task shows the values it gives the task, then the task's own commands and defaults.
+
+```yaml
+events:
+  pre-start:
+    - cmd: ./setup.sh {{ app.name }}
+      service: ":host"
+      dir: scripts
+      env:
+        API_URL: https://example.com
+```
+
+For this step, Lando asks about these lines, then says which file and step they come from:
+
+```text
+Run before the app starts
+    ./setup.sh my-app
+  in scripts, starting from the folder you run Lando from
+  with API_URL=https://example.com
+```
+
+Your approval covers the command, not the files it runs. Lando asks again if the command changes, but not if `setup.sh` changes, so review that file too.
+
+A `cmd` or `task` step starts in the folder you run Lando from, and `dir` is relative to that folder. In a subfolder of your app, the step above looks for `scripts` there. A `command` step runs everything in the app's folder instead. The question always says which one applies.
+
+A value from your own environment, such as `{{ env.HOME }}`, stays as you wrote it. The exception is a value that a `.lando.ts` file or a [whole-file template](./template-engines.mdx) puts into your Landofile: Lando shows what came out. Lando shows any other project value that is known before the step runs.
+
+`lando app:trust` prints the same text for everything it approves, including each file outside the project and where a link leads. In that output, in errors, and in lint findings, Lando masks text that looks like a password or token. If that hides part of a command, the item says so and names the file to read. The question itself never hides your project's text. It masks only secret values from your own environment.
 
 `lando app:config:lint` lists every event step and tooling command that needs approval as `landofile.host-access`, at the location `lando app:trust` approves. For a file outside the project, the finding names the file it leads to. If the link later points at another file, Lando asks again. When the step runs, Lando checks the file an import actually opened, or the folder an export actually writes into, before it copies any data. If a link changed after Lando checked your approval, the step fails instead of reading or writing a file you didn't approve.
 
@@ -264,6 +293,33 @@ You can attach tasks to `pre-init`, `post-init`, `pre-start`, `post-start`, `pre
 Earlier Lando 4 versions ran no stop steps on `lando destroy`. If your `pre-stop` steps should not run before a destroy, or a step is listed under both `pre-stop` and `pre-destroy` and should run once, keep it in one of them.
 
 Every non-internal tooling task also gets `pre-<task>` and `post-<task>`. Unlike lifecycle events, a bare command in a tooling bracket follows the task's resolved container service, including a flag-selected service. Earlier Lando 4 versions used the primary service for those commands. Name the primary service on a step to preserve that behavior. See [Run steps before and after a tooling task](../events/task-events.mdx).
+
+## Use the event's values in a step
+
+A step can read what Lando knows about its event through `event.*` [expressions](./expressions.mdx):
+
+| Value | What it holds | Example |
+| --- | --- | --- |
+| `event._tag` | The event's name | `pre-stop` |
+| `event.app.id` | The app's id | `events-demo` |
+| `event.app.root` | The app's folder on your computer | `/home/me/events-demo` |
+| `event.services` | A list of the services this start or restart covers | `["web"]` |
+| `event.timestamp` | When the event started, in UTC | `2026-12-25T06:20:58.242Z` |
+
+The time is text, so you can use it in a file name. This step copies `settings.json` each time the app stops. Windows doesn't allow `:` in a file name, so `replace` changes each one to `-`:
+
+```yaml
+events:
+  pre-stop:
+    - cmd: mkdir -p backups && cp settings.json "backups/settings-$LANDO_EVENT_TIME.json"
+      service: ":host"
+      env:
+        LANDO_EVENT_TIME: "{{ replace(event.timestamp, ':', '-') }}"
+```
+
+Every step in an event gets the same time, and so does every item of a `for` step. `pre-stop` and `post-stop` are separate events, so their times differ. You can also compare times in `if`, for example `if: "{{ event.timestamp < '2027-01-01' }}"`.
+
+`event.services` exists only in the start and restart events, and only when you pick services, as in `lando start -s web`. Steps in `pre-<task>` and `post-<task>` have no `event.*` values at all. Reading a missing value fails the step, so give it a fallback: `{{ join(default(event.services, ['all']), ',') }}`.
 
 ## Steps and stopped services
 

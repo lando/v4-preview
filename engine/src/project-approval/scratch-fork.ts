@@ -50,14 +50,17 @@ const forkSourceFile = ({ source, managed }: ForkApproval, file: string): string
   return copy === undefined ? file : join(source.root, relative(copy, file));
 };
 
-type ApprovalSubject = Pick<HostApprovalRequiredError, "appRoot" | "items">;
+interface ApprovalSubject<Item> {
+  readonly appRoot: string;
+  readonly items: readonly [Item, ...Item[]];
+}
 
 /** Name the source app, which is the one a user knows and can review. */
-export const forkSubject = (
+export const forkSubject = <Item extends { readonly file: string }>(
   fork: ForkApproval,
-  { appRoot, items: [first, ...rest] }: ApprovalSubject,
-): ApprovalSubject => {
-  const inSource = (item: typeof first) => ({ ...item, file: forkSourceFile(fork, item.file) });
+  { appRoot, items: [first, ...rest] }: ApprovalSubject<Item>,
+): ApprovalSubject<Item> => {
+  const inSource = (item: Item) => ({ ...item, file: forkSourceFile(fork, item.file) });
   return {
     appRoot: forkSourceFile(fork, appRoot),
     items: [inSource(first), ...rest.map(inSource)],
@@ -81,11 +84,14 @@ export const reportAtSource =
     );
 
 /** Nobody approved `subject` for the fork. */
-export const forkRefusal = (fork: ForkApproval, subject: ApprovalSubject) => {
+export const forkRefusal = (
+  fork: ForkApproval,
+  subject: Pick<HostApprovalRequiredError, "appRoot" | "items">,
+) => {
   const { root } = fork.source;
   return new HostApprovalRequiredError({
     ...forkSubject(fork, subject),
-    message: `The fork of ${root} needs approval before its configuration can use the host.`,
+    message: `The fork of ${root} needs your approval to use your computer.`,
     remediation:
       subject.appRoot === root
         ? `Review the listed items, then run \`lando app:trust\` in ${root}, or pass \`--trust-project\` to approve only this fork. Approving the app doesn't cover an item that differs in the fork.`

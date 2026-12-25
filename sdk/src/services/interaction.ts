@@ -43,6 +43,11 @@ export interface ConfirmSpec extends PromptBatchOptions {
   readonly name?: string;
   readonly message: string;
   readonly default?: boolean;
+  /**
+   * The message is somebody else's text that the user has to judge. So only the secret values of the
+   * user's own environment are masked in it, and a line too long for the terminal goes on indented.
+   */
+  readonly reviewed?: boolean;
 }
 
 export interface SelectSpec<A extends PromptScalar = PromptScalar> extends PromptBatchOptions {
