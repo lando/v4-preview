@@ -1,6 +1,7 @@
 import { eligibleBindingPath, isPlainRecord, landofilePolicyPath } from "@lando/sdk/landofile";
 import { type ConfigLintViolation, LANDO_DOCS_URL, type ValidationIssuePath } from "@lando/sdk/schema";
 import {
+  holdsCredentialToken,
   isPublicDefaultCredential,
   isSecretStructuralName,
   nameSegments,
@@ -25,7 +26,7 @@ const BOOTSTRAP_SEGMENTS: ReadonlySet<string> = new Set(["bootstrap", "init", "i
 type Literal = {
   readonly path: ValidationIssuePath;
   readonly name: string;
-  readonly kind: "secret-named" | "url-credential";
+  readonly kind: "secret-named" | "url-credential" | "credential-token";
 };
 
 /** A Landofile YAML file and the credentials written in it as literals. */
@@ -92,13 +93,14 @@ type Context = {
   readonly hostsComplete: boolean;
 };
 
-/** A URL credential is judged by its host alone; the name-based exclusions never exempt one. */
+/** A vendor token is a credential under any name. A URL credential is judged by its host alone. */
 const literalKind = (
   path: ValidationIssuePath,
   name: string,
   value: string,
   { publicValues, hosts, hostsComplete }: Context,
 ): Literal["kind"] | undefined => {
+  if (holdsCredentialToken(value)) return "credential-token";
   if (path[0] === "services" && path[2] === "creds") return undefined;
   if (value.trim().length === 0 || value.includes("{{") || value.includes("${")) return undefined;
   const url = urlCredential(value);
@@ -158,6 +160,12 @@ const committedSuggestion = ({ path, name, kind }: Literal): string => {
   return `${reference}, or move the value to ${elsewhere}.${ROTATE} See ${GUIDE}.`;
 };
 
+const LITERAL_DESCRIPTION: Record<Literal["kind"], string> = {
+  "secret-named": "is a secret-named value",
+  "url-credential": "holds a URL with a password,",
+  "credential-token": "holds an access token or API key",
+};
+
 const committedFindings = (file: SecretLiteralFile, state: GitFileState | undefined) =>
   state === "ignored"
     ? []
@@ -168,10 +176,7 @@ const committedFindings = (file: SecretLiteralFile, state: GitFileState | undefi
             reason: "committed-file",
             severity: "warning",
             path: literal.path,
-            message:
-              literal.kind === "url-credential"
-                ? `${literal.name} holds a URL with a password, written as a literal in a committed Landofile.`
-                : `${literal.name} is a secret-named value written as a literal in a committed Landofile.`,
+            message: `${literal.name} ${LITERAL_DESCRIPTION[literal.kind]} written as a literal in a committed Landofile.`,
             suggestion: committedSuggestion(literal),
             source: { file: file.source.file, layer: file.source.layer, path: literal.path },
           },

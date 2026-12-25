@@ -8,6 +8,11 @@
  * letter of the escape before it, and a key right after the opener of a message.
  */
 import { replacePatternsBounded, replaceSpansBounded, retainWithinBytes } from "./bounded-redaction.ts";
+import {
+  CREDENTIAL_TOKEN_REPLACEMENT,
+  credentialTokenSpans,
+  redactCredentialTokens,
+} from "./credential-tokens.ts";
 import { type JsonLiteral, encodeInLiteral, jsonLiterals } from "./json-literals.ts";
 import { type LineMergeObserver, observeLineMerge } from "./line-merges.ts";
 import { type OpenSecretConstruct, moveOpenConstruct } from "./secret-constructs.ts";
@@ -30,6 +35,10 @@ import {
 import { keepsReference } from "./secret-value-mask.ts";
 import { shellWordSpans } from "./shell-word-spans.ts";
 import { URL_USERINFO_REPLACEMENTS, redactUrlUserinfo, urlUserinfoSpans } from "./url-userinfo.ts";
+
+/** The two classes a pattern alone recognizes. They run before the scan, which reads their masks as opaque values. */
+const STAGED_REPLACEMENTS = [...URL_USERINFO_REPLACEMENTS, CREDENTIAL_TOKEN_REPLACEMENT];
+const redactStaged = (text: string): string => redactCredentialTokens(redactUrlUserinfo(text));
 
 /** JSON inside JSON is read this many levels deep. */
 const MAX_LITERAL_DEPTH = 6;
@@ -114,6 +123,7 @@ const readDecoded = (decoded: string, depth: number): readonly SecretSpan[] => {
   const spans = mergeSecretSpans([
     ...finalSpans(text, scan),
     ...urlUserinfoSpans(text),
+    ...credentialTokenSpans(text),
     ...addedSpans(text, scan, depth - 1),
   ]);
   return spans.flatMap((span) => {
@@ -162,7 +172,7 @@ const readPass = (staged: string, scan: SecretScan, floor: readonly SecretSpan[]
 };
 
 const readComplete = (text: string): Pass => {
-  const staged = redactUrlUserinfo(text);
+  const staged = redactStaged(text);
   const scan = scanSecretText(staged);
   return readPass(staged, scan, finalSpans(staged, scan), staged.length);
 };
@@ -204,14 +214,14 @@ export interface RedactedPrefix {
  * text from there on, and only the text before it settles.
  */
 export const redactSecretsPrefix = (text: string, onLineMerge?: LineMergeObserver): RedactedPrefix => {
-  const staged = redactUrlUserinfo(text);
+  const staged = redactStaged(text);
   const scan = scanSecretText(staged);
   const { open, spans: floor } = scan;
   const openStart = open === undefined ? staged.length : Math.min(open.start, open.maskStart ?? open.start);
   const held = floor.every((span) => span.end <= openStart) ? staged.length - openStart : 0;
   const readAgain = (output: string): Pass => {
     const settledEnd = output.length - held;
-    const next = `${redactUrlUserinfo(output.slice(0, settledEnd))}${output.slice(settledEnd)}`;
+    const next = `${redactStaged(output.slice(0, settledEnd))}${output.slice(settledEnd)}`;
     const nextScan = scanSecretText(next);
     const limit = held > 0 ? next.length - held : (nextScan.open?.start ?? next.length);
     const spans = held > 0 ? nextScan.spans.filter((span) => span.end <= limit) : nextScan.spans;
@@ -232,7 +242,7 @@ export const redactSecretsPrefix = (text: string, onLineMerge?: LineMergeObserve
 export const redactSecretsBounded = (text: string, maxBytes: number): string | undefined => {
   let output = text;
   for (let count = 0; count <= MAX_PASSES; count += 1) {
-    const staged = replacePatternsBounded(output, URL_USERINFO_REPLACEMENTS, maxBytes);
+    const staged = replacePatternsBounded(output, STAGED_REPLACEMENTS, maxBytes);
     if (staged === undefined) return undefined;
     const scan = scanSecretText(staged);
     const pass = readPass(staged, scan, finalSpans(staged, scan), staged.length);

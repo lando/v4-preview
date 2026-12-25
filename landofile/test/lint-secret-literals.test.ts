@@ -289,6 +289,42 @@ test.each(["PUBLIC_DATABASE_URL", "KC_BOOTSTRAP_ADMIN_URL", "DB_PASSWORD"])(
   },
 );
 
+const VENDOR_BODY =
+  "0123456789abcdefghijABCDEFGHIJ0123456789abcdefghijABCDEFGHIJ0123456789abcdefghijABCDEFGHIJ012345";
+
+test.each([
+  ["STRIPE", `sk_live_${VENDOR_BODY.slice(0, 24)}`],
+  ["NOTIFY", `xoxb-123456789012-${VENDOR_BODY.slice(0, 24)}`],
+  ["NEXT_PUBLIC_REPO", `ghp_${VENDOR_BODY.slice(0, 36)}`],
+  ["CI_JOB", `ghs_1234567_eyJhbGciOiJFUzI1NiJ9.eyJpc3MiOiJnaXRodWIifQ.${VENDOR_BODY.slice(0, 43)}`],
+  ["CLONE_URL", `https://github_pat_${VENDOR_BODY.slice(0, 82)}@github.com/org/repo`],
+  ["ASSISTANT", `sk-ant-api03-${VENDOR_BODY.slice(0, 93)}AA`],
+  ["MODEL", `sk-proj-${VENDOR_BODY.slice(0, 58)}T3BlbkFJ${VENDOR_BODY.slice(0, 58)}`],
+  ["LEGACY_MODEL", `sk-${VENDOR_BODY.slice(0, 20)}T3BlbkFJ${VENDOR_BODY.slice(0, 20)}`],
+  ["MAPS", `AIza${VENDOR_BODY.slice(0, 35)}`],
+  ["MAILER", `SG.${VENDOR_BODY.slice(0, 22)}.${VENDOR_BODY.slice(0, 43)}`],
+  ["SHOP", `shpat_${"0123456789abcdef".repeat(2)}`],
+  ["PACKAGES", `pypi-AgEIcHlwaS5vcmc${VENDOR_BODY.slice(0, 60)}`],
+  ["REGISTRY", `npm_${VENDOR_BODY.slice(0, 36)}`],
+  ["PROJECT", `glpat-${VENDOR_BODY.slice(0, 20)}`],
+])("warns for a vendor token under the neutral name %s without printing it", (name, value) => {
+  const findings = warningsFor({ document: serviceEnv({ [name]: value }) });
+  expect(findings.map(({ message }) => message)).toEqual([
+    `${name} holds an access token or API key written as a literal in a committed Landofile.`,
+  ]);
+  expect(JSON.stringify(findings)).not.toContain(VENDOR_BODY.slice(0, 20));
+});
+
+test.each([
+  `ghp_${"x".repeat(36)}`,
+  "sk_live_...",
+  "xoxb-your-token-here",
+  "sk_test_example",
+  "AKIAIOSFODNN7EXAMPLE",
+])("stays quiet for a placeholder or an identifier under a neutral name: %s", (value) => {
+  expect(warningsFor({ document: serviceEnv({ NOTIFY: value }) })).toEqual([]);
+});
+
 test("does not guess a URL host is external when a failed load may have dropped services", () => {
   const document = serviceEnv({
     DATABASE_URL: `postgres://app:${CANARY}@ghost/app`,

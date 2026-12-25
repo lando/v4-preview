@@ -600,7 +600,7 @@ export const CONFIG_LINT_RULES = {
     stages: ["fragment"],
     severities: ["warning"],
     summary:
-      "A credential is written as a literal in a Landofile YAML file that git keeps or would keep: a secret-named environment value, or a URL with a password for a host outside the app.",
+      "A credential is written as a literal in a Landofile YAML file that git keeps or would keep: a secret-named environment value, a URL with a password for a host outside the app, or an access token in a well-known vendor format under any name.",
     examplePaths: [
       "services.web.environment.STRIPE_SECRET_KEY",
       "services.web.environment.DATABASE_URL",

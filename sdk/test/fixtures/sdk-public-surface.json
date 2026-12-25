@@ -2554,6 +2554,7 @@
       "createSecretRedactor",
       "encodeUriComponent",
       "findOpenSecretConstruct",
+      "holdsCredentialToken",
       "inlineMountContentMask",
       "isPublicDefaultCredential",
       "isRedactionTokenBoundaryUnit",
