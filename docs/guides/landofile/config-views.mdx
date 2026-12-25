@@ -163,6 +163,35 @@ for (const args of [["--path", "tooling.seed.cmd"], ["--source", "merged"], ["--
 }`} />
     </Step>
   </Scenario>
+  <Scenario id="selected-value-matches-view" render={false} reason="A value selected from below a secret name is masked as the full view masks it">
+    <Step name="select-below-secret-name">
+      <Run runtime="library" displayCode="lando app:config get x-deploy.credentials.github --format=json" code={`yield* Effect.promise(() => Bun.write(context.testDir + "/.lando.yml", [
+  "name: selected-secret",
+  "services:",
+  "  web:",
+  "    type: node:22",
+  "x-deploy:",
+  "  region: us-east",
+  "  credentials:",
+  "    github: canary-value-9",
+  "    pins: [4821]",
+  "",
+].join(String.fromCharCode(10))));
+for (const source of ["resolved", "merged", "raw"]) {
+  for (const [key, shown] of Object.entries({
+    "x-deploy.region": "us-east",
+    "x-deploy.credentials.github": "[redacted]",
+    "x-deploy.credentials.pins[0]": "[redacted]",
+    "x-deploy.credentials.pins.0": "[redacted]",
+  })) {
+    const run = yield* context.runCli(["app:config", "get", key, "--source", source, "--format=json"]);
+    expect(run.exitCode).toBe(0);
+    const { value } = JSON.parse(run.stdout).result;
+    expect(source === "raw" ? value[0].document : value).toBe(shown);
+  }
+}`} />
+    </Step>
+  </Scenario>
 </Guide>
 
 ## Select inside a document
@@ -188,7 +217,7 @@ lando app:config --format=yaml
 lando app:config --source merged --format=yaml
 ```
 
-Only the full resolved view emits a bare Landofile. Raw, merged, selected values, and get use normal YAML result envelopes. Literal secrets are redacted before emission, including values in shadowed layers. Lando masks each value on its own, so a multi-line string keeps the lines after a masked secret, and the resolved Landofile prints it as a `|` block. When redacting dynamic keys such as labels produces the same text for two keys, Lando preserves every entry under distinct suffixed keys (`[redacted]`, `[redacted] (2)`, and so on) instead of dropping an entry. Inspection doesn't read secret stores or env files to discover more secrets.
+Only the full resolved view emits a bare Landofile. Raw, merged, selected values, and get use normal YAML result envelopes. Literal secrets are redacted before emission, including values in shadowed layers. A selected value shows what the full view shows at that path. Lando masks each value on its own, so a multi-line string keeps the lines after a masked secret, and the resolved Landofile prints it as a `|` block. When redacting dynamic keys such as labels produces the same text for two keys, Lando preserves every entry under distinct suffixed keys (`[redacted]`, `[redacted] (2)`, and so on) instead of dropping an entry. Inspection doesn't read secret stores or env files to discover more secrets.
 
 The read-only MCP `app:config:view` and `app:config:get` tools accept `source` and `path`; get also accepts an optional `key`. The fixed `lando://app/config` resource remains resolved. To learn what a key accepts rather than what it holds, use `lando app:config describe <key>` or the `app:config:describe` MCP tool.
 
