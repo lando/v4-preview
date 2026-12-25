@@ -2,6 +2,7 @@ import { checkLocalOverrideGit } from "@lando/landofile/lint";
 import type { AppPlanBase, LandoCommandWarning } from "@lando/sdk/schema";
 import { FileSystem } from "@lando/sdk/services";
 import { Effect } from "effect";
+import { unlistedWorktreeWarnings } from "../planner/git-host-checks.ts";
 import { wildcardRouteTieWarnings } from "../planner/wildcard-route-ties.ts";
 import { buildAppKind } from "../services/build-app-kind.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
@@ -68,6 +69,7 @@ export const publishStartWarnings = Effect.fnUntraced(function* (plan: AppPlanBa
       : undefined;
   yield* publishCommandWarnings([
     ...selectStartWarnings(plan),
+    ...(isUserPlan ? yield* unlistedWorktreeWarnings(plan, fileSystem) : []),
     ...(yield* phpEolWarnings(plan)),
     ...(phpunit === undefined ? [] : selectPhpunitEnvWarnings(plan, phpunit)),
     ...(railsDatabase === undefined ? [] : selectRailsDatabaseWarnings(plan, railsDatabase)),

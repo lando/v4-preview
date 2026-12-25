@@ -64,6 +64,11 @@ const docker = async (
   return { stdout, stderr, exitCode };
 };
 
+const cleanUp = async (args: ReadonlyArray<string>) => {
+  const { exitCode, stderr } = await docker(args);
+  expect(exitCode, stderr).toBe(0);
+};
+
 const runEphemeral = (spec: EphemeralRunSpec): Effect.Effect<ExecResult, unknown> =>
   Effect.tryPromise(async () => {
     const args = ["run", "--rm", "--network", "none", "--entrypoint", ""];
@@ -253,7 +258,7 @@ test.skipIf(dockerHost === undefined)(
     sourceContainerId = sourceContainer.stdout.trim();
     // Setup below can still fail before the main cleanup block is entered.
     onTestFinished(async () => {
-      await docker(["rm", "-f", sourceContainerId]);
+      await cleanUp(["rm", "-f", sourceContainerId]);
     });
 
     const setAppOwner = await docker([
@@ -791,6 +796,13 @@ test.skipIf(dockerHost === undefined)(
     const landoRoot = await mkdtemp(join(tmpdir(), "lando-sqlite-subpath-data-"));
     const volume = `lando-sqlite-subpath-${crypto.randomUUID()}`;
     let sourceContainerId = "";
+    onTestFinished(async () => {
+      try {
+        if (sourceContainerId.length > 0) await cleanUp(["rm", "-f", sourceContainerId]);
+      } finally {
+        await cleanUp(["volume", "rm", "-f", volume]);
+      }
+    });
     const inspect = () =>
       Effect.succeed({
         status: "stopped" as const,
@@ -1021,8 +1033,6 @@ test.skipIf(dockerHost === undefined)(
       await rootSentinel();
     } finally {
       cleanupSqlTestDeps();
-      if (sourceContainerId.length > 0) await docker(["rm", "-f", sourceContainerId]);
-      await docker(["volume", "rm", "-f", volume]);
       await rm(appDir, { recursive: true, force: true });
       await rm(landoRoot, { recursive: true, force: true });
     }

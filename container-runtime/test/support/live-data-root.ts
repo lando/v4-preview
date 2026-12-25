@@ -58,6 +58,7 @@ export interface LiveDataRootOptions {
 
 // Each container may take its full 10-second stop grace period.
 const ABANDONED_CLEANUP_TIMEOUT_MS = 120_000;
+const ABANDONED_RUN_GRACE_MS = 30_000;
 
 const cleanupContext = (providerId: string): ProviderErrorContext => ({
   providerId,
@@ -188,9 +189,15 @@ export const withLiveDataRoot = async <A>(
     lastSweep = sweep.catch(() => undefined);
     return sweep;
   };
-  let settled = false;
+  const settled = Promise.withResolvers<void>();
+  let abandoned = true;
   onTestFinished(async () => {
-    if (!settled) await cleanup();
+    if (!abandoned) return;
+    // Losing its resources ends most abandoned runs. Sweep again after that, for what the run
+    // created meanwhile.
+    await cleanup().catch(() => undefined);
+    await Promise.race([settled.promise, Bun.sleep(ABANDONED_RUN_GRACE_MS)]);
+    await cleanup();
   }, ABANDONED_CLEANUP_TIMEOUT_MS);
 
   try {
@@ -211,7 +218,8 @@ export const withLiveDataRoot = async <A>(
     });
     throw outcome.error;
   } finally {
-    settled = true;
+    abandoned = false;
+    settled.resolve();
   }
 };
 
