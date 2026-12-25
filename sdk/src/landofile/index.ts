@@ -35,11 +35,6 @@ export {
   emitLandofileYamlEither,
 } from "./emit.ts";
 export { LandofileEmitError } from "./errors.ts";
-export {
-  type FlowMappingRemediationOptions,
-  GENERIC_FLOW_MAPPING_REMEDIATION,
-  flowMappingRemediation,
-} from "./flow-mapping-remediation.ts";
 export { inertLandofilePath } from "./inert-paths.ts";
 export { keyValueEntryPath } from "./key-value-entries.ts";
 export { type LandofileLayerValidator, decodeLandofileLayer } from "./layer-decode.ts";
