@@ -7,7 +7,7 @@ import type { PluginCommandInputs } from "./plugin-command-projection";
 
 // The one description of the stored file. Shell completion reads through it, so it stays free of Effect.
 
-export const PLUGIN_COMMAND_INPUTS_VERSION = 1;
+export const PLUGIN_COMMAND_INPUTS_VERSION = 2;
 
 /** What the commands of one installed package accepted when its files had this identity. */
 export interface StoredPluginCommandInputs {
@@ -33,21 +33,19 @@ const sharedChecks: Readonly<Record<string, Check>> = {
   description: isString,
   valueType: oneOf("string", "integer"),
   default: (value) => ["string", "number", "boolean"].includes(typeof value),
+  required: isBoolean,
   options: isStrings,
   multiple: isBoolean,
   sensitive: isBoolean,
 };
 const flagChecks: Readonly<Record<string, Check>> = {
   ...sharedChecks,
-  name: isString,
-  type: isString,
-  char: isString,
-  aliases: isStrings,
+  type: oneOf("boolean", "option", "string", "number"),
+  parse: (value) => value === true,
 };
 const argChecks: Readonly<Record<string, Check>> = {
   ...sharedChecks,
   type: oneOf("option", "string"),
-  required: isBoolean,
   stdio: oneOf("stdin", "stdout"),
 };
 
@@ -61,7 +59,7 @@ const everyEntry = (value: unknown, check: Check): boolean =>
 
 const isInputs = (value: unknown): value is PluginCommandInputs =>
   configRecord(value) &&
-  everyEntry(value.flags, (flag) => matches(flag, flagChecks)) &&
+  everyEntry(value.flags, (flag) => configRecord(flag) && "type" in flag && matches(flag, flagChecks)) &&
   everyEntry(value.args, (arg) => configRecord(arg) && "type" in arg && matches(arg, argChecks)) &&
   (value.strict === undefined || typeof value.strict === "boolean") &&
   (value.streamingMode === undefined || value.streamingMode === "live");

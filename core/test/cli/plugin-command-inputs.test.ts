@@ -32,11 +32,7 @@ describe("recording what a plugin command accepts", () => {
     expect(await (await f.find("fx:dump"))?.inputs()).toBeUndefined();
     expect((await f.invoke(argv)).code).toBe(0);
     expect(await (await f.find("fx:dump"))?.inputs()).toEqual({
-      flags: {
-        format: expect.objectContaining({ options: ["text", "json", "yaml", "ndjson"] }),
-        json: expect.objectContaining({ char: "j" }),
-        level: { name: "level", type: "number", description: "Level." },
-      },
+      flags: { level: { type: "number", description: "Level.", parse: true } },
       args: { file: { type: "string", required: true, stdio: "stdout" } },
       streamingMode: "live",
     });
@@ -237,8 +233,8 @@ describe("reading plugin commands cold", () => {
 
   test.each([
     ["truncated", () => '{"version":1,"data":{'],
-    ["older", (text: string) => text.replace(/"version":\s*1/u, '"version":0')],
-    ["newer", (text: string) => text.replace(/"version":\s*1/u, '"version":2')],
+    ["older", (text: string) => text.replace(/"version":\s*2/u, '"version":1')],
+    ["newer", (text: string) => text.replace(/"version":\s*2/u, '"version":3')],
     [
       "from another Lando",
       (text: string) => text.replace(/"landoVersion":\s*"[^"]*"/u, '"landoVersion":"0.0.1"'),
