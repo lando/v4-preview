@@ -224,3 +224,27 @@ export const resolveNetworkTrustPlan = (
     redirects: { allowPrivateHosts: network?.redirects?.allowPrivateHosts ?? [] },
   };
 };
+
+/**
+ * The proxy variables Lando sets where its own choice may be overridden: the environment of a
+ * service and the predefined build args of an image build. Each variable is spelled in both cases,
+ * because curl reads only `http_proxy`, apt and wget only lowercase, and other tools only uppercase.
+ * A variable the author already set, in either case, stays the author's alone, and an authored
+ * `ALL_PROXY` keeps both proxy URLs.
+ */
+export const proxyVariables = (
+  proxy: NetworkTrustPlan["proxy"],
+  authored: Iterable<string>,
+): Readonly<Record<string, string>> => {
+  const taken = new Set([...authored].map((name) => name.toLowerCase()));
+  const free = (name: string): boolean => !taken.has(name);
+  const variables: Record<string, string> = {};
+  const set = (name: string, value: string): void => {
+    variables[name.toUpperCase()] = value;
+    variables[name] = value;
+  };
+  if (proxy.http !== undefined && free("http_proxy") && free("all_proxy")) set("http_proxy", proxy.http);
+  if (proxy.https !== undefined && free("https_proxy") && free("all_proxy")) set("https_proxy", proxy.https);
+  if (free("no_proxy")) set("no_proxy", proxy.noProxy.join(","));
+  return variables;
+};

@@ -16,13 +16,13 @@ import { findOutsideFiles } from "./outside-files.ts";
 export const lintProjectHostCode = Effect.fnUntraced(function* (
   landofile: LoadScopedLandofile,
   file: string,
-  document: HostCodeDocument = { value: landofile.document },
+  document: HostCodeDocument = { value: landofile.document, sites: [] },
 ) {
   const { appRoot } = landofile.context;
   // The script lint reports the scripts, and a directory it cannot read. Here they only name event targets.
   const scripts = yield* bunShellScriptPaths(appRoot).pipe(Effect.orElseSucceed(() => []));
   const grants = projectHostCodeGrants({
-    document: { value: document.value },
+    document: { value: document.value, sites: document.sites },
     file,
     scripts: scripts.map(({ absolutePath }) => absolutePath),
     outsideFiles: yield* findOutsideFiles(appRoot, Object.values(document.value.events ?? {}).flat()),

@@ -86,6 +86,14 @@ export const COMMAND_WARNING_CODES = {
     context: { service: "Service that declares the build.prepare steps." },
     owner: "@lando/engine",
   },
+  LANDO_BUILD_PROXY_UNREACHABLE: {
+    summary:
+      "The configured proxy has a loopback address, which a build container cannot be assumed to reach, so image builds ran without it.",
+    remediation:
+      "Make the proxy listen on this machine's LAN address or on all interfaces, and set network.proxy.http and network.proxy.https to that LAN address. It then works for builds and for services.",
+    context: { proxy: "Comma-separated host and port of each proxy left out." },
+    owner: "@lando/engine",
+  },
   LANDO_BUILD_RESULT_NOT_RECORDED: {
     summary: "A build step failed and its failure could not be saved to the build-results cache.",
     remediation: "Restore access to the build-results cache before rebuilding.",
@@ -358,7 +366,7 @@ export const COMMAND_WARNING_CODES = {
   },
   LANDO_EVENT_STEP_SKIPPED: {
     summary:
-      "A project event step that runs before Lando stops, restarts, rebuilds, or destroys the app was skipped because its service was not running, the app has no such service, or its `service` expression could not be resolved, or an ephemeral post-stop step was skipped because destroy had already removed its service.",
+      "A project event step that runs before Lando stops, restarts, rebuilds, or destroys the app was skipped because its service was not running, the app has no such service, its `service` expression could not be resolved or chose `:host`, or an ephemeral post-stop step was skipped because destroy had already removed its service.",
     remediation:
       "Start the service before the command when the step must run, change `service` to one the app has, or run the step on the host.",
     context: {
@@ -366,9 +374,9 @@ export const COMMAND_WARNING_CODES = {
       event: "Lifecycle event name.",
       index: "Zero-based step index in the Landofile event.",
       service:
-        "Service the step targets. When Lando can't tell which: the unresolved expression for `unresolved-service`, and empty for `removed`.",
+        "Service the step targets. When Lando can't use the step's `service`: the expression for `unresolved-service`, and empty for `removed`.",
       status:
-        "Observed service state, such as absent or exited; `unknown-service` when the app has no such service; `unresolved-service` when Lando can't tell which service the step runs in.",
+        "Observed service state, such as absent or exited; `unknown-service` when the app has no such service; `unresolved-service` when the step's `service` has no value, or an expression chose `:host`, which only text may do.",
     },
     owner: "@lando/engine",
   },

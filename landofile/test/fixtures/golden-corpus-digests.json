@@ -2596,19 +2596,16 @@
       "digest": "3727e4cf08c18b13f93fd4d0fbf536544a3cfa4ba6413caf7e676723a4753890"
     },
     {
-      "fixture": "docs/guides/your-landofile/fixtures/flow-mapping-rejected",
-      "invalid": {
-        "status": "invalid",
-        "tag": "LandofileParseError"
-      }
-    },
-    {
       "fixture": "docs/guides/your-landofile/fixtures/list-item-edits",
       "digest": "499a9ca18b15fa7ea6a77a6d1ee3fad94e1db44805f105da800d920cac1c7f8b"
     },
     {
       "fixture": "docs/guides/your-landofile/fixtures/merge-directives",
       "digest": "77a782119d0778d6ea2135f6e6d299fe5fb9bd7cda7055a016cfc92d34726d9f"
+    },
+    {
+      "fixture": "docs/guides/your-landofile/fixtures/one-line-maps",
+      "digest": "4f0157226f6dbeb29ed35977c8123124306c30685e7025907299b84ac52591d2"
     },
     {
       "fixture": "docs/guides/your-landofile/fixtures/scalar-values",

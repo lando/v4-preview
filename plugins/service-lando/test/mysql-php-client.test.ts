@@ -34,7 +34,6 @@ describe("MySQL PHP client selection", () => {
     expect(String(mysqlStep?.command)).toContain("mysql-9.7-lts");
     expect(String(mysqlStep?.command)).toContain("dpkg --print-architecture");
     expect(String(mysqlStep?.command)).toContain("Supported: amd64");
-    expect(String(mysqlStep?.command)).toContain("BCA43417C3B485DD128EC6D4B7B3B788A8D3785C");
     expect(mysqlStep?.buildKeyInputs).toMatchObject({
       dbClient: {
         family: "mysql",

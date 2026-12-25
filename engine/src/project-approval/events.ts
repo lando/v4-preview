@@ -1,3 +1,4 @@
+import type { InvocationProgram } from "@lando/landofile/compiled-sites";
 import type { HostApprovalRequiredError } from "@lando/sdk/errors";
 import type { EventStep } from "@lando/sdk/schema";
 import { StateStore } from "@lando/sdk/services";
@@ -9,8 +10,8 @@ import { reviewProjectScript } from "./scripts.ts";
 
 /** What a step reaches beyond its own command. Each grant and script keeps its own approval. */
 export interface ReachedHostCode {
-  /** The outside file the step's own approval covers. */
-  readonly file?: CoveredFile | undefined;
+  /** The places the step's own approval covers. */
+  readonly files: readonly CoveredFile[];
   readonly grants: readonly HostCodeGrant[];
   readonly scripts: readonly { readonly file: string; readonly relativePath: string }[];
 }
@@ -21,6 +22,8 @@ interface ProjectEvent {
   readonly event: string;
   readonly index: number;
   readonly step: EventStep;
+  /** The step's own sites, relative to it. */
+  readonly sites: InvocationProgram;
   readonly reached?: ReachedHostCode;
 }
 
@@ -32,7 +35,7 @@ export const requireProjectEvent = Context.Reference<ProjectEventApproval | unde
 );
 
 export const missingEventApproval = (
-  { appRoot, file, event, index }: Omit<ProjectEvent, "step" | "reached">,
+  { appRoot, file, event, index }: Omit<ProjectEvent, "step" | "sites" | "reached">,
   reached: Pick<ReachedHostCode, "grants" | "scripts"> = { grants: [], scripts: [] },
 ) =>
   missingProjectApproval(appRoot, [
@@ -47,11 +50,11 @@ export const projectEventApprovalLayer = (explicitRoot?: string, decide?: Decide
     Effect.map(
       StateStore,
       (stateStore): ProjectEventApproval =>
-        Effect.fnUntraced(function* ({ appRoot, file, event, index, step, reached }: ProjectEvent) {
+        Effect.fnUntraced(function* ({ appRoot, file, event, index, step, sites, reached }: ProjectEvent) {
           const own = eventGrant(
-            { event, index, step },
+            { event, index, step, sites },
             { file, path: ["events", event, index] },
-            reached?.file,
+            reached?.files ?? [],
           );
           const scripts = yield* Effect.forEach(reached?.scripts ?? [], (script) =>
             reviewProjectScript(appRoot, script.file, script.relativePath),

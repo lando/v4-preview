@@ -7,6 +7,7 @@ import { Effect, Option, Predicate, Ref, type Schema, Stream } from "effect";
 import type { EngineDialect } from "./dialect.ts";
 import { type BuildKitTraceReader, makeBuildKitTraceReader } from "./image-build-trace.ts";
 import { httpResponseDetails, redactDetails } from "./redact.ts";
+import { ContainerTransportError } from "./transport-error.ts";
 
 export interface ContainerBuildHttpRequest {
   readonly method: "GET" | "POST" | "DELETE";
@@ -101,6 +102,19 @@ const sanitizeBuildErrorValue = (value: Schema.Json): Schema.Json => {
   );
 };
 
+/** A transport error's details name the request path, whose query carries the build args. */
+const sanitizeBuildCause = (cause: unknown, redactor: Redactor): unknown =>
+  cause instanceof ContainerTransportError && cause.details !== undefined
+    ? new ContainerTransportError({
+        kind: cause.kind,
+        operation: cause.operation,
+        message: cause.message,
+        ...(cause.systemCode === undefined ? {} : { systemCode: cause.systemCode }),
+        details: sanitizeBuildErrorValue(redactDetails(cause.details, redactor)),
+        ...(cause.cause === undefined ? {} : { cause: cause.cause }),
+      })
+    : cause;
+
 const sanitizeProviderError = (
   cause: ProviderUnavailableError | ProviderInternalError,
   redactor: Redactor,
@@ -115,7 +129,7 @@ const sanitizeProviderError = (
           details: sanitizeBuildErrorValue(redactDetails(cause.details, redactor)),
         }),
     remediation: cause.remediation,
-    ...(cause.cause === undefined ? {} : { cause: cause.cause }),
+    ...(cause.cause === undefined ? {} : { cause: sanitizeBuildCause(cause.cause, redactor) }),
   };
   return cause instanceof ProviderInternalError
     ? new ProviderInternalError(input)
@@ -166,7 +180,7 @@ const buildHttpFailure = (
         : `Container image build failed with HTTP ${status}. ${reason}`,
     details: { status },
     remediation: UNAVAILABLE_REMEDIATION,
-    ...(cause === undefined ? {} : { cause }),
+    ...(cause === undefined ? {} : { cause: sanitizeBuildCause(cause, redactor) }),
   });
 };
 

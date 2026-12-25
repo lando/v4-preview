@@ -297,7 +297,9 @@ A `task:` step can name a `.bun.sh` script by its name or its id, such as `hello
 
 If a [variant](./your-landofile.mdx#switch-images-with-a-variant) defines the missing service or task but its `when` is false, the finding says so. A wrong `toolingDefaults.service` is one finding at `toolingDefaults.service`, however many tasks inherit it.
 
-These mistakes don't stop Lando from planning the app. Only the step or task with the wrong name fails, and what that means for `lando start` depends on the event; see [Handle a failed step](./events.mdx#handle-a-failed-step). `lando app:cache:refresh` and `lando start` print each wrong event step as a `LANDO_EVENT_TARGET_INVALID` warning. They don't report wrong `service` values in tooling tasks.
+These mistakes don't stop Lando from planning the app, with one exception. Suppose a step passes `event.*`, in `vars`, `flags`, `args`, or `raw`, to a `task` that doesn't exist, or to an unknown `command` with a colon in its id, such as `app:biuld`. The name could belong to a script or a plugin command that runs on your computer, so lint also reports `host-choice`, and `lando start` refuses to run until you fix it. See [Run tasks at app lifecycle events](./events.mdx) for where a step can use `event.*`.
+
+Otherwise, only the step or task with the wrong name fails, and what that means for `lando start` depends on the event; see [Handle a failed step](./events.mdx#handle-a-failed-step). `lando app:cache:refresh` and `lando start` print each wrong event step as a `LANDO_EVENT_TARGET_INVALID` warning. They don't report wrong `service` values in tooling tasks.
 
 A step with `ignoreError: true` can hide the failure. The finding is then a warning, and its message says so. It stays an error when the event fails anyway, which `ignoreError` can't prevent: a step that needs approval, a command that would start its own event again, and a `command:` id that Lando refuses before the first step runs. Lando can't check that id early when the step's `flags`, `args`, or `raw` contain a `{{ }}` expression, so there `ignoreError` does hide it.
 
@@ -415,7 +417,7 @@ A task can pass the schema and still contradict itself. Lint reports each of the
 - a `default` outside its `choices`, a `required` input with a `default`, or a boolean flag with `choices`
 - args that mix ordered and unordered declarations, repeat an `order`, or put a required arg after an optional one
 - a `wrapper: true` task with more than one command, declared flags or args, or `arguments: false`
-- an `env` key named `LANDO` or starting with `LANDO_`
+- an `env` key named `LANDO` or starting with `LANDO_`, except `LANDO_EVENT_`, which any task can use
 - a `service: ":<flag>"` selector whose flag the task doesn't declare
 
 One run lists every affected task, not only the first. Fix them in any order.

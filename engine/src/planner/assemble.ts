@@ -177,12 +177,7 @@ function* assemblePlan(
     configured: globalConfig?.defaultRouterService,
     platform: policyOwner.platform,
   });
-  const { networkPlan, globalCas } = yield* planGlobalNetworkTrust({
-    network: globalConfig?.network,
-    env: authoredLandofile.context.env,
-    appRoot,
-    landofilePath,
-  });
+  const { networkPlan, globalCas } = yield* planGlobalNetworkTrust(known, authoredLandofile.context.env);
   const fileSyncPolicy = {
     platform: policyOwner.platform,
     bindMountPerformance:
@@ -229,7 +224,7 @@ function* assemblePlan(
     fileSystem,
     capabilities: providerCapabilities,
   });
-  const trust = appRouteTrust(known, routerEnabled && router.selected !== undefined);
+  const trust = appRouteTrust(known, networkPlan, routerEnabled && router.selected !== undefined);
   const resolvedServices: ResolvedService[] = [];
   for (const seed of seeds) {
     const {
@@ -264,7 +259,6 @@ function* assemblePlan(
             serviceName: name,
             security: pinnedService.security,
             network: globalConfig?.network,
-            env: authoredLandofile.context.env,
             networkPlan,
             globalCas,
             fileSystem,
@@ -480,6 +474,7 @@ function* assemblePlan(
     }),
     fileSystem,
     localCaSource: localCaSource(trust, leafLocation),
+    serviceNoProxy: trust.noProxy,
   });
   if (primary !== undefined && !Object.hasOwn(finalized.services, primary))
     return yield* Effect.die(

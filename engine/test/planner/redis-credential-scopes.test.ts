@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
+import { sitesUnder } from "@lando/landofile/compiled-sites";
 import { AppPlan, PortNumber, ServiceName } from "@lando/sdk/schema";
 import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { effectiveToolingForPlan } from "../../src/planner/effective-tooling.ts";
-import { invocationToolingForPlan, sitesUnder } from "../../src/planner/invocation-authority.ts";
+import { invocationToolingForPlan } from "../../src/planner/invocation-authority.ts";
 import {
   materializeLandofileScopesForPlan,
   serviceCredsScopeForPlan,

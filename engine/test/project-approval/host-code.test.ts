@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { sitesUnder } from "@lando/landofile/compiled-sites";
 import { landofileLayerPaths } from "@lando/landofile/layers";
 import { composeProjectLandofileDocument } from "@lando/landofile/root-compile";
 import { loadLandofileFile } from "@lando/landofile/service";
@@ -10,6 +11,7 @@ import { TestRuntimeProvider } from "@lando/sdk/test";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Context, Effect, Layer, Schema } from "effect";
 import { withHostStepApproval } from "../../src/operations/event-host-admission.ts";
+import { invocationAuthorityForPlan } from "../../src/planner/invocation-authority.ts";
 import { PluginContributionGraph } from "../../src/plugins/contribution-graph.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import { projectEventApprovalLayer, requireProjectEvent } from "../../src/project-approval/events.ts";
@@ -45,7 +47,12 @@ const compose = async (content: string) => {
   );
 };
 const grants = async (content: string, scripts: readonly string[] = []) =>
-  projectHostCodeGrants({ document: await compose(content), file, scripts, outsideFiles: new Map() });
+  projectHostCodeGrants({
+    document: { ...(await compose(content)), sites: [] },
+    file,
+    scripts,
+    outsideFiles: new Map(),
+  });
 const scopes = async (...input: Parameters<typeof grants>) =>
   (await grants(...input)).map(({ scope }) => scope);
 
@@ -209,6 +216,7 @@ events:
             const authorize = yield* requireProjectEvent;
             if (authorize === undefined) return yield* Effect.die("missing event approval");
             const steps = plan.events?.["post-start"] ?? [];
+            const planSites = invocationAuthorityForPlan(plan)?.sites ?? [];
             const results = yield* Effect.forEach(steps, ({ step }, index) => {
               if (typeof step === "string") return Effect.die("unexpected step");
               const base = {
@@ -239,9 +247,10 @@ events:
                     event: "post-start",
                     index: at,
                     step,
+                    sites: sitesUnder(planSites, ["events", "post-start", at]),
                     ...(reached === undefined ? {} : { reached }),
                   }),
-                Effect.void,
+                () => Effect.void,
               ).pipe(Effect.result);
             });
             return results.flatMap(({ _tag }, index) => (_tag === "Failure" ? [index] : []));

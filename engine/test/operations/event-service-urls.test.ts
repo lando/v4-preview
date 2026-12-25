@@ -267,6 +267,22 @@ describe("event step service URLs", () => {
     expect(commandText(commands)[0]).toContain(`curl '${URL}' 'https' '8443'`);
   });
 
+  test("a service that only a route fact turns into :host never reaches the host", async () => {
+    const service = "{{ url.parse(services.web.url).hostname == 'applied.test' ? ':host' : 'web' }}";
+    for (const kind of ["cmd", "defer"] as const) {
+      const { result, commands } = await runEvent("post-start", {
+        "post-start": [
+          kind === "cmd" ? { cmd: "echo hi", service, ignoreError: true } : { defer: "echo hi", service },
+        ],
+      });
+      expect(commands).toEqual([]);
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: { message: expect.stringContaining("events.post-start[0].service") },
+      });
+    }
+  });
+
   test.each([
     { name: "a direct step", step: { cmd: "curl {{ services.web.url }}" } },
     { name: "an inline task", step: { task: "site" } },

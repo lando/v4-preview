@@ -1934,6 +1934,29 @@ describe("events that run while a service may be down", () => {
       ]);
     });
 
+    test("is skipped whole when an item names the host, so the app can still come down", async () => {
+      const looped = {
+        ...step,
+        for: ["web", "{{ event.target }}"],
+        service: "{{ item }}",
+        ignoreError: true,
+      };
+      const run = await runAuthored(event, looped, { payload: { target: ":host" } });
+      expect(run).toEqual({
+        failure: undefined,
+        ran: [],
+        notices: [],
+        warnings: [
+          {
+            body: expect.stringContaining(
+              `Skipped events.${event}[0]: Lando can't use its \`service\`. events.${event}[0].service: An expression`,
+            ),
+            remediation: expect.stringContaining('Write `service: ":host"` as text'),
+          },
+        ],
+      });
+    });
+
     test("is skipped with the reason when Lando can't tell which service it runs in", async () => {
       const run = await runAuthored(event, step);
       expect(run).toEqual({
@@ -1942,7 +1965,7 @@ describe("events that run while a service may be down", () => {
         notices: [],
         warnings: [
           {
-            body: `Skipped events.${event}[0]: Lando can't tell which service it runs in. event.target is not available.`,
+            body: `Skipped events.${event}[0]: Lando can't use its \`service\`. event.target is not available.`,
             remediation: `Change events.${event}[0].service to one of: web, worker, ":host", or to an expression Lando can resolve when ${event} runs.`,
           },
         ],
@@ -1958,7 +1981,7 @@ describe("events that run while a service may be down", () => {
       expect(run.failure).toBeUndefined();
       expect(run.ran).toEqual(["web", "worker"]);
       expect(run.warnings.map(({ body }) => body)).toEqual([
-        `Skipped part of events.${event}[0]: Lando can't tell which service it runs in. event.target is not available.`,
+        `Skipped part of events.${event}[0]: Lando can't use its \`service\`. event.target is not available.`,
       ]);
     });
 
@@ -1972,7 +1995,7 @@ describe("events that run while a service may be down", () => {
       expect(run.ran).toEqual([]);
       expect(run.warnings).toEqual([
         {
-          body: `Skipped events.${event}[0]: Lando can't tell which service it runs in. event.target is not available.`,
+          body: `Skipped events.${event}[0]: Lando can't use its \`service\`. event.target is not available.`,
           remediation: `Change events.${event}[0].for to values Lando can resolve when ${event} runs.`,
         },
       ]);

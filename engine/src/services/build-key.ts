@@ -46,7 +46,7 @@ const stableStringRecord = (
 
 const isGeneratedLandoEnv = (key: string): boolean => key === "LANDO" || key.startsWith("LANDO_");
 
-const PROXY_ENV_KEYS = new Set(["http_proxy", "https_proxy", "all_proxy", "no_proxy"]);
+const PROXY_ENV_KEYS = new Set(["http_proxy", "https_proxy", "all_proxy", "no_proxy", "node_use_env_proxy"]);
 
 const isProxyEnv = (key: string): boolean => PROXY_ENV_KEYS.has(key.toLowerCase());
 
@@ -181,6 +181,9 @@ const artifactBuildStepInput = (step: unknown): unknown => {
     user: typeof step.user === "string" ? step.user : undefined,
     dependsOn: step.dependsOn,
     buildKeyInputs: step.buildKeyInputs,
+    laterStepEnvironment: Predicate.isObject(step.laterStepEnvironment)
+      ? stableStringRecord({ ...step.laterStepEnvironment })
+      : undefined,
     acquisitions: Array.isArray(step.acquisitions) ? step.acquisitions.map(acquisitionInput) : undefined,
     caFiles: Array.isArray(step.caFiles)
       ? step.caFiles

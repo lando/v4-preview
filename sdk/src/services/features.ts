@@ -184,6 +184,12 @@ export interface ServiceBuildStepIntent {
   readonly buildKeyInputs?: Readonly<Record<string, unknown>>;
   /** Verified host CA files copied into the derived build context for this step. */
   readonly caFiles?: ReadonlyArray<ServiceCaFileDescriptor>;
+  /**
+   * Build phase only: variables every later image build step runs with. They stay out of the built
+   * image, so a service that needs them at runtime also adds them to its environment. A value is one
+   * word of letters, digits, and `_ . / : -`.
+   */
+  readonly laterStepEnvironment?: Readonly<Record<string, string>>;
   readonly acquisitions?: ReadonlyArray<ServiceBuildAcquisition>;
   /** Step ids this step depends on, if any. */
   readonly dependsOn?: ReadonlyArray<string>;

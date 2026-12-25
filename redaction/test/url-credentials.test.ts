@@ -38,11 +38,16 @@ test.each(["x", "lando", "%20", "%0A", "bad%zz"])(
   },
 );
 
-test("proxy options retain encoded and decoded userinfo through the same policy", () => {
-  const raw = "proxy-secret@host";
-  const encoded = encodeURIComponent(raw);
-  const redactor = createStandaloneRedactor("secrets", { proxyUrls: [`http://user:${encoded}@proxy:3128`] });
-  const safe = redactor.redactString(`refused ${raw} ${encoded}`);
-  expect(safe.includes(raw)).toBe(false);
-  expect(safe.includes(encoded)).toBe(false);
-});
+test.each(["http://", ""])(
+  "proxy options retain encoded and decoded userinfo with the scheme %j",
+  (scheme) => {
+    const raw = "proxy-secret@host";
+    const encoded = encodeURIComponent(raw);
+    const redactor = createStandaloneRedactor("secrets", {
+      proxyUrls: [`${scheme}user:${encoded}@proxy:3128`],
+    });
+    const safe = redactor.redactString(`refused ${raw} ${encoded}`);
+    expect(safe.includes(raw)).toBe(false);
+    expect(safe.includes(encoded)).toBe(false);
+  },
+);

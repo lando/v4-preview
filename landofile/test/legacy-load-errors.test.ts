@@ -212,7 +212,7 @@ test("detects legacy raw keys after a native syntax error", async () => {
 
 test("preserves a syntax error without legacy evidence", async () => {
   // Given
-  await writeFile(join(root, ".lando.yml"), "mounts:\n  - {a: 1}\n");
+  await writeFile(join(root, ".lando.yml"), "mounts:\n  - {a: 1\n");
   // When
   const result = await Effect.runPromise(Effect.result(load()));
   // Then

@@ -43,7 +43,6 @@ const run = async (
     readonly command?: string;
     readonly step?: string;
     readonly change?: () => Promise<unknown>;
-    readonly payload?: Readonly<Record<string, unknown>>;
   } = {},
 ) => {
   const landofile = join(project, ".lando.yml");
@@ -95,7 +94,7 @@ ${options.step ?? ""}`,
       );
       if (approval === "app:trust") yield* admitProjectHostCode(loaded);
       yield* Effect.promise(async () => options.change?.());
-      return yield* runAppEvent(plan, "post-start", options.payload).pipe(
+      return yield* runAppEvent(plan, "post-start").pipe(
         Effect.provideService(EventCommandExecutor, executor),
         Effect.provide(
           Layer.mergeAll(
@@ -181,12 +180,6 @@ test("a link in another folder the app mounts cannot pick the file", async () =>
 test("a file in another folder the app mounts is read", async () => {
   await writeFile(join(temp, "shared/a.sql"), "shared");
   expect(await run("../shared/{{ item }}")).toEqual(ran("shared"));
-});
-
-test("an outside path that the event payload picks is refused", async () => {
-  expect(await run("../{{ event.plan.file }}", { payload: { plan: { file: "secret.txt" } } })).toEqual(
-    refused("../secret.txt", join(temp, "secret.txt")),
-  );
 });
 
 test("an outside path that the user's environment picks is read", async () => {
