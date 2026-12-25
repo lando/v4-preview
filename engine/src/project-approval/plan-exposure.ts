@@ -1,5 +1,4 @@
 import { bunShellScriptPaths } from "@lando/landofile/bun-sh-discovery";
-import { sitesUnder } from "@lando/landofile/compiled-sites";
 import {
   type EventHostSite,
   type ResolvedEventStep,
@@ -22,6 +21,7 @@ import {
 import type { AppPlanPurpose } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { effectiveToolingForPlan, toolingSourceResolverForPlan } from "../planner/effective-tooling.ts";
+import { eventHasData } from "../planner/event-names.ts";
 import type { KnownEventSetResolution } from "../planner/event-set.ts";
 import { invocationAuthorityForPlan, shownSitesForPlan } from "../planner/invocation-authority.ts";
 import { planUsesEphemeralSteps } from "../planner/resource-capabilities.ts";
@@ -94,6 +94,7 @@ export const planHostCode = Effect.fnUntraced(function* (plan: AppPlan, step?: R
         step,
         ...Object.values(events).flatMap((steps) => steps.map((entry) => entry.step)),
       ]),
+      hasData: eventHasData,
       isScript: (id) => scripts.has(id),
       // Without the plugin list, a command nobody else claims may be one of theirs.
       isPluginCommand: (id) => pluginCommands?.has(id) ?? true,
@@ -176,9 +177,8 @@ export const eventStepGrants = Effect.fnUntraced(function* (
   const { targets, reached, stepGrant } = yield* planHostCode(plan);
   const grants = yield* Effect.forEach(steps, ({ source, event, index, step }) => {
     // A step from the user's own config needs no approval, but the project's task it runs does.
-    if (source === "host") return reached(eventStepHostSites(step, targets));
-    const own = sitesUnder(targets.sites ?? [], ["events", event, index]);
-    const sites = eventStepHostSites(step, targets, own);
+    if (source === "host") return reached(eventStepHostSites(step, targets, ["hostEvents", event, index]));
+    const sites = eventStepHostSites(step, targets, ["events", event, index]);
     return sites.length === 0
       ? Effect.succeed([])
       : Effect.map(stepGrant(event, index, sites), (grant) => [grant]);

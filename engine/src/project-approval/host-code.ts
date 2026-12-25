@@ -33,6 +33,7 @@ import type {
 } from "@lando/sdk/schema";
 import { StateStore } from "@lando/sdk/services";
 import { Effect } from "effect";
+import { eventHasData } from "../planner/event-names.ts";
 import { type HostCodeDocument, resolveHostCode } from "../planner/planned-host-code.ts";
 import { installedPluginCommands } from "../plugins/contribution-graph.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
@@ -151,7 +152,7 @@ export const eventGrant = (
   step: EventStep | undefined,
   declared: unknown = step,
 ): ApprovalGrant => {
-  const own = sitesUnder(targets.sites ?? [], ["events", event, index]);
+  const at = ["events", event, index] as const;
   const outside = stepOutsidePaths(declared, targets.outsideFiles);
   const outsideLines = (text: ApprovalText, named: EventStep) =>
     stepOutsidePaths(named, targets.outsideFiles).map(
@@ -165,12 +166,12 @@ export const eventGrant = (
       event,
       declared,
       ...literalTargets(declared, targets.outsideFiles).map((place) => place.outside),
-      ...coveredCaptures(own),
+      ...coveredCaptures(sitesUnder(targets.sites ?? [], at)),
     ]),
     items: [
       {
         kind: "event-command",
-        ...locate(["events", event, index]),
+        ...locate(at),
         describe: (text) =>
           step === undefined
             ? eventEntryDetail(text, event, declared)
@@ -178,9 +179,9 @@ export const eventGrant = (
                 text,
                 event,
                 step,
-                sitesUnder(shownSites, ["events", event, index]),
+                sitesUnder(shownSites, at),
                 outsideLines(text, step),
-                reachedHostCode(step, targets, shownSites, own, outsideLines),
+                reachedHostCode(step, targets, shownSites, at, outsideLines),
               ),
         ...(first === undefined ? {} : { outside: [first, ...rest] }),
       },
@@ -231,6 +232,7 @@ export const projectHostCodeGrants = (input: {
   const { tooling, events, targets } = projectHostCode(value, input.scripts, input.outsideFiles, {
     isPluginCommand: (id) => input.pluginCommands?.has(id) ?? true,
     sites,
+    hasData: eventHasData,
   });
   const code = { targets, shownSites: [...input.document.environmentSites, ...sites], locate };
   const placed = (at: ValidationIssuePath, grant: ApprovalGrant | undefined): readonly HostCodeGrant[] =>
@@ -258,7 +260,7 @@ export const projectHostCodeGrants = (input: {
         ["events", event, index],
         step !== undefined &&
           (isInactiveEventStep(step) ||
-            eventStepHostReach(step, targets, sitesUnder(sites, ["events", event, index])) === undefined)
+            eventStepHostReach(step, targets, ["events", event, index]) === undefined)
           ? undefined
           : eventGrant(code, event, index, step, step ?? entry),
       ),

@@ -11,6 +11,7 @@ import { Result, Schema } from "effect";
 import type { ApprovalDetail, ApprovalText } from "./approval-text.ts";
 import {
   type EventHostTargets,
+  type EventStepPlace,
   type ToolingHostSite,
   eventStepHostSites,
   toolingHostSites,
@@ -348,20 +349,20 @@ const stepHeadline = (text: ApprovalText, step: EventStep, sites: InvocationProg
 export type ReachedText = (text: ApprovalText) => Lines;
 
 /**
- * Each task is described as if somebody runs it by hand: the step that runs it lists what it gives. `own`
- * are the sites of the step itself, relative to it, and `outside` says where the paths of a hook lead.
+ * Each task is described as if somebody runs it by hand: the step that runs it lists what it gives. `at`
+ * is where the step is declared, and `outside` says where the paths of a hook lead.
  */
 export const reachedHostCode = (
   step: Parameters<typeof eventStepHostSites>[0],
   targets: EventHostTargets,
   shownSites: InvocationProgram,
-  own: InvocationProgram,
+  at: EventStepPlace,
   outside: (text: ApprovalText, step: EventStep) => Lines,
 ): ReachedText => {
   const start =
     typeof step !== "string" && "command" in step && step.command !== undefined ? "app" : "caller";
   return (text) => {
-    const sites = eventStepHostSites(step, targets, own);
+    const sites = eventStepHostSites(step, targets, at);
     const commands = sites.flatMap((site) =>
       site.kind === "task" ? [site.name] : site.kind === "script" ? [site.id.replace(/^app:/u, "")] : [],
     );

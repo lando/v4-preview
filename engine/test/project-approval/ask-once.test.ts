@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -234,6 +234,47 @@ test.each(["in.sql", "{{ default(env.LANDO_TEST_FILE, 'in.sql') }}"])(
     expect(lines[outside]).toContain(file.startsWith("{") ? "in.sql" : join(temp, "outside/dump.sql"));
   },
 );
+
+/** Hooks never get an event, so what is left of such a name is known before anything runs. */
+const fallback = (name: string) => `{{ default(event.x, '${name}') }}`;
+const hooks: readonly (readonly [string, object])[] = [
+  ["a task", { task: fallback("leaf") }],
+  ["a command", { command: `app:${fallback("leaf")}` }],
+  ["an item", { for: [fallback("leaf"), "greet"], command: "app:{{ item }}" }],
+  ["a matrix", { for: { matrix: { name: [fallback("leaf"), "greet"] } }, task: "{{ item.name }}" }],
+];
+describe.each([
+  ["asks", {}, 1],
+  ["uses --trust-project", { trustsProject: true }, 0],
+])("a hook whose name waits for an event, for someone who %s", (_who, options, asked) => {
+  test.each(hooks)("written as %s", async (_name, hook) => {
+    await Bun.write(
+      join(project, ".lando/scripts/greet.bun.sh"),
+      "# ---\n# desc: Greet\n# ---\necho hello\n",
+    );
+    const tooling = {
+      build: { service: ":host", cmd: "echo build" },
+      leaf: { service: ":host", cmd: "echo leaf" },
+    };
+    for (const [tasks, events] of [
+      [["build"], {}],
+      [[], { "post-start": [{ command: "app:build" }] }],
+    ] as const) {
+      await Bun.write(
+        join(project, ".lando.yml"),
+        app({}, { tooling, events: { ...events, "post-build": [hook] } }),
+      );
+      const { questions, decide } = person();
+      const { host, refused } = await makeMachine(project, { decide, ...options }).start(tasks, {
+        events: tasks.length === 0,
+      });
+      expect(refused).toEqual([]);
+      expect(host).toContain("echo leaf");
+      expect(questions).toHaveLength(asked);
+      for (const { text } of questions) expect(text).toContain("echo leaf");
+    }
+  });
+});
 
 test("the question says where a variable's command runs when you run its task yourself", async () => {
   await mkdir(join(project, "sub"));
