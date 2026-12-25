@@ -11,13 +11,14 @@ import {
   makeMutagenDaemonMaintainer,
   mutagenDaemonHost,
 } from "../src/host-maintainer.ts";
+import { mutagenHostInstallPath } from "../src/provision.ts";
 
 const roots: string[] = [];
-const makeInstall = async (executable?: string) => {
+const makeInstall = async (executable?: string, platform: "linux" | "win32" = "linux") => {
   const userDataRoot = await mkdtemp(join(tmpdir(), "lando-mutagen-daemon-"));
   roots.push(userDataRoot);
-  const paths = makeLandoPaths({ userDataRoot, platform: "linux" });
-  const binary = join(paths.binDir, "mutagen");
+  const paths = makeLandoPaths({ userDataRoot, platform });
+  const binary = mutagenHostInstallPath(paths.binDir, platform);
   if (executable !== undefined) {
     await mkdir(paths.binDir, { recursive: true });
     await copyFile(executable, binary);
@@ -29,7 +30,11 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
 });
 
-const teardown = ({ paths }: Awaited<ReturnType<typeof makeInstall>>, host: MutagenDaemonHost) =>
+const teardown = (
+  { paths }: Awaited<ReturnType<typeof makeInstall>>,
+  host: MutagenDaemonHost,
+  platform: "linux" | "win32" = "linux",
+) =>
   Effect.runPromise(
     teardownHostMaintainers(
       {
@@ -42,20 +47,21 @@ const teardown = ({ paths }: Awaited<ReturnType<typeof makeInstall>>, host: Muta
       },
       {
         paths,
-        platform: "linux",
+        platform,
         stateStore: makeTestStateStore().service,
         privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
       },
     ),
   );
 
+const stopped = { stopped: [{ plugin: "@lando/file-sync-mutagen" }], notStopped: [] };
 const refuse = Effect.die("no process may start");
 
 test("starts no process when Mutagen is not installed, or when nothing runs it", async () => {
   const host = { ...mutagenDaemonHost, requestStop: () => refuse, processId: () => refuse };
 
-  expect(await teardown(await makeInstall(), host)).toEqual({ terminated: false });
-  expect(await teardown(await makeInstall(process.execPath), host)).toEqual({ terminated: false });
+  expect(await teardown(await makeInstall(), host)).toEqual({ stopped: [], notStopped: [] });
+  expect(await teardown(await makeInstall(process.execPath), host)).toEqual({ stopped: [], notStopped: [] });
 });
 
 test("asks this data root's daemon to stop and waits until it has exited", async () => {
@@ -69,18 +75,36 @@ test("asks this data root's daemon to stop and waits until it has exited", async
     requestStop: (binary, dataDir) => Effect.sync(() => void requests.push([binary, dataDir])),
   });
 
-  expect(result).toEqual({ terminated: true });
+  expect(result).toEqual(stopped);
   expect(requests).toEqual(Array(3).fill([install.binary, install.paths.fileSyncSessionsDir]));
 });
 
-test("reports the process of a daemon that does not stop", async () => {
-  const result = await teardown(await makeInstall(process.execPath), {
-    inUse: () => Effect.succeed(true),
-    requestStop: () => Effect.void,
-    processId: () => Effect.succeed(4242),
-  });
+test.each([
+  {
+    name: "with its PID on Windows",
+    platform: "win32",
+    processId: Effect.succeed(4242),
+    found: { pid: 4242 },
+  },
+  {
+    name: "when Windows finds no PID",
+    platform: "win32",
+    processId: Effect.succeed(undefined),
+    found: {},
+  },
+  { name: "without looking for a PID elsewhere", platform: "linux", processId: refuse, found: {} },
+] as const)("reports a daemon that does not stop, $name", async ({ platform, processId, found }) => {
+  const install = await makeInstall(process.execPath, platform);
+  const result = await teardown(
+    install,
+    { inUse: () => Effect.succeed(true), requestStop: () => Effect.void, processId: () => processId },
+    platform,
+  );
 
-  expect(result).toEqual({ terminated: false, pid: 4242, unstopped: "@lando/file-sync-mutagen" });
+  expect(result).toEqual({
+    stopped: [],
+    notStopped: [{ plugin: "@lando/file-sync-mutagen", executable: install.binary, ...found }],
+  });
 });
 
 test.skipIf(process.platform !== "linux")("sees a process that runs the installed binary", async () => {
@@ -95,7 +119,7 @@ test.skipIf(process.platform !== "linux")("sees a process that runs the installe
           await child.exited;
         }),
     });
-    expect(result).toEqual({ terminated: true });
+    expect(result).toEqual(stopped);
   } finally {
     child.kill();
   }

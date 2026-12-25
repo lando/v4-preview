@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -30,6 +31,34 @@ export const makeUninstallRoots = (prefix = "lando-uninstall-") => {
     userConfRoot: join(root, "config"),
     shellProfilePath: join(root, ".profile"),
   };
+};
+
+/** An installed `lando4` with the install record that proves uninstall owns it. */
+export const installLando = (roots: ReturnType<typeof makeUninstallRoots>) => {
+  const paths = makeLandoPaths(roots);
+  const binary = join(paths.binDir, process.platform === "win32" ? "lando4.exe" : "lando4");
+  const record = paths.installRecordFile;
+  for (const path of [binary, record]) mkdirSync(dirname(path), { recursive: true });
+  const bytes = Buffer.from("Lando executable");
+  writeFileSync(binary, bytes, { mode: 0o755 });
+  writeFileSync(
+    record,
+    JSON.stringify({
+      version: 1,
+      data: {
+        executable: {
+          path: binary,
+          sha256: createHash("sha256").update(bytes).digest("hex"),
+          size: bytes.length,
+          channel: "stable",
+          platform: "linux-x64",
+          releaseVersion: "4.2.0",
+        },
+        shellProfiles: [],
+      },
+    }),
+  );
+  return { binary, record };
 };
 
 /** macOS default roots under a sandbox home, where the config and data roots are one directory. */

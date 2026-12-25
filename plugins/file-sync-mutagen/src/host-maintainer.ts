@@ -1,5 +1,5 @@
 import { open } from "node:fs/promises";
-import { dirname, win32 } from "node:path";
+import { dirname, posix, win32 } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { isErrnoCode } from "@lando/sdk/errors";
 import type { HostMaintenanceContribution } from "@lando/sdk/plugins";
@@ -15,6 +15,7 @@ export interface MutagenDaemonHost {
   readonly inUse: (binary: string) => Effect.Effect<boolean>;
   /** Asks the daemon that owns `dataDir` to stop. It may still be running afterwards. */
   readonly requestStop: (binary: string, dataDir: string, env: HostEnv) => Effect.Effect<void>;
+  /** Windows only. */
   readonly processId: (binary: string, env: HostEnv) => Effect.Effect<number | undefined>;
 }
 
@@ -85,10 +86,11 @@ export const makeMutagenDaemonMaintainer = (
   id: "mutagen-daemon",
   teardown: Effect.fn("MutagenDaemon.teardown")(function* ({ paths, platform }) {
     // Lando keeps the runtime at `<userDataRoot>/runtime/bin`.
-    const userDataRoot = dirname(dirname(paths.runtimeBinDir));
+    const { dirname: parent } = platform === "win32" ? win32 : posix;
+    const userDataRoot = parent(parent(paths.runtimeBinDir));
     const { binDir, fileSyncSessionsDir } = makeLandoPaths({ userDataRoot, platform });
     const binary = mutagenHostInstallPath(binDir, platform);
-    if (!(yield* host.inUse(binary))) return { terminated: false };
+    if (!(yield* host.inUse(binary))) return { state: "idle" };
 
     const env = (yield* HostEnvironment) ?? process.env;
     const stopped = yield* runProbe(
@@ -105,8 +107,8 @@ export const makeMutagenDaemonMaintainer = (
       Effect.map(({ outcome }) => outcome === "green"),
       Effect.catch(() => Effect.succeed(false)),
     );
-    if (stopped) return { terminated: true };
-    const pid = yield* host.processId(binary, env);
-    return { terminated: false, ...(pid === undefined ? {} : { pid }) };
+    if (stopped) return { state: "stopped" };
+    const pid = platform === "win32" ? yield* host.processId(binary, env) : undefined;
+    return { state: "running", executable: binary, ...(pid === undefined ? {} : { pid }) };
   }),
 });

@@ -61,6 +61,8 @@ import {
   type HostMaintainersTeardown,
   HostMaintenanceRegistry,
   type HostMaintenanceRegistryShape,
+  notStoppedMessage,
+  nothingToTearDown,
   teardownHostMaintainers,
 } from "../runtime/host-maintenance";
 import {
@@ -464,7 +466,7 @@ const defaultTeardownRuntimeService = (
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): Promise<HostMaintainersTeardown> => {
   return Option.match(registry, {
-    onNone: () => Promise.resolve({ terminated: false }),
+    onNone: () => Promise.resolve(nothingToTearDown),
     onSome: (service) =>
       Effect.runPromise(
         Effect.gen(function* () {
@@ -1170,13 +1172,9 @@ const executeUninstall = async (
   let hostProcesses: Promise<void> | undefined;
   // Whichever of the runtime and the plugin binaries is removed first, their processes stop once, before it.
   const stopHostProcesses = () => {
-    hostProcesses ??= teardownRuntimeService(userDataRoot).then(({ terminated, pid, unstopped }) => {
-      if (terminated || pid === undefined) return;
-      throw new Error(
-        unstopped === undefined
-          ? "managed runtime service was not terminated"
-          : `Process ${pid}, which ${unstopped} started, did not stop. End it, then run \`lando uninstall --purge\` again.`,
-      );
+    hostProcesses ??= teardownRuntimeService(userDataRoot).then((result) => {
+      const problem = notStoppedMessage(result, "lando uninstall --purge");
+      if (problem !== undefined) throw new Error(problem);
     });
     return hostProcesses;
   };

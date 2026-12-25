@@ -39,7 +39,7 @@ describe("teardownHostMaintainers", () => {
               Effect.orDie,
               Effect.map((bucket) => {
                 opened.push(bucket.path);
-                return { terminated: false };
+                return { state: "idle" as const };
               }),
             ),
         },
@@ -53,7 +53,7 @@ describe("teardownHostMaintainers", () => {
     );
     expect(opened).toEqual(["/r/plugins/@lando/a/receipt.json", "/r/plugins/@lando/b/receipt.json"]);
   });
-  test("skips maintainers without teardown and aggregates terminated results", async () => {
+  test("skips maintainers without teardown and reports what stopped", async () => {
     const calls: string[] = [];
     const maintainers: HostMaintenanceContribution[] = [
       { id: "no-teardown" },
@@ -61,7 +61,7 @@ describe("teardownHostMaintainers", () => {
         id: "with-teardown",
         teardown: (input) => {
           calls.push(input.paths.providerPidPath);
-          return Effect.succeed({ terminated: true, pid: 42 });
+          return Effect.succeed({ state: "stopped", pid: 42 });
         },
       },
     ];
@@ -72,21 +72,36 @@ describe("teardownHostMaintainers", () => {
       ),
     );
     expect(calls).toEqual([paths.providerPidPath]);
-    expect(result).toEqual({ terminated: true, pid: 42 });
+    expect(result).toEqual({ stopped: [{ plugin: "@lando/test", pid: 42 }], notStopped: [] });
   });
 
-  test("reports the plugin whose process did not stop, even when another one did", async () => {
-    const maintainers = [
-      { id: "stopped", pluginId: "@lando/a", teardown: () => Effect.succeed({ terminated: true, pid: 1 }) },
-      { id: "stuck", pluginId: "@lando/b", teardown: () => Effect.succeed({ terminated: false, pid: 2 }) },
+  test("keeps what stopped apart from everything still running", async () => {
+    const maintainers: ReadonlyArray<HostMaintenanceContribution & { readonly pluginId: string }> = [
+      { id: "a", pluginId: "@lando/a", teardown: () => Effect.succeed({ state: "stopped", pid: 1 }) },
+      {
+        id: "b",
+        pluginId: "@lando/b",
+        teardown: () => Effect.succeed({ state: "running", executable: "/opt/b", pid: 2 }),
+      },
+      {
+        id: "c",
+        pluginId: "@lando/c",
+        teardown: () => Effect.succeed({ state: "running", executable: "/opt/c" }),
+      },
     ];
     const result = await Effect.runPromise(
       teardownHostMaintainers({ maintainers }, { paths, platform: "linux", ...storage }),
     );
-    expect(result).toEqual({ terminated: false, pid: 2, unstopped: "@lando/b" });
+    expect(result).toEqual({
+      stopped: [{ plugin: "@lando/a", pid: 1 }],
+      notStopped: [
+        { plugin: "@lando/b", executable: "/opt/b", pid: 2 },
+        { plugin: "@lando/c", executable: "/opt/c" },
+      ],
+    });
   });
 
-  test("returns terminated false when every maintainer omits teardown", async () => {
+  test("reports nothing when every maintainer omits teardown", async () => {
     const result = await Effect.runPromise(
       teardownHostMaintainers(
         {
@@ -98,6 +113,6 @@ describe("teardownHostMaintainers", () => {
         { paths, platform: "linux", ...storage },
       ),
     );
-    expect(result).toEqual({ terminated: false });
+    expect(result).toEqual({ stopped: [], notStopped: [] });
   });
 });

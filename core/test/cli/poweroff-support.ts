@@ -178,7 +178,7 @@ export const makePoweroffFixture = async (input: PoweroffFixtureInput) => {
           teardown: () => {
             calls.push("runtime");
             return Effect.succeed(
-              input.runtimeService === false ? { terminated: false } : { terminated: true, pid: 4242 },
+              input.runtimeService === false ? { state: "idle" } : { state: "stopped", pid: 4242 },
             );
           },
         },

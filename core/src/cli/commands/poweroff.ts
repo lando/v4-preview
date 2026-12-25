@@ -10,6 +10,7 @@ import {
   poweroffSteps,
   shownScratchApps,
 } from "@lando/engine/operations/poweroff";
+import { hostProcessLabel, notStoppedMessage } from "@lando/engine/runtime/host-maintenance";
 import { type UiDocument, type UiRow, uiVerdict, worstUiTone } from "@lando/sdk/ui";
 import { type RenderContext, renderUiResult } from "../renderer-boundary";
 import { countFooter } from "./panel-counts";
@@ -82,8 +83,16 @@ export const buildPoweroffDocument = (result: PoweroffResult): UiDocument => {
       value: app.outcome === "destroyed" ? "scratch destroyed" : "stopped",
     };
   });
+  for (const process of result.backgroundServices.notStopped)
+    rows.push({
+      label: "background service",
+      tone: "warn",
+      value: "still running",
+      detail: hostProcessLabel(process),
+      remedy: "End it, then run `lando poweroff` again.",
+    });
   const notes: string[] = [];
-  if (rows.length === 0) notes.push("No Lando apps to power off.");
+  if (result.apps.length === 0) notes.push("No Lando apps to power off.");
   if (result.keptGlobalApp) notes.push("Kept global app running.");
   if (
     result.keptScratchApps > 0 &&
@@ -92,7 +101,7 @@ export const buildPoweroffDocument = (result: PoweroffResult): UiDocument => {
     const plural = result.keptScratchApps === 1 ? "" : "s";
     notes.push(`Kept ${result.keptScratchApps} scratch app${plural} running.`);
   }
-  if (result.runtimeServiceStopped) notes.push("Stopped Lando's background services.");
+  if (result.backgroundServices.stopped.length > 0) notes.push("Stopped Lando's background services.");
   const tone = rows.length === 0 ? "info" : worstUiTone(rows.map((row) => row.tone ?? "info"));
   return uiVerdict({
     title: "Poweroff",
@@ -141,7 +150,9 @@ export const renderPlainPoweroffResult = (result: PoweroffResult): string => {
     const plural = result.keptScratchApps === 1 ? "" : "s";
     lines.push(`kept ${result.keptScratchApps} scratch app${plural} running`);
   }
-  if (result.runtimeServiceStopped) lines.push("Stopped Lando's background services");
+  if (result.backgroundServices.stopped.length > 0) lines.push("Stopped Lando's background services");
+  const problem = notStoppedMessage(result.backgroundServices, "lando poweroff");
+  if (problem !== undefined) lines.push(`Warning: ${problem}`);
   return lines.join("\n");
 };
 
