@@ -501,7 +501,7 @@ test("verifiedNativeId names a coherent foreign-root container and keeps machine
       operation: "resource-ownership",
       message: `Container ${name} already belongs to the Lando app at ${foreignRoot}. Two apps can't use the same name.`,
       remediation:
-        "Change `name:` in this app's .lando.yml (or destroy the other app) and run `lando start` again.",
+        "Give this app its own `name:` in .lando.local.yml (or destroy the other app), then run `lando start` again.",
       details: { root: foreignRoot },
     },
   });

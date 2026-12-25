@@ -50,6 +50,22 @@ describe("the name of an app whose Landofile sets none", () => {
     }),
   );
 
+  test("points at the override whose `!reset` removed the authored name", () =>
+    withFolder(
+      "shop",
+      { ".lando.yml": "name: authored\n", ".lando.user.yml": "name: !reset null\n" },
+      async (root) => {
+        const landofile = await load(root);
+
+        expect(landofile.document.name).toBe("shop");
+        expect(landofileNameSource(landofile)).toEqual({ kind: "folder" });
+        expect(provenanceOf(landofile)?.origins.children.get("name")?.source).toMatchObject({
+          file: join(root, ".lando.user.yml"),
+          layer: "user",
+        });
+      },
+    ));
+
   test("is the real folder's name when the app is opened through a symlink", () =>
     withFolder("shop", { ".lando.yml": unnamed }, async (root) => {
       const link = join(root, "..", "current");

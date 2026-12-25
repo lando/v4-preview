@@ -223,7 +223,7 @@ const enumerateWorkers = Effect.fnUntraced(function* () {
   return { workers, failures, unattributable };
 });
 
-const enumerateDataIdentities = Effect.fnUntraced(function* () {
+export const enumerateDataIdentities = Effect.fnUntraced(function* () {
   const store = yield* Effect.serviceOption(StateStore);
   const identities: DataIdentityRootRecord[] = [];
   const failures: UnreadableRootRecord[] = [];

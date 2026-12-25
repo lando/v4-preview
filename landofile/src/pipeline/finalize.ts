@@ -261,13 +261,15 @@ export const finalizeLandofile = Effect.fn("Landofile.finalize")(function* (
     let document: NamedLandofile;
     let origins = defaults.origins;
     if (decoded.name === undefined) {
+      const reset = origins.children.get("name")?.source;
       const layer =
         assembled.provenance.documents.find((source) => source.file === file)?.layer ?? "canonical";
       document = { ...decoded, name: context.folderName ?? (yield* folderAppName(context.appRoot)) };
       origins = {
         ...origins,
         children: new Map(origins.children).set("name", {
-          source: folderNameOrigin(file, layer),
+          source:
+            reset === undefined ? folderNameOrigin(file, layer) : folderNameOrigin(reset.file, reset.layer),
           deleted: false,
           children: new Map(),
         }),

@@ -2,8 +2,6 @@ import { expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { APP_ROOT_LABEL } from "@lando/container-runtime/labels";
-import { folderNameOrigin } from "@lando/landofile/app-name";
-import { authoredDocumentFrom } from "@lando/landofile/provenance";
 import { AppIdCollisionError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -11,7 +9,6 @@ import {
   type AppPlan,
   LANDO_DATA_ROOT_LABEL,
   type LandofileLayer,
-  LoadScopedLandofile,
   PortablePath,
   appIdentityKey,
   appliedPlanRecord,
@@ -31,6 +28,7 @@ import { startApp } from "../../src/operations/start.ts";
 import { haltAppRuntime } from "../../src/operations/stop.ts";
 import { resetAppStorage } from "../../src/operations/storage-reset-app.ts";
 import { readAppDataIdentity, recordAppDataIdentity } from "../../src/planner/data-identity.ts";
+import { landofileNamed } from "./landofile-name-support.ts";
 import { changedPlan, rotationHarness, targetFor } from "./start-file-sync-rotation-support.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 import { resetProvider } from "./storage-reset-app-support.ts";
@@ -85,27 +83,6 @@ const appPlan = (options: {
     stores: [{ name: store, kind: "data", scope: "service" }],
     primaryService: plan.primaryService,
   });
-};
-
-/** The Landofile the loader returns: `name` authored in `file`, or the folder's when none is set. */
-const nameFrom = (root: AbsolutePath, name: string | undefined, layer: LandofileLayer, file: string) => {
-  const path = join(root, file);
-  const document = { name: name ?? basename(root), services: {} };
-  const { provenance } = authoredDocumentFrom(document, { file: path, layer, path: [] });
-  const { origins } = provenance;
-  const fromFolder = { source: folderNameOrigin(path, layer), deleted: false, children: new Map() };
-  return {
-    ...LoadScopedLandofile.make({
-      stage: "load-scoped",
-      document,
-      pendingSites: [],
-      context: { appRoot: root, env: {} },
-    }),
-    provenance:
-      name === undefined
-        ? { ...provenance, origins: { ...origins, children: new Map([["name", fromFolder]]) } }
-        : provenance,
-  };
 };
 
 interface Named {
@@ -176,7 +153,7 @@ const collide = async (options: {
   const landofile =
     options.named === undefined
       ? undefined
-      : nameFrom(
+      : landofileNamed(
           mine.root,
           options.named.name,
           options.named.layer ?? "canonical",
@@ -291,21 +268,26 @@ test("an unnamed app is told its name came from its folder", async () => {
 });
 
 test.each([
-  ["local", ".lando.local.yml", "name: shop-feature"],
-  ["user", ".lando.user.yml", "name: shop-feature"],
-  ["local", ".lando.local.ts", 'name: "shop-feature",'],
-] as const)("a name set by the %s layer is changed in %s", async (layer, file, line) => {
-  const parent = workspace();
-  const app = await collide({
-    owner: appPlan({ root: directory(parent, "shop") }),
-    mine: appPlan({ root: directory(parent, "shop-feature") }),
-    named: { name: "shop", layer, file },
-  });
+  { name: "shop", layer: "local", file: ".lando.local.yml", line: "name: shop-feature" },
+  { name: "shop", layer: "user", file: ".lando.user.yml", line: "name: shop-feature" },
+  { name: "shop", layer: "local", file: ".lando.local.ts", line: 'name: "shop-feature",' },
+  // A `name: !reset` leaves the app unnamed but keeps the key, and a second key would not load.
+  { name: undefined, layer: "user", file: ".lando.user.yml", line: "name: shop-feature" },
+] as const)(
+  "a `name:` key in $file is changed there (authored: $name)",
+  async ({ name, layer, file, line }) => {
+    const parent = workspace();
+    const app = await collide({
+      owner: appPlan({ root: directory(parent, "shop") }),
+      mine: appPlan({ root: directory(parent, "shop-feature") }),
+      named: { name, layer, file },
+    });
 
-  expect((await app.refuse()).remediation).toBe(
-    `Give this app its own name: change \`name:\` in ${file} to this line, then run \`lando start\` again.\n${line}`,
-  );
-});
+    expect((await app.refuse()).remediation).toBe(
+      `Give this app its own name: change \`name:\` in ${file} to this line, then run \`lando start\` again.\n${line}`,
+    );
+  },
+);
 
 test("an existing TypeScript local layer gets a TypeScript line", async () => {
   const parent = workspace();
@@ -389,23 +371,35 @@ test.each(["containers", "volumes"] as const)(
     expect(error.message).toBe(
       `This folder's app "shop" already has ${evidence} from another Lando installation, with data root ${other}.`,
     );
-    expect(error.remediation).toEndWith(
-      `\nname: ${parent}-shop\nTo use that installation instead, run \`lando start\` with LANDO_USER_DATA_ROOT=${other} set.`,
+    // Both installations read this folder's Landofile, so a new name would only move the collision.
+    expect(error).not.toHaveProperty("suggested");
+    expect(error.remediation).toBe(
+      `To use that installation, run \`lando start\` with LANDO_USER_DATA_ROOT=${other} set.\nTo run this folder's app here instead, first run \`lando destroy\` with LANDO_USER_DATA_ROOT=${other} set, which deletes its data. Then run \`lando start\` again.`,
     );
+
+    rmSync(other, { recursive: true });
+    expect(await app.refuse()).toMatchObject({ suggested: `${parent}-shop` });
   },
 );
 
-test("a missing owner folder offers moving it back and deleting its leftovers", async () => {
+test("a missing owner folder offers moving it back, then a new name, then deleting its leftovers", async () => {
   const parent = workspace();
   const other = directory(parent, "other-data");
   const ownerRoot = directory(parent, "old shop");
   const mine = appPlan({ root: directory(parent, "shop") });
   rmSync(ownerRoot, { recursive: true });
   const advice = (environment: string) =>
-    `That folder no longer exists. If you moved this app out of it, move it back to keep its data. Otherwise run \`lando destroy --root '${ownerRoot}' --volumes\`${environment}, which deletes what that app left behind, including its data. Then run \`lando start\` again.`;
+    [
+      "That folder no longer exists. If you moved or renamed this app's folder, or its drive is not mounted, put it back to keep its data.",
+      "If this is a different app, give it its own name: add this line to .lando.local.yml, then run `lando start` again.",
+      `name: ${parent}-shop`,
+      `To delete what the app in that folder left behind, including its data, run \`lando destroy --root '${ownerRoot}' --volumes\`${environment}. Then run \`lando start\` again.`,
+    ].join("\n");
 
   const here = await (await collide({ mine, owner: appPlan({ root: ownerRoot }) })).refuse();
   expect(here.remediation).toBe(advice(""));
+  // A new name is wrong for an app that moved, so no caller should apply one without choosing.
+  expect(here).not.toHaveProperty("suggested");
 
   const elsewhere = await (
     await collide({ mine, owner: appPlan({ root: ownerRoot, dataRoot: other }) })
@@ -479,7 +473,7 @@ test("a pinned name held from another data root is resolved there or by removing
   const reachable = await (await collide(row)).refuse();
   expect(reachable).not.toHaveProperty("suggested");
   expect(reachable.remediation).toBe(
-    `Renaming this app can't help, because this folder's data keeps the name "shop". To use that installation instead, run \`lando start\` with LANDO_USER_DATA_ROOT=${other} set.`,
+    `To use that installation, run \`lando start\` with LANDO_USER_DATA_ROOT=${other} set.\nTo run this folder's app here instead, first run \`lando destroy\` with LANDO_USER_DATA_ROOT=${other} set, which deletes its data. Then run \`lando start\` again.`,
   );
 
   rmSync(other, { recursive: true });
@@ -552,10 +546,7 @@ test("a start with this app's own record asks the engine for no extra container 
   expect(cold.listsBeforeFirstEvent()).toBe(1);
 });
 
-test.each([
-  ["a recorded service has no container", "no container"],
-  ["the container is removed while Lando looks", "removed"],
-] as const)("another app does not hold the name when %s", async (_reason, observed) => {
+test("an app keeps its name while its containers are gone but Lando still records it", async () => {
   const parent = workspace();
   const owner = appPlan({ root: directory(parent, "shop"), store: "elsewhere" });
   const provider = resetProvider();
@@ -563,18 +554,32 @@ test.each([
     owner,
     mine: appPlan({ root: directory(parent, "shop-feature") }),
     applied: [owner],
+    provider: { ...provider, list: () => Effect.succeed([]) },
+  });
+
+  const error = await app.refuse();
+
+  expect(error).toMatchObject({ ownerRoot: owner.root, resource: "container", suggested: "shop-feature" });
+  expect(app.mutations).toEqual([]);
+  expect(await app.dataIdentity()).toBeNull();
+});
+
+test("a container that is removed while Lando looks does not hold the name", async () => {
+  const parent = workspace();
+  const provider = resetProvider();
+  const app = await collide({
+    owner: appPlan({ root: directory(parent, "shop"), store: "elsewhere" }),
+    mine: appPlan({ root: directory(parent, "shop-feature") }),
     provider: {
       ...provider,
       list: (filter) =>
-        provider.list(filter).pipe(
-          Effect.map((rows) =>
-            rows.map(({ containerId, ...row }) => ({
-              ...row,
-              ...(observed === "no container" || containerId === undefined ? {} : { containerId }),
-              publications: observed === "removed" ? { status: "missing" as const } : row.publications,
-            })),
+        provider
+          .list(filter)
+          .pipe(
+            Effect.map((rows) =>
+              rows.map((row) => ({ ...row, publications: { status: "missing" as const } })),
+            ),
           ),
-        ),
     },
   });
 

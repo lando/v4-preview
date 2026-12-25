@@ -223,7 +223,7 @@ const refused = (
         ? "Native resource ownership labels or identity could not be verified. No mutation is authorized."
         : `${resource.kind === "container" ? "Container" : "Network"} ${resource.name} failed ownership verification on its ${resource.problem}. No mutation is authorized.`,
     remediation: foreign
-      ? "Change `name:` in this app's .lando.yml (or destroy the other app) and run `lando start` again."
+      ? "Give this app its own `name:` in .lando.local.yml (or destroy the other app), then run `lando start` again."
       : "Inspect the conflicting native resource and restore its verified Lando ownership or move it out of the planned name before retrying. Unlabeled resources cannot be adopted.",
     ...(foreign
       ? { details: { root } }

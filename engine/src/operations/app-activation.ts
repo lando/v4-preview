@@ -1,7 +1,13 @@
 import type { StartAppOptions, StartAppResult, StorageResetRequest } from "@lando/sdk/app";
 import { FileSyncStartError, PendingStartScopeError, type ServiceStorageResetError } from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
-import type { AppPlan, AppliedAppPlan, PreparedFileSyncTarget, ServiceName } from "@lando/sdk/schema";
+import type {
+  AppPlan,
+  AppliedAppPlan,
+  LandoCommandWarning,
+  PreparedFileSyncTarget,
+  ServiceName,
+} from "@lando/sdk/schema";
 import { EventService, RouterService, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
 import { DateTime, Effect } from "effect";
 import {
@@ -20,10 +26,11 @@ import { assertParkedServicesSupported } from "../planner/resource-capabilities.
 import { ensureAppPlacementState, requireOwningEngine } from "../providers/app-placement.ts";
 import { type PreparedRuntimeProvider, prepareProvider } from "../providers/prepared.ts";
 import { withArtifactOutcomes } from "../services/build-artifact-outcomes.ts";
-import { appliedAppPlan } from "../services/execution-identity.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
+import { realizesApp } from "../services/execution-identity.ts";
 import { resolvePendingAcceleratedStart } from "./accelerated-start-journal.ts";
 import { digest, recordedStartCommand } from "./accelerated-start-record.ts";
-import { refuseForeignContainers, withIdCollisionAdvice } from "./app-id-collision.ts";
+import { refuseTakenAppId, withIdCollisionAdvice } from "./app-id-collision.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
 import { claimAppDataIdentity, claimDataIdentityBeforeRetirement } from "./data-identity-claim.ts";
 import { reconcileDesiredDataIdentity } from "./data-identity-reconcile.ts";
@@ -36,6 +43,7 @@ import { requireSelectableRouter } from "./global-consumer-admission.ts";
 import { parkedServiceNames, selectParkedStartPlan } from "./parked-start.ts";
 import { publishRecipeOptionWarnings } from "./recipe-options.ts";
 import { type RelaunchSecrets, makeRelaunchSecrets } from "./relaunch-secrets.ts";
+import { renamedFolderWarnings } from "./renamed-folder-warning.ts";
 import { preflightSelectedRelaunch } from "./selected-relaunch.ts";
 import { selectRebuildPlan, selectRestartPlan } from "./service-selection.ts";
 import type { StartManagedScope } from "./start-file-sync.ts";
@@ -214,7 +222,8 @@ function activate<A, E, R, TE, TR>(
           const routeError = routeUrlRouterError(plan, yield* RouterService);
           if (routeError !== undefined) return yield* routeError;
           const registry = yield* RuntimeProviderRegistry;
-          const previouslyAppliedPlan = yield* appliedAppPlan(registry, plan);
+          const recorded = yield* registry.readAppliedPlanStrict(plan);
+          const previouslyAppliedPlan = recorded && realizesApp(recorded, plan) ? recorded : undefined;
           let placement = yield* ensureAppPlacementState(target.app, plan.provider);
           yield* validateSelectedRename(target, placement.superseded, scoped);
           const pending =
@@ -316,7 +325,11 @@ function activate<A, E, R, TE, TR>(
           );
           const provider = yield* prepare;
           // Our own applied record already proves the id is ours, so a warm start asks the engine nothing.
-          if (placement.plan === undefined) yield* refuseForeignContainers(target, provider);
+          let folderWarnings: readonly LandoCommandWarning[] = [];
+          if (placement.plan === undefined) {
+            yield* refuseTakenAppId(target, provider, recorded);
+            if (request.operation === "start") folderWarnings = yield* renamedFolderWarnings(target);
+          }
           if (!scoped)
             yield* claimDataIdentityBeforeRetirement(target, placement.superseded, provider).pipe(
               withIdCollisionAdvice(target, provider),
@@ -425,6 +438,7 @@ function activate<A, E, R, TE, TR>(
               if (resumed === undefined) {
                 if (request.operation === "start" && target.app.kind === "user")
                   yield* publishLocalOverrideWarnings(target.root);
+                yield* publishCommandWarnings(folderWarnings);
                 yield* runAppInitEvents(plan);
               }
               const dataVersionChanges = () => {

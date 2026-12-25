@@ -30,7 +30,8 @@ export class GlobalServiceCollisionError extends Schema.TaggedError<GlobalServic
  */
 export class AppIdReservedError extends Schema.TaggedError<AppIdReservedError>()("AppIdReservedError", {
   reserved: Schema.String,
-  suggested: Schema.optional(Schema.String),
+  /** A usable name close to the reserved one. */
+  suggested: Schema.String,
   remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)).pipe(
     Schema.withConstructorDefault(Effect.succeed("Set a different app name in your Landofile.")),
   ),
@@ -40,8 +41,7 @@ export class AppIdReservedError extends Schema.TaggedError<AppIdReservedError>()
       {
         ...props,
         remediation:
-          props.remediation ??
-          `Rename the project in your Landofile${props.suggested === undefined ? "." : `, e.g. name: ${props.suggested}.`}`,
+          props.remediation ?? `Rename the project in your Landofile, e.g. name: ${props.suggested}.`,
       },
       options,
     );
@@ -65,9 +65,9 @@ export class AppIdCollisionError extends Schema.TaggedError<AppIdCollisionError>
   ownerRoot: Schema.String,
   /** Set only when the other app was started from another Lando data root. */
   ownerDataRoot: Schema.optionalKey(Schema.String),
-  /** The kind of resource that proved the other app owns the id. */
+  /** What the other app holds the id with: its containers, or a volume that keeps its data. */
   resource: Schema.Literals(["container", "volume"]),
-  /** A free-looking name for this app; absent when a new name would not help. */
+  /** A name nothing on the engine uses. Set only when giving it to this app fixes the collision. */
   suggested: Schema.optionalKey(Schema.String),
   remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
 }) {}
