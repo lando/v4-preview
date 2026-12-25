@@ -301,7 +301,7 @@ ${importStep("dumps/dangling.sql", "db:export")}${importStep("dumps/loop.sql")}`
 
 describe("event steps that name an app folder", () => {
   const folderStep = (command: string, flag: string, path: string, loop = "") =>
-    `${base}events:\n  post-start:\n    - command: ${command}\n${loop}      flags:\n        ${flag}: ${JSON.stringify(path)}\n`;
+    `${base}events:\n  post-start:\n    - lando: ${command}\n${loop}      flags:\n        ${flag}: ${JSON.stringify(path)}\n`;
   const steps = [
     ["db:seed", "from-path"],
     ["db:snapshots:prune", "from-path"],
