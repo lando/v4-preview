@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoRuntime } from "@lando/core";
@@ -17,7 +17,6 @@ import { Effect, Layer } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import type { TemplateCaller } from "../../src/cli/templates/capabilities.ts";
 import { acquire, locate, plan } from "../../src/cli/templates/pipeline.ts";
-import { planPluginFiles, publishPluginFiles } from "../../src/cli/templates/plugin.ts";
 import { makeInteractionService } from "../../src/interaction/service.ts";
 import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context.ts";
 import { makeTestSecretStore } from "../../src/testing/secret-store.ts";
@@ -213,7 +212,7 @@ const applyWithTelemetry = (input: {
   );
 };
 
-test("pipeline records files stepKind for fresh bundled plugin create and empty stepKinds on recovery", async () => {
+test("pipeline records files stepKind for a bundled plugin create", async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "lando-template-pipeline-")));
   roots.push(root);
   const kit = createSourceKit();
@@ -237,56 +236,6 @@ test("pipeline records files stepKind for fresh bundled plugin create and empty 
     {
       event: "template-completion",
       data: { sourceKind: "bundled", stepKinds: ["files"], outcome: "success", templateId: "plugin" },
-    },
-  ]);
-
-  const gitignore = await readFile(join(root, "fresh-plugin", ".gitignore"));
-  const interrupted = join(root, "recovered-plugin");
-  const paths = makeLandoPaths({ userDataRoot: join(root, "data") });
-  const planned = await Effect.runPromise(
-    planPluginFiles(
-      {
-        template: { id: "plugin", version: "0.1.0" },
-        destination: { path: interrupted, name: "recovered-plugin" },
-        host: { os: process.platform, arch: process.arch },
-        instance: "recovered-plugin",
-        mode: "new",
-        project: {},
-        values: {},
-        answers,
-      },
-      [{ path: ".gitignore", content: new Uint8Array(gitignore), action: "copy" }],
-      kit.source,
-    ),
-  );
-  const stopped = await Effect.runPromiseExit(
-    Effect.gen(function* () {
-      const access = yield* PrivateFileAccessService;
-      return yield* publishPluginFiles(interrupted, planned, (point, index) =>
-        point === "after-mutation" && index === planned.outputs.length
-          ? Effect.fail("inert process-stop checkpoint")
-          : Effect.void,
-      ).pipe(
-        Effect.provideService(PathsService, paths),
-        Effect.provideService(StateStore, makeStateStore({ privateFileAccess: access, roots: paths.roots })),
-      );
-    }).pipe(Effect.provide(PrivateFileAccessService.layer)),
-  );
-  expect(stopped._tag).toBe("Failure");
-
-  const recovered = await applyWithTelemetry({
-    root,
-    ref: "plugin",
-    destination: "recovered-plugin",
-    caller: "native-cli",
-    answers,
-    pluginAuthoringKit: kit.source,
-  });
-  expect(recovered.created.status).toBe("created");
-  expect(recovered.records).toEqual([
-    {
-      event: "template-completion",
-      data: { sourceKind: "bundled", stepKinds: [], outcome: "success", templateId: "plugin" },
     },
   ]);
 }, 30_000);

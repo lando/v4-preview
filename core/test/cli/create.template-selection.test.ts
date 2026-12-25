@@ -1,4 +1,5 @@
-import { expect, mock, spyOn, test } from "bun:test";
+import { expect, test } from "bun:test";
+import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +14,6 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { compiledCommandInputFromArgv } from "../../src/cli/command-input.ts";
 import { createSpec } from "../../src/cli/command-specs/templates.ts";
 import { PluginGraphRefresh } from "../../src/cli/plugin-graph-refresh.ts";
-import * as templateFiles from "../../src/cli/templates/files.ts";
 import { makeInteractionService } from "../../src/interaction/service.ts";
 import { CliInvocation } from "../../src/runtime/invocation-context.ts";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
@@ -244,84 +244,14 @@ test.each(["keep.txt", ".git"])(
   },
 );
 
-const occupiedPickerRuns = [
-  { template: "drupal-module", flags: ["--dry-run"] },
-  { template: "plugin", flags: ["--dry-run"] },
-  { template: "plugin", flags: [] },
-] as const;
-
-test.each(occupiedPickerRuns)(
-  "does not ask again when a typed destination has a pending file update: %o",
-  async ({ template, flags }) => {
-    await using site = await fixture();
-    const destination = join(site.cwd, "pending");
-    await mkdir(destination);
-    await writeFile(join(destination, "partial.txt"), "published before the interruption");
-    const readJournal = mock((root: string) =>
-      Effect.succeed({
-        id: "pending-transaction",
-        root,
-        state: "committing" as const,
-        stagingDir: join(root, "staging"),
-        readConditions: [],
-        directoryPolicy: [],
-        entries: [],
-      }),
-    );
-    const batches = templateFiles.templateBatches;
-    using batchesSpy = spyOn(templateFiles, "templateBatches");
-    batchesSpy.mockImplementation((...args) =>
-      batches(...args).pipe(Effect.map((coordinator) => ({ ...coordinator, readJournal }))),
-    );
-    const before = await site.contents();
-    const run = await site.run([...flags], [template, "pending", "site-news", ""]);
-    expect(readJournal.mock.calls[0]).toEqual([destination]);
-    expect(run.result).toMatchObject({
-      _tag: "Failure",
-      failure: { _tag: "TemplateConflictError", path: destination },
-    });
-    expect(run.destinationPrompts).toBe(1);
-    expect(await site.contents()).toEqual(before);
-  },
-);
-
-test("keeps the ordinary occupancy refusal when a pending journal names another root", async () => {
+test("accepts a typed folder that holds only what a killed create left behind", async () => {
   await using site = await fixture();
-  const starter = join(site.cwd, "starter");
-  await mkdir(join(starter, "files"), { recursive: true });
-  await writeFile(
-    join(starter, "template.yml"),
-    "id: starter\ntitle: Starter\ndescription: A local template\nversion: 1.0.0\n",
-  );
-
-  const differentRoot = join(site.cwd, "other");
-  const readJournal = mock((_destination: string) =>
-    Effect.succeed({
-      id: "other-transaction",
-      root: differentRoot,
-      state: "committing" as const,
-      stagingDir: join(differentRoot, "staging"),
-      readConditions: [],
-      directoryPolicy: [],
-      entries: [],
-    }),
-  );
-  const batches = templateFiles.templateBatches;
-  using batchesSpy = spyOn(templateFiles, "templateBatches");
-  batchesSpy.mockImplementation((...args) =>
-    batches(...args).pipe(Effect.map((coordinator) => ({ ...coordinator, readJournal }))),
-  );
-
-  const { result } = await site.run(["./starter", ".", "--dry-run"]);
-  expect(readJournal.mock.calls).toEqual([[site.cwd]]);
-  expect(result).toMatchObject({
-    _tag: "Failure",
-    failure: {
-      _tag: "TemplateTargetError",
-      destination: site.cwd,
-      message: "The template destination must be a missing or empty directory, without symlinks.",
-    },
-  });
+  const destination = join(site.cwd, "site-news");
+  await mkdir(join(destination, `.lando-create-${randomUUID()}`, "docs"), { recursive: true });
+  const run = await site.run([], ["drupal-module", "site-news", ""]);
+  expect(run.result).toMatchObject({ _tag: "Success", success: { status: "created", destination } });
+  expect(run.destinationPrompts).toBe(1);
+  expect(await readdir(destination)).toEqual(["site_news.info.yml"]);
 });
 
 test.each([

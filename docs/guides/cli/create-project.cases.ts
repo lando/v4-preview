@@ -4717,4 +4717,49 @@ questions:
         expect(edited.error._tag).toBe("TemplateConflictError");
       }),
   },
+  {
+    id: "validate-without-a-destination",
+    reason: "Validating a template from its parent folder must not judge the template as a destination.",
+    tags: ["template"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const runJson = runAddCaseCli(context);
+        const cwd = context.testDir;
+        const shop = join(cwd, "shop");
+        yield* Effect.promise(async () => {
+          await mkdir(join(shop, "files"), { recursive: true });
+          await writeFile(
+            join(shop, "template.yml"),
+            "id: shop\ntitle: Shop\ndescription: Named after its folder\nversion: 1.0.0\n",
+          );
+          await writeFile(
+            join(shop, "files", "README.md.tmpl"),
+            '{{ instance }} {{ fs.exists("template.yml") }}\n',
+          );
+        });
+
+        // The plan is the one a missing ./shop gets, so it doesn't read the template as a project.
+        const validated = yield* runJson(0, ["templates:validate", "./shop", "--yes"], cwd);
+        expect(validated.result).toMatchObject({
+          status: "planned",
+          instance: "shop",
+          destination: shop,
+          files: [{ path: "README.md", digest: sha256Hex("shop false\n") }],
+        });
+        yield* Effect.promise(() => writeFile(join(cwd, "taken"), "a file\n"));
+        const named = yield* runJson(0, ["templates:validate", "./shop", "--name", "taken", "--yes"], cwd);
+        expect(named.result).toMatchObject({ instance: "taken", destination: join(cwd, "taken") });
+
+        for (const args of [
+          ["templates:validate", "./shop", "shop", "--yes"],
+          ["create", "./shop", "--yes"],
+          ["create", "./shop", "--yes", "--dry-run"],
+        ]) {
+          const refused = yield* runJson(1, args, cwd);
+          expect(refused.error).toMatchObject({ _tag: "TemplateTargetError", destination: shop });
+        }
+        expect((yield* Effect.promise(() => readdir(shop))).sort()).toEqual(["files", "template.yml"]);
+      }),
+  },
 ];
