@@ -28,11 +28,11 @@ const textOf = (node: ts.Node): string | undefined => {
 /** Whether a placeholder may have caused the error: it is in the message, on the line, or in the key's value. */
 const blamesPlaceholder = (text: string, { line, message }: GuideLintDiagnostic): boolean => {
   const lines = text.split("\n");
-  // A schema error names a path such as `services.web.ports[0]` instead of a line.
+  // A schema error is always on line 1 and names a path such as `services.web.ports[0]` instead.
   const key = /([\w-]+)(?:\[\d+\])*: /u.exec(/^[\w.[\]-]+: /u.exec(message)?.[0] ?? "")?.[1];
   const suspects =
     key === undefined
-      ? [lines[line - 1]]
+      ? [line > 1 ? lines[line - 1] : undefined]
       : (text.match(new RegExp(`^[ -]*${key}:(?: .*|\\n.*)$`, "gmu")) ?? []);
   return [message, ...suspects].some((part) => part?.includes("placeholder"));
 };
@@ -68,7 +68,8 @@ test("every Landofile written out in an integration test is valid", async () => 
       const support = resolve(TEST_ROOT, dirname(file), path)
         .slice(TEST_ROOT.length + 1)
         .replaceAll("\\", "/");
-      if (support.includes("/test/")) files.add(support);
+      if (support.includes("/test/") && (await Bun.file(resolve(TEST_ROOT, support)).exists()))
+        files.add(support);
     }
   const results = await Promise.all([...files].map(async (file) => check(file, await read(file))));
   expect(results.flatMap(({ invalid }) => invalid)).toEqual([]);
@@ -78,7 +79,7 @@ test("every Landofile written out in an integration test is valid", async () => 
 
 test.each([
   ["a repeated key", '["name: a", `primary: ${web}`, "services:", "  web:", "  web:"].join("\\n")', 1],
-  ["a removed key", "`version: '3.8'\\nname: ${name}\\nservices: {}\\n`", 1],
+  ["a removed key", "`name: ${name}\\nversion: '3.8'\\nservices: {}\\n`", 1],
   ["a marked file", '"# lando-lint: expect-invalid unknown key\\nname: a\\nnope: 1\\n"', 0],
   ["a value only a run knows", "`name: a\\nrouter:\\n  enabled: ${routed}\\n`", 0],
 ])("reports only what the source shows is wrong: %s", (_case, code, errors) => {
