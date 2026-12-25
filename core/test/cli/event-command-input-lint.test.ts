@@ -55,7 +55,7 @@ const dump = commandModule({
 
 test("checks an installed plugin's command once its inputs are recorded, without loading it", async () => {
   const path = await f.install("user", "@example/fx", [{ id: "fx:dump" }], dump);
-  const step = "    - command: fx:dump\n      flags:\n        levle: low\n";
+  const step = "    - lando: fx:dump\n      flags:\n        levle: low\n";
   // Nothing has recorded what fx:dump accepts.
   expect(brief(await lint(step))).toEqual([]);
   expect(await f.storedFiles()).toEqual([]);
@@ -69,7 +69,7 @@ test("checks an installed plugin's command once its inputs are recorded, without
   // The record can be older than what the command accepts now, so it never fails the lint.
   expect(recorded.code).toBe(0);
   expect(recorded.findings.map(({ severity }) => severity)).toEqual(["warning", "warning"]);
-  expect(brief(await lint("    - command: fx:dump\n      flags:\n        level: low\n"))).toEqual([]);
+  expect(brief(await lint("    - lando: fx:dump\n      flags:\n        level: low\n"))).toEqual([]);
 
   // Editing the plugin makes the record stale, so nothing is reported until the next load.
   await appendFile(join(path, "index.ts"), "\nexport const edited = true;\n");
@@ -86,7 +86,7 @@ test("does not call an input missing when its command has a default that is not 
     }),
   );
   await f.invoke(["fx:login", "--help"]);
-  expect(brief(await lint("    - command: fx:login\n      flags:\n        nope: x\n"))).toEqual([
+  expect(brief(await lint("    - lando: fx:login\n      flags:\n        nope: x\n"))).toEqual([
     ["0.flags.nope", "unknown-input", 9],
   ]);
 });
@@ -113,7 +113,7 @@ test("a plugin's own format flag is checked by the plugin's declaration", async 
   expect(
     brief(
       await lint(
-        "    - command: fx:own\n      flags:\n        format: gzip\n    - command: fx:own\n      flags:\n        format: json\n    - command: fx:none\n      flags:\n        format: json\n",
+        "    - lando: fx:own\n      flags:\n        format: gzip\n    - lando: fx:own\n      flags:\n        format: json\n    - lando: fx:none\n      flags:\n        format: json\n",
       ),
     ),
   ).toEqual([
@@ -132,7 +132,7 @@ test("warns, and says so, when a recorded default came from the environment", as
     }),
   );
   await f.invoke(["fx:up", "--help"]);
-  const { code, findings } = await lint("    - command: fx:up\n");
+  const { code, findings } = await lint("    - lando: fx:up\n");
   expect(code).toBe(0);
   expect(findings).toMatchObject([
     {
@@ -164,7 +164,7 @@ test.each([
   await writeFile(shared, sharedFlags("old"));
   await f.invoke(["fx:up", "--help"]);
   await writeFile(shared, sharedFlags("fresh"));
-  const step = `    - command: fx:up\n      flags:\n        ${flag}: x\n`;
+  const step = `    - lando: fx:up\n      flags:\n        ${flag}: x\n`;
   const stale = await lint(step);
 
   // A real event run that needs no container.
