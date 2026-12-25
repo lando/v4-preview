@@ -293,7 +293,7 @@ A `task:` step can name a `.bun.sh` script by its name or its id, such as `hello
 
 If a [variant](./your-landofile.mdx#switch-images-with-a-variant) defines the missing service or task but its `when` is false, the finding says so. A wrong `toolingDefaults.service` is one finding at `toolingDefaults.service`, however many tasks inherit it.
 
-These mistakes don't stop Lando from planning the app, with one exception. Suppose a step passes `event.*`, in `vars`, `flags`, `args`, or `raw`, to a `task` that doesn't exist, or to an unknown command in a `lando:` step, such as `app:biuld`. The name could belong to a script or a plugin command that runs on your computer, so lint also reports `host-choice`, and `lando start` refuses to run until you fix it. See [Run tasks at app lifecycle events](./events.mdx) for where a step can use `event.*`.
+These mistakes don't stop Lando from planning the app, with one exception. Suppose a step passes `event.*`, in `vars`, `flags`, `args`, or `raw`, to a `task` that doesn't exist, or, in a `lando:` step, to an unknown command with a colon in its id, such as `app:biuld`. The name could belong to a script or a plugin command that runs on your computer, so lint also reports `host-choice`, and `lando start` refuses to run until you fix it. See [Run tasks at app lifecycle events](./events.mdx) for where a step can use `event.*`.
 
 Otherwise, only the step or task with the wrong name fails, and what that means for `lando start` depends on the event; see [Handle a failed step](./events.mdx#handle-a-failed-step). `lando app:cache:refresh` and `lando start` print each wrong event step as a `LANDO_EVENT_TARGET_INVALID` warning. They don't report wrong `service` values in tooling tasks.
 
