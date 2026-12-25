@@ -1264,7 +1264,7 @@ const LandofileShapeBase = Schema.Struct({
     }),
   ),
   lando: Schema.optionalKey(
-    Schema.String.pipe(
+    Schema.String.annotate({ expected: 'a quoted version range such as "^4"' }).pipe(
       Schema.check(
         Schema.makeFilter(isNpmSemverRange, {
           message: 'lando must be a valid npm semver range such as ">=4.1 <5", "^4", or "4.x".',

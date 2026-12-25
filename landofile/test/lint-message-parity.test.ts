@@ -369,6 +369,7 @@ test.each([
   ],
   ["services:\n  api:\n    allowOverride: maybe", ["services", "api", "allowOverride"], "Expected boolean"],
   ["services:\n  web: nginx", ["services", "web"], "Expected object"],
+  ["lando: 4", ["lando"], 'Expected a quoted version range such as "^4"'],
   [
     "services:\n  api:\n    mounts:\n      - type: invalid\n        source: data\n        target: /data",
     ["services", "api", "mounts", 0, "type"],
