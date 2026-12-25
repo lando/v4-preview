@@ -4,6 +4,7 @@ import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect } from "effect";
 import {
   type ApprovalGrant,
+  type DecideProjectApproval,
   requireProjectApprovals,
   withProjectApprovalTransaction,
 } from "../../src/project-approval/authorize.ts";
@@ -97,6 +98,36 @@ test("one request may need more approvals than a project keeps", async () => {
       yield* store.approve("/app", grants, verified);
       expect(yield* store.missing("/app", grants)).toEqual([]);
     }),
+  );
+});
+
+test.each([
+  ["app:trust --revoke", "revoke"],
+  ["an app:trust that drops them", "replace"],
+] as const)("a yes brings back nothing that %s took away during the question", async (_name, how) => {
+  const state = makeTestStateStore().service;
+  const [before, asked] = [grantOf("bind:web"), grantOf("event:pre-start")];
+  const start = (decide: DecideProjectApproval) =>
+    requireProjectApprovals(state, { canonicalRoot: "/app", grants: [before, asked] }, decide);
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const store = yield* makeHostApprovalStore(state);
+      yield* store.approve("/app", [before], verified);
+      const takeAway =
+        how === "revoke" ? store.revoke("/app") : withProjectApprovalTransaction(Effect.void, "/app");
+      const refusal = yield* Effect.flip(
+        start(() => takeAway.pipe(Effect.orDie, Effect.provideService(StateStore, state), Effect.as(true))),
+      );
+      expect(refusal).toMatchObject({
+        _tag: "HostApprovalRequiredError",
+        message: expect.stringContaining("while Lando was asking"),
+        items: [{ kind: "bind-mount" }],
+      });
+      expect(yield* store.missing("/app", [before, asked])).toEqual([before]);
+      // The next run asks about it, and then goes on.
+      yield* start(() => Effect.succeed(true));
+      expect(yield* store.missing("/app", [before, asked])).toEqual([]);
+    }).pipe(Effect.provideService(StateStore, state)),
   );
 });
 

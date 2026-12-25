@@ -286,7 +286,15 @@ export const requireProjectApprovals = Effect.fnUntraced(function* (
     });
   }
   // Checked again while the store is locked: the question and the lock can both take any time.
-  yield* store.approve(canonicalRoot, wanted, verify).pipe(stored);
+  yield* store.approve(canonicalRoot, missing, verify, wanted).pipe(stored);
+  const removed = yield* store.missing(canonicalRoot, wanted).pipe(stored);
+  if (Arr.isReadonlyArrayNonEmpty(removed))
+    return yield* new HostApprovalRequiredError({
+      appRoot: canonicalRoot,
+      items: report(itemsOf(removed)),
+      message: "The approval of the listed items was removed while Lando was asking about others.",
+      remediation: "Run the command again, so that Lando asks about them too.",
+    });
 });
 
 type RequireApprovals = (

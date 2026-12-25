@@ -92,11 +92,18 @@ export const makeHostApprovalStore = Effect.fnUntraced(function* (store: StateSt
     added: readonly Approval[],
     verify?: Effect.Effect<void, E>,
     replaced: readonly Approval[] = [],
+    used: readonly Approval[] = [],
   ) =>
     change(
       "approve",
       (entries) => {
-        const renewed = new Map(added.map((approval) => [answerKey(approval), approval]));
+        const stored = new Set(entries.map(answerKey));
+        const renewed = new Map(
+          [...used.filter((approval) => stored.has(answerKey(approval))), ...added].map((approval) => [
+            answerKey(approval),
+            approval,
+          ]),
+        );
         const gone = new Set(replaced.map(answerKey));
         const room = new Map<string, number>();
         const take = ({ canonicalRoot }: Approval) => {
@@ -141,15 +148,18 @@ export const makeHostApprovalStore = Effect.fnUntraced(function* (store: StateSt
       });
     }),
     /**
-     * Save a yes. `grants` are all that its request needs, also what was approved before, so nothing in use
-     * is older than what it is used with. An answer for a scratch fork is only remembered.
+     * Save a yes to `grants`. `used` is all that its request needs. What was approved before is renewed, so
+     * nothing in use is older than what it is used with, but not brought back if it was removed since.
+     * An answer for a scratch fork is only remembered.
      */
     approve: Effect.fnUntraced(function* (
       canonicalRoot: string,
       grants: readonly Covered[],
       verify: Effect.Effect<void, HostApprovalRequiredError>,
+      used: readonly Covered[] = [],
     ) {
-      const approvals = grants.map(({ scope, digest }) => ({ canonicalRoot, scope, digest }));
+      const approvalOf = ({ scope, digest }: Covered) => ({ canonicalRoot, scope, digest });
+      const approvals = grants.map(approvalOf);
       const answered = yield* forkAnswers(canonicalRoot);
       const pending = yield* PendingProjectApprovals;
       if (answered !== undefined) {
@@ -158,7 +168,7 @@ export const makeHostApprovalStore = Effect.fnUntraced(function* (store: StateSt
       } else if (pending !== undefined) {
         pending.entries.push(...approvals);
         pending.checks.push(verify);
-      } else yield* commit(approvals, verify);
+      } else yield* commit(approvals, verify, [], used.map(approvalOf));
     }),
     commit,
     revoke: <E = never>(canonicalRoot: string, verify?: Effect.Effect<void, E>) =>
