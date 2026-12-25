@@ -32,7 +32,6 @@ const oneOf =
 const sharedChecks: Readonly<Record<string, Check>> = {
   description: isString,
   valueType: oneOf("string", "integer"),
-  default: (value) => ["string", "number", "boolean"].includes(typeof value),
   required: isBoolean,
   options: isStrings,
   multiple: isBoolean,

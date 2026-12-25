@@ -44,7 +44,15 @@ export type RecordedCommandInputs = (request: {
   /** The plugin that declares each id, for the ids a plugin declares. */
   readonly plugins: ReadonlyMap<string, RecordedCommandOwner>;
   readonly cacheRoot: string | undefined;
-}) => Promise<ReadonlyMap<string, EventCommandInputSpec>>;
+}) => Promise<ReadonlyMap<string, RecordedCommandSpec>>;
+
+export interface RecordedCommandSpec extends EventCommandInputSpec {
+  /**
+   * Set for an installed plugin's command: this is what Lando last saw of it. The command can accept
+   * something else now, for example when a default comes from the environment.
+   */
+  readonly lastSeen?: true;
+}
 
 export interface RecordedCommandOwner {
   readonly pluginName: string;

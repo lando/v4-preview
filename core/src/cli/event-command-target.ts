@@ -35,15 +35,18 @@ import {
   CommandStreamingMode,
   type ToolingTaskShape,
 } from "@lando/sdk/schema";
+import { PathsService } from "@lando/sdk/services";
 import { Context, Effect, Option, Schema } from "effect";
 import type { BuiltInCommandEntry } from "./built-in-command-registry";
 import { eventCommandsOf } from "./built-in-event-commands";
 import type { DestructivePolicy } from "./destructive-policy";
 import { resolveEventScriptTarget } from "./event-script-target";
+import { recordLoadedCommandInputs } from "./plugin-command-inputs-store";
 import { resolvePluginCommandPolicy } from "./plugin-command-policy";
 import { type LandoCommandSpec, resolveTopLevelAliases } from "./spec/command-spec";
 
 const loaderCache = new WeakMap<ExecutableCommandLoader, Promise<ExecutableCommandSpec>>();
+const recordedLoaders = new WeakSet<ExecutableCommandLoader>();
 const commandDeclaration = Schema.Struct({
   type: Schema.Literals(["boolean", "option", "string", "number"]),
   description: Schema.optionalKey(Schema.String),
@@ -371,6 +374,16 @@ const lookupEventCommandTarget = (
     owner === "plugin" ? pluginCommands.find((candidate) => candidate.id === command) : undefined;
   const loadPlugin = (candidate: NonNullable<typeof plugin>) =>
     loadPluginSpec(candidate.id, candidate.pluginName, candidate.load, candidate.descriptor).pipe(
+      Effect.tap((spec) => {
+        // A step resolves its command before the event and again when it runs.
+        if (recordedLoaders.has(candidate.load)) return Effect.void;
+        recordedLoaders.add(candidate.load);
+        return recordLoadedCommandInputs(
+          candidate,
+          spec,
+          () => Context.getOrUndefined(runtimeContext, PathsService)?.roots.userCacheRoot,
+        );
+      }),
       Effect.map((spec): EventCommandTarget => ({ kind: "plugin", spec })),
     );
   const toolingName = isToolingTarget(command) ? command.slice(4) : undefined;

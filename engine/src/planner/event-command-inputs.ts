@@ -4,7 +4,7 @@ import type { EventStep, ToolingTaskShape, ValidationIssuePath } from "@lando/sd
 import { PathsService } from "@lando/sdk/services";
 import { Effect, Option, Result } from "effect";
 import { type EventCommandInputSpec, eventCommandInputErrors } from "../commands/event-command-input.ts";
-import { recordedCommandInputs } from "../composition.ts";
+import { type RecordedCommandSpec, recordedCommandInputs } from "../composition.ts";
 import { PluginContributionGraph } from "../plugins/contribution-graph.ts";
 import { compileEventStepLeaf } from "../tooling/step-compiler.ts";
 import type { ToolingCommandStepLeaf } from "../tooling/step-program.ts";
@@ -24,7 +24,7 @@ export interface EventInputFinding {
 /** What the commands these steps name accept, for each command that says so without loading its module. */
 export const readEventCommandInputs = Effect.fnUntraced(function* (
   steps: Iterable<EventStep>,
-): Effect.fn.Return<ReadonlyMap<string, EventCommandInputSpec>> {
+): Effect.fn.Return<ReadonlyMap<string, RecordedCommandSpec>> {
   const ids = new Set(
     Array.from(steps, (step, index) => compileEventStepLeaf(step, index)).flatMap((leaf) =>
       leaf.kind === "command" ? [leaf.command] : [],

@@ -448,7 +448,7 @@ export const CONFIG_LINT_RULES = {
       {
         id: "unknown-input",
         summary:
-          "A `command` step sets a flag or argument its command does not declare. Lando checks an installed plugin's command only after the plugin's inputs have been recorded, and never checks a value that holds an expression.",
+          "A `command` step sets a flag or argument its command does not declare. Lando checks an installed plugin's command only after the plugin's inputs have been recorded, reports it as a warning, and never checks a value that holds an expression.",
       },
       {
         id: "missing-input",

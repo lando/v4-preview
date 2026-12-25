@@ -14,7 +14,6 @@ import {
   closestKeys,
   formatValidationIssuePath,
 } from "@lando/sdk/schema";
-import type { EventCommandInputSpec } from "../commands/event-command-input.ts";
 import {
   type EventCommandClaims,
   closestEventCommands,
@@ -27,7 +26,7 @@ import {
   reenteredEvent,
 } from "../commands/event-command-policy.ts";
 import { pluginCommandClaims } from "../commands/plugin-command-claims.ts";
-import { builtInCommandFacts, builtInEventCommands } from "../composition.ts";
+import { type RecordedCommandSpec, builtInCommandFacts, builtInEventCommands } from "../composition.ts";
 import { isTeardownPreEvent } from "../operations/event-step-availability.ts";
 import { serviceNames, unknownServiceText } from "../tooling/service-target.ts";
 import { commandWaitsForRun, compileEventStepLeaf } from "../tooling/step-compiler.ts";
@@ -87,7 +86,7 @@ interface TargetScope {
     /** Plugin commands that ask before every run. */
     readonly pluginAsks: ReadonlySet<string>;
     /** What a command accepts, for each command that records it. */
-    readonly inputs: ReadonlyMap<string, EventCommandInputSpec>;
+    readonly inputs: ReadonlyMap<string, RecordedCommandSpec>;
   };
   /** Tasks the Landofile itself declares, so their declaration is what a run reads. */
   readonly authoredTasks: ReadonlySet<string>;
@@ -116,7 +115,7 @@ const scriptTargets = (inspection: BunShellScriptInspection): TargetScope["scrip
 /** What an event step can name, from command metadata only: no plugin command module is loaded. */
 const commandTargets = (
   manifests: readonly PluginManifest[],
-  inputs: ReadonlyMap<string, EventCommandInputSpec>,
+  inputs: ReadonlyMap<string, RecordedCommandSpec>,
 ): TargetScope["commands"] => ({
   inputs,
   builtIns: builtInCommandFacts(),
@@ -279,6 +278,8 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
       readonly suggestion: string;
       /** Whether `ignoreError` hides this failure. It never hides a run that nobody approved. */
       readonly ignorable: boolean;
+      /** Why the run may accept this after all. Undefined when it is sure to refuse it. */
+      readonly doubt?: string | undefined;
     },
   ): TargetIssue[] => {
     const hidden = text.ignorable && leaf.ignoreError;
@@ -291,10 +292,10 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
       {
         rule: "landofile.event",
         reason,
-        severity: hidden ? "warning" : "error",
+        severity: hidden || text.doubt !== undefined ? "warning" : "error",
         path,
         target,
-        message: `${formatValidationIssuePath(path)}${text.message}${hidden ? " `ignoreError: true` hides the failure." : ""}`,
+        message: `${formatValidationIssuePath(path)}${text.message}${text.doubt === undefined ? "" : ` ${text.doubt}`}${hidden ? " `ignoreError: true` hides the failure." : ""}`,
         suggestion: text.suggestion,
         ...(source === undefined ? {} : { source }),
       },
@@ -306,9 +307,9 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
     target: string,
     text: Parameters<typeof issueAt>[3],
   ) => issueAt(reason, [field], target, { ...text, message: ` ${text.message}` });
-  const inputIssues = (findings: readonly EventInputFinding[], ignorable: boolean) =>
+  const inputIssues = (findings: readonly EventInputFinding[], ignorable: boolean, doubt?: string) =>
     findings.flatMap(({ reason, path, target, message, suggestion }) =>
-      issueAt(reason, path, target, { message: `: ${message}`, suggestion, ignorable }),
+      issueAt(reason, path, target, { message: `: ${message}`, suggestion, ignorable, doubt }),
     );
   const needsApproval = (field: "task" | "command", target: string, label: string): TargetIssue[] =>
     !literal("flags") || ("flags" in step && step.flags?.yes === true)
@@ -410,7 +411,12 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
         ];
         const inputSpec = owner === "tooling" ? undefined : scope.commands.inputs.get(command);
         const inputFindings = inputSpec === undefined ? [] : commandInputFindings(inputSpec, leaf, hidden);
-        const refusedInput = inputIssues(inputFindings, waits);
+        const lastSeen = inputSpec?.lastSeen === true;
+        const refusedInput = inputIssues(
+          inputFindings,
+          waits,
+          lastSeen ? `Checked against what Lando last saw of ${command}.` : undefined,
+        );
         if (isInactiveEventStep(step)) return refusedInput;
         if (reenteredEvent({ command, flags: leaf.flags, tasks: scope.tasks }, [event]) !== undefined)
           return [
@@ -436,7 +442,7 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
         const asks = owner === "plugin" ? scope.commands.pluginAsks : builtInEventCommands().asks;
         return [
           ...refusedInput,
-          ...(asks.has(command) && !refusesConsent(inputFindings)
+          ...(asks.has(command) && (lastSeen || !refusesConsent(inputFindings))
             ? needsApproval("command", command, `${command}, which is destructive,`)
             : []),
         ];
@@ -472,7 +478,7 @@ export const targetIssues = (
     readonly plan: AppPlanBase | undefined;
     readonly scripts: BunShellScriptInspection;
     readonly sites: readonly HostShellSite[];
-    readonly inputs: ReadonlyMap<string, EventCommandInputSpec>;
+    readonly inputs: ReadonlyMap<string, RecordedCommandSpec>;
   },
 ): readonly TargetIssue[] => {
   const { landofile, blocked, toolingResolution } = resolution;
@@ -509,7 +515,7 @@ export const eventTargetWarnings = (
     readonly landofile: LoadScopedLandofile;
     readonly manifests: readonly PluginManifest[];
     readonly scripts: BunShellScriptInspection;
-    readonly inputs: ReadonlyMap<string, EventCommandInputSpec>;
+    readonly inputs: ReadonlyMap<string, RecordedCommandSpec>;
   },
 ): readonly LandoCommandWarning[] => {
   const scope: TargetScope = {

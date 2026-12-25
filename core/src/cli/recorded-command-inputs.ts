@@ -1,5 +1,8 @@
-import type { EventCommandInputSpec } from "@lando/engine/commands/event-command-input";
-import type { RecordedCommandInputs, RecordedCommandOwner } from "@lando/engine/composition";
+import type {
+  RecordedCommandInputs,
+  RecordedCommandOwner,
+  RecordedCommandSpec,
+} from "@lando/engine/composition";
 import { BUILT_IN_COMMAND_META_BY_ID } from "./built-in-command-meta";
 import { BUNDLED_COMMAND_DESCRIPTORS } from "./generated/bundled-command-descriptors";
 import { currentPluginCommandInputs, readStoredPluginCommandInputs } from "./plugin-command-inputs-file";
@@ -20,12 +23,13 @@ export const recordedCommandInputs: RecordedCommandInputs = async ({ ids, plugin
     stored.set(realpath, record);
     return currentPluginCommandInputs(await record, implementation)?.[id];
   };
-  const specOf = async (id: string): Promise<EventCommandInputSpec | undefined> => {
+  const specOf = async (id: string): Promise<RecordedCommandSpec | undefined> => {
     // A plugin can declare a built-in's id, but never answers to it.
     if (Object.hasOwn(BUILT_IN_COMMAND_META_BY_ID, id)) return BUILT_IN_COMMAND_META_BY_ID[id];
     const owner = plugins.get(id);
     const inputs = owner === undefined ? undefined : await pluginInputs(id, owner);
-    return inputs === undefined ? undefined : { ...inputs, id };
+    if (owner === undefined || inputs === undefined) return undefined;
+    return { ...inputs, id, ...(owner.bundled ? {} : { lastSeen: true }) };
   };
   const specs = await Promise.all(ids.map(async (id) => [id, await specOf(id)] as const));
   return new Map(specs.flatMap(([id, spec]) => (spec === undefined ? [] : [[id, spec] as const])));

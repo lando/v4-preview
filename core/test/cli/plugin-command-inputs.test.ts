@@ -52,17 +52,18 @@ describe("recording what a plugin command accepts", () => {
     });
   });
 
-  test("never writes a sensitive default to disk", async () => {
+  test("never writes a default to disk, marked sensitive or not", async () => {
     await f.install(
       "user",
       "@example/fx",
       [{ id: "fx:login" }],
       commandModule({
-        "fx:login": `args: { token: { type: "string", sensitive: true, default: "hunter2-hunter2" } },`,
+        "fx:login": `flags: { key: { type: "string", required: true, default: "hunter2-key" } }, args: { token: { type: "string", sensitive: true, default: "hunter2-hunter2" } },`,
       }),
     );
     await f.invoke(["fx:login", "--help"]);
-    expect(await (await f.find("fx:login"))?.inputs()).toMatchObject({
+    expect(await (await f.find("fx:login"))?.inputs()).toEqual({
+      flags: { key: { type: "string" } },
       args: { token: { type: "string", sensitive: true } },
     });
     expect(await readFile(await onlyStoredFile(), "utf8")).not.toContain("hunter2");
