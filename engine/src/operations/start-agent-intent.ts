@@ -69,13 +69,7 @@ export const resolveStartAgentIntent = <Extension, Intent extends { readonly soc
             kind: "agent-forwarding",
             file: plan.metadata.source,
             path: [`${config.agent}Agent`],
-            describe: (text) =>
-              agentDetail(
-                text,
-                config.agent,
-                config.eligibleServices(plan).map(({ name }) => name),
-                intent.socket,
-              ),
+            describe: (text) => agentDetail(text, config.agent, intent.socket),
           }),
         ],
         message: `Lando could not verify project approval for the ${config.label} host agent.`,

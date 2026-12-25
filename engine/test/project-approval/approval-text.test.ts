@@ -583,8 +583,10 @@ events:
   const machine = makeMachine(root, {
     decide: ({ items }) =>
       Effect.sync(() => {
-        asked.push(...writeApprovals(items).map(({ detail }) => detail?.[1] ?? ""));
-        return false;
+        asked.push(
+          ...writeApprovals(items).flatMap(({ detail }) => (detail ?? []).map((line) => line.trim())),
+        );
+        return true;
       }),
   });
   await machine.start(["more", "go", "any"]);
@@ -625,5 +627,5 @@ events:
   });
   // The run asks from its plan, and says the same.
   for (const path of ["tooling.more.cmd", "tooling.go.cmd", "tooling.any.cmd", "events.post-start.0"])
-    expect(asked).toContain(String(shown[path]));
+    expect(asked).toContain(String(shown[path]).trim());
 });

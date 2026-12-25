@@ -90,6 +90,13 @@ const realShell = BunShellRunner.layer(() => {
   throw new Error("unexpected shell");
 }).pipe(Layer.provide(BunProcessRunner.layer));
 
+const capabilities = {
+  ...TestRuntimeProvider.capabilities,
+  privilegedServices: true,
+  agentSocket: { delivery: "bind-directory" },
+  composeKnobs: { supported: ["cap_add", "devices", "privileged"] },
+} as const;
+
 const config = Schema.decodeUnknownSync(GlobalConfig)({});
 
 export interface MachineOptions {
@@ -150,9 +157,11 @@ export const makeMachine = (
   const printed: string[] = [];
   const load = loadLandofileLayers(project, join(project, ".lando.yml"));
   const start = Effect.fnUntraced(function* (loaded: LoadScopedLandofile, tasks: readonly string[]) {
+    const approvals = projectApprovalLayer(undefined, decide).pipe(Layer.provide(base));
     const plan = yield* planApp(
-      { purpose: "create", landofile: loaded, providerCapabilities: TestRuntimeProvider.capabilities },
-      base,
+      { purpose: "create", landofile: loaded, providerCapabilities: capabilities },
+      // Without somebody to ask, planning would stop at the first thing that needs an approval.
+      decide === undefined ? base : Layer.merge(base, approvals),
     );
     const host: string[] = [];
     /** The service of each step that ran in a container. */
@@ -205,7 +214,7 @@ export const makeMachine = (
           return Effect.succeed({ tool, service, exitCode: 0, stdout: "", stderr: "" });
         },
       }),
-      projectApprovalLayer(undefined, decide).pipe(Layer.provide(base)),
+      approvals,
     );
     const executor = EventCommandExecutor.of({
       run: ({ command, flags, args, argv }) => {

@@ -117,7 +117,7 @@ const exposureRequest = Effect.fnUntraced(function* (input: ExposureInput) {
     });
   const request: ApprovalRequest = {
     canonicalRoot: fork?.source.root ?? root,
-    grants: items.map((item) => exposureGrant(input, item)),
+    grants: yield* Effect.forEach(items, exposureGrant),
     verify: Effect.asVoid(verifyRoot),
     rootPin: fork?.source.pin ?? globalPin,
   };

@@ -51,6 +51,7 @@ import {
 } from "../../src/project-approval/exposure.ts";
 import { rememberGeneratedGlobalDefaults } from "../../src/project-approval/global-defaults.ts";
 import { rememberExplicitScratchCwd } from "../../src/project-approval/scratch-infrastructure.ts";
+import { makeHostApprovalStore } from "../../src/project-approval/store.ts";
 import { prepareProvider } from "../../src/providers/prepared.ts";
 import { pinScratchForkRoot } from "../../src/scratch-app/fork-source.ts";
 import * as ValueResolver from "../../src/services/environment-value-resolver.ts";
@@ -217,6 +218,8 @@ test("global activation exempts exact generated defaults and refuses authored ho
       expect((await activate())._tag).toBe("Success");
       expect(calls.splice(0)).toEqual(["mount", "journal", "apply", "complete"]);
 
+      // What was approved in one file stays approved in another, so start over.
+      await Effect.runPromise(Effect.flatMap(makeHostApprovalStore(store), ({ revoke }) => revoke(root)));
       await rm(authored);
       await Bun.write(dist, renderGlobalDist({ ...defaults, [web]: { ...config, privileged: true } }));
       expect(await activate()).toMatchObject({

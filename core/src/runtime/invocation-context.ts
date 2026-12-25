@@ -1,7 +1,4 @@
-import type {
-  ProjectApprovalPrompt,
-  ProjectApprovalRootPin,
-} from "@lando/engine/project-approval/authorize";
+import type { ProjectApprovalPrompt, ProjectApprovalRootPin } from "@lando/engine/project-approval/authorize";
 import type { ColdConfigSnapshot } from "@lando/paths";
 import type { RendererIO } from "@lando/renderer/io";
 import { createStdioRendererIO } from "@lando/renderer/io";
