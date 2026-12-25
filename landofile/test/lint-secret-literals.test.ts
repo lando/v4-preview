@@ -35,7 +35,7 @@ const QUIET_KEYS = [
   "STRIPE_PUBLISHABLE_TOKEN",
 ] as const;
 
-const serviceEnv = (environment: Record<string, string> | readonly string[]) => ({
+const serviceEnv = (environment: Record<string, string | number> | readonly string[]) => ({
   name: "demo",
   services: { web: { environment } },
 });

@@ -299,11 +299,15 @@ test("a registered number under a count of tokens is masked in every config view
             return yield* config(selected);
           }).pipe(withMaskedSelection),
           {
-            runtime: Layer.succeed(GlobalConfigSources, {
-              env: {},
-              rootOverrides: { userConfRoot: root },
-              sources: { user: true, env: false },
-            }),
+            // The boundary replaces this service with its own.
+            runtime: Layer.merge(
+              Layer.succeed(GlobalConfigSources, {
+                env: {},
+                rootOverrides: { userConfRoot: root },
+                sources: { user: true, env: false },
+              }),
+              RedactionService.layer,
+            ),
             rendererMode: "plain",
             resultFormat,
             resultSchema: metaConfigSpec.resultSchema,

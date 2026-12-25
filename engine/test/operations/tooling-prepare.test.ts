@@ -393,7 +393,7 @@ test("withholds all diagnostics of a failing sensitive var", async () => {
 });
 
 test("a failing var that counts tokens shows why it failed", async () => {
-  const failed = (vars: ToolingTaskShape["vars"]) => run({ service: ":host", cmd: "echo body", vars });
+  const failed = (vars: NonNullable<ToolingTaskShape["vars"]>) => run({ service: ":host", cmd: "echo body", vars });
   const sh = "printf unknown-secret 1>&2; exit 7";
   expect(JSON.stringify(await failed({ MAX_TOKENS: { sh } }))).toContain("unknown-secret");
   expect(JSON.stringify(await failed({ MAX_TOKENS: { sh, sensitive: true } }))).not.toContain(
