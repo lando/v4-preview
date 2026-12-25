@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
+import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import type { UninstallOptions } from "../../src/operations/uninstall.ts";
 import {
   type RemoveRuntimeDirDeps,
@@ -22,7 +22,7 @@ export const privateRuntimeTestDeps = (runtimeDir: string): RemoveRuntimeDirDeps
 };
 
 export const makeUninstallRoots = (prefix = "lando-uninstall-") => {
-  const root = mkdtempSync(join(tmpdir(), prefix));
+  const root = makeProcessTestDir(prefix);
   return {
     root,
     userDataRoot: join(root, "data"),
@@ -52,6 +52,7 @@ export const sandboxUninstallOptions = (
   userCacheRoot: roots.userCacheRoot,
   userConfRoot: roots.userConfRoot,
   shellProfilePath: roots.shellProfilePath,
+  reportFallbackDir: roots.root,
   listDiscoveredApps: async () => [],
   remove: (path) =>
     path === join(roots.userDataRoot, "runtime")

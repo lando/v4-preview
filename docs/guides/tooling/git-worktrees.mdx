@@ -44,7 +44,7 @@ lando app:config --format=json
 
 `result.app` reads `shop-feature`. The name gives the worktree its own containers, volumes, database, and hostname.
 
-In a worktree, `.git` is a one-line file that points at the main checkout's `.git` directory; on Linux, Lando mounts that directory into the container at the same path, so `git` works at `/app` like it does in the main checkout. See [Exclude paths from the app mount](../setup/file-sync-excludes.mdx#keep-git-metadata-available).
+Git works at `/app` in the worktree's containers, as it does in the main checkout. If Lando syncs your files with Mutagen, the default on Windows, add `includes: [.git]` to the app mount first, as [Keep Git metadata available](../setup/file-sync-excludes.mdx#keep-git-metadata-available) shows. That section also covers the few differences, such as pruning worktrees from the host.
 
 ## Rename the worktree when the Landofile sets `name:`
 

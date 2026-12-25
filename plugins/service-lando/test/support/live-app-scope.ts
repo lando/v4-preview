@@ -152,14 +152,10 @@ export const writeFixture = (
   });
 
 /**
- * Starts an app and hands back an exec handle. The release step runs on every
- * exit path, including a failing assertion, and takes the named volumes with
- * it: a leftover data volume both blocks the next run that reuses the store and
- * makes a database skip initialization, which would let a later run pass on
- * stale state.
- *
- * A teardown failure is a defect rather than a swallowed warning, so a live
- * test can never leave provider resources behind quietly.
+ * Starts an app and hands back an exec handle. Teardown takes the named volumes
+ * with it: a leftover data volume makes a database skip initialization, which
+ * would let a later run pass on stale state. A teardown failure is a defect, so
+ * a live test can never leave provider resources behind quietly.
  */
 export const acquireLiveApp = (args: {
   readonly plan: AppPlan;
@@ -179,13 +175,13 @@ export const acquireLiveApp = (args: {
           diagnose: (service: string) => diagnose(args.plan, api, ServiceName.make(service)),
         }),
   };
-  return Effect.acquireRelease(
-    Effect.as(
-      Effect.andThen(lifecycle.clearPreviousRun(args.plan, api), lifecycle.bringUp(args.plan, api)),
-      app,
-    ),
-    () => Effect.orDie(lifecycle.bringDown(args.plan, api, { volumes: true })),
-  );
+  return Effect.gen(function* () {
+    yield* lifecycle.clearPreviousRun(args.plan, api);
+    // Not `acquireRelease`: its release never runs when bring-up fails partway.
+    yield* Effect.addFinalizer(() => Effect.orDie(lifecycle.bringDown(args.plan, api, { volumes: true })));
+    yield* lifecycle.bringUp(args.plan, api);
+    return app;
+  });
 };
 
 /**
