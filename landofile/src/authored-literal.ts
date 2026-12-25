@@ -107,6 +107,18 @@ const isEnvMap = (authored: ValidationIssuePath): boolean => {
   );
 };
 
+/** A map whose keys the author names things with, so a key that looks secret says nothing about its text. */
+const isNamedDefinitionMap = (authored: ValidationIssuePath): boolean => {
+  const path = landofilePolicyPath(authored);
+  return (
+    (path.length === 1 && path[0] === "tooling") ||
+    (path.length === 2 && path[0] === "commandAliases" && path[1] === "custom") ||
+    (path[0] === "services" &&
+      ((path.length === 3 && path[2] === "globals") ||
+        (path.length === 4 && path[2] === "composer" && path[3] === "packages")))
+  );
+};
+
 export function* sensitiveLandofileOccurrences(
   document: unknown,
   path: ValidationIssuePath = [],
@@ -133,7 +145,7 @@ export function* sensitiveLandofileOccurrences(
   }
   if (typeof document !== "string" && typeof document !== "number" && typeof document !== "boolean") return;
   const key = path.at(-1);
-  if (typeof key !== "string") return;
+  if (typeof key !== "string" || isNamedDefinitionMap(path.slice(0, -1))) return;
   const sensitive = isEnvMap(path.slice(0, -1)) ? isSecretEnvName(key) : isSecretStructuralName(key);
   if (sensitive) yield { path, value: String(document) };
 }

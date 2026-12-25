@@ -12,10 +12,12 @@ import {
 import { isSecretFieldName, isSecretStructuralName, isWholeReference } from "@lando/sdk/secrets";
 import { Effect, Schema } from "effect";
 
+/** `shown` is the masked copy: text it keeps under a secret name is a definition, which holds no secret. */
 const collectConfigValues = (
   result: unknown,
   path: ValidationIssuePath = [],
   sensitive = false,
+  shown?: unknown,
 ): string[] => {
   if (typeof result === "string") {
     const [root, second, third] = path;
@@ -23,18 +25,22 @@ const collectConfigValues = (
     if (isWholeReference(result)) return [];
     if (root === "serviceDefaults" && (second === "environment" || second === "labels"))
       return collectSecretEnvValues({ [String(third ?? "")]: result });
+    if (shown === result) return [];
     const name = sensitive ? "password" : String(path.at(-1) ?? "");
     return collectSecretStructuralValues({ [name]: result });
   }
   if (typeof result !== "object" || result === null) return [];
   const tokens: string[] = [];
   for (const [key, value] of Object.entries(result)) {
-    tokens.push(...collectConfigValues(value, [...path, key], sensitive || isSecretStructuralName(key)));
+    const kept = typeof shown === "object" && shown !== null ? Reflect.get(shown, key) : undefined;
+    tokens.push(
+      ...collectConfigValues(value, [...path, key], sensitive || isSecretStructuralName(key), kept),
+    );
   }
   return tokens;
 };
 
-export const configRedactionTokens = (result: unknown): readonly string[] => {
+export const configRedactionTokens = (result: unknown, shown?: unknown): readonly string[] => {
   if (typeof result !== "object" || result === null) return [];
   if ("redactionTokens" in result && Array.isArray(result.redactionTokens))
     return result.redactionTokens.filter((token): token is string => typeof token === "string");
@@ -53,6 +59,7 @@ export const configRedactionTokens = (result: unknown): readonly string[] => {
         "value" in result ? result.value : undefined,
         path,
         path?.some((part) => typeof part === "string" && isSecretStructuralName(part)),
+        shown,
       ),
     ),
   ];
@@ -89,17 +96,18 @@ export const withMaskedSelection = <A extends object, E, R>(
   run: (read: ConfigReader) => Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
   Effect.suspend(() => {
-    let selected: { readonly key: string; readonly value: unknown } | undefined;
+    let selected: { readonly key: string; readonly value: unknown; readonly shown: unknown } | undefined;
     const read: ConfigReader = (document, path, masking) => {
-      selected = { key: formatValidationIssuePath(path), value: getAtPath(document, path) };
-      return readMasked(document, path, masking);
+      const shown = readMasked(document, path, masking);
+      selected = { key: formatValidationIssuePath(path), value: getAtPath(document, path), shown };
+      return shown;
     };
     return run(read).pipe(
-      Effect.map((result) =>
-        selected === undefined
-          ? result
-          : { ...result, redactionTokens: configRedactionTokens({ ...result, ...selected }) },
-      ),
+      Effect.map((result) => {
+        if (selected === undefined) return result;
+        const { shown, ...original } = selected;
+        return { ...result, redactionTokens: configRedactionTokens({ ...result, ...original }, shown) };
+      }),
     );
   });
 

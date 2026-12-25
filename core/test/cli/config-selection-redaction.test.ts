@@ -571,3 +571,48 @@ test("a host that renders a library result masks secret names inside the selecte
     expect(text).not.toContain("80000001");
   }
 });
+
+test.each(["raw", "merged", "resolved"] as const)(
+  "a one-line task whose name looks secret does not mask its words in the %s view",
+  async (source) => {
+    await withRoot(async (root) => {
+      await writeDocument(root, {
+        services: { web: { type: "node:22", command: "sleep infinity" } },
+        tooling: { "reset-password": "sleep" },
+      });
+      const input = { flags: { source } };
+      const shown = await envelope(root, makeRedactionService(), appConfigSpec, input);
+      expect(source === "raw" ? layerDocument(shown.layers) : shown.landofile).toMatchObject({
+        services: { web: { command: "sleep infinity" } },
+        tooling: { "reset-password": source === "resolved" ? { cmd: "sleep" } : "sleep" },
+      });
+    });
+  },
+);
+
+test.each([
+  ["app:config:set", appConfigSetSpec],
+  ["meta:global:config:set", metaGlobalConfigSetSpec],
+])("%s shows the definition it wrote and masks the secrets inside it", async (_, spec) => {
+  await withRoot(async (root) => {
+    await writeDocument(root, {});
+    const definition = {
+      type: "node:22",
+      command: "npm start",
+      environment: { DB_PASSWORD: "literalsecret79" },
+    };
+    const input = {
+      args: { key: "services.auth-token", value: JSON.stringify(definition) },
+      flags: { type: "json" },
+    };
+    const shown = { ...definition, environment: { DB_PASSWORD: "[redacted]" } };
+    const service = makeRedactionService();
+    expect(await envelope(root, service, spec, input)).toMatchObject({ value: shown });
+    for (const text of await texts(root, service, spec, input)) {
+      expect(text).toContain("npm start");
+      expect(text).not.toContain("literalsecret79");
+    }
+    const task = { args: { key: "tooling.reset-password", value: "drush upwd admin" }, flags: {} };
+    expect(await envelope(root, service, spec, task)).toMatchObject({ value: "drush upwd admin" });
+  });
+});

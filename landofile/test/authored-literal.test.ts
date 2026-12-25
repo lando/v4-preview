@@ -204,3 +204,22 @@ test.each([
   );
   expect([...committedSensitiveLiterals(prepared.value, prepared.provenance)]).toEqual([...committed]);
 });
+
+test("a name the author gives a task, package, or alias does not make its text a secret", () => {
+  const definitions = {
+    tooling: {
+      "reset-password": "sleep",
+      "login-token": override("drush uli"),
+      seed: { password: "nested" },
+    },
+    commandAliases: { custom: { token: "app:info" } },
+    services: {
+      web: { globals: { "auth-token": "^4.2.1" }, composer: { packages: { "acme/token": "^2.0" } } },
+    },
+  };
+  const values = (document: unknown) =>
+    Array.from(sensitiveLandofileOccurrences(document), ({ value }) => value);
+  expect(values(definitions)).toEqual(["nested"]);
+  expect(values({ variants: [{ config: definitions }] })).toEqual(["nested"]);
+  expect(values({ "x-data": { tooling: { password: "kept" } }, token: "top" })).toEqual(["kept", "top"]);
+});
