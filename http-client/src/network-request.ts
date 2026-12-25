@@ -45,11 +45,15 @@ export interface NetworkRequest {
   readonly headers?: Readonly<Record<string, string>>;
   readonly body?: RequestInit["body"] | undefined;
   readonly redirect?: "follow" | "manual" | "error";
+  readonly direct?: RequestPolicyShape["direct"];
   readonly connectionTarget?: RequestPolicyShape["connectionTarget"];
 }
 
 const defaultLookup = async (hostname: string): Promise<ReadonlyArray<string>> =>
   (await dnsLookup(hostname, { all: true })).map((entry) => entry.address);
+
+const hostWithPort = (url: URL): string =>
+  `${url.hostname}:${url.port || (url.protocol === "https:" ? "443" : "80")}`;
 
 export const requestWithNetworkTrust = async (
   request: NetworkRequest,
@@ -62,13 +66,24 @@ export const requestWithNetworkTrust = async (
   const target = request.connectionTarget;
   applyConnectionTarget(url, headers, target);
   let body = request.body;
-  const { trust, transports, systemCaPems, localCa } = network;
+  const { transports, systemCaPems, localCa } = network;
+  const directHosts = request.direct === true ? [hostWithPort(url)] : [];
+  const withDirectHosts = (proxy: ResolvedNetworkTrust["proxy"]): ResolvedNetworkTrust["proxy"] => ({
+    ...proxy,
+    noProxy: [...proxy.noProxy, ...directHosts],
+  });
+  const trust =
+    network.trust === undefined
+      ? undefined
+      : { ...network.trust, proxy: withDirectHosts(network.trust.proxy) };
   const lookup = network.lookup ?? transports.lookup ?? defaultLookup;
   const env = network.env ?? process.env;
   const bareProxyTrust: ResolvedNetworkTrust | undefined =
     trust === undefined
       ? {
-          proxy: resolveNetworkTrustPlan({}, { ...env, LANDO_TLS_CA_CERTS: undefined }).proxy,
+          proxy: withDirectHosts(
+            resolveNetworkTrustPlan({}, { ...env, LANDO_TLS_CA_CERTS: undefined }).proxy,
+          ),
           caPems: [],
           trustHost: true,
         }
@@ -138,7 +153,7 @@ export const requestWithNetworkTrust = async (
     const bareProxy =
       typeof resolvedBareProxy === "object"
         ? resolvedBareProxy
-        : shouldBypassProxy(url.href, []) || redirects > 0
+        : shouldBypassProxy(url.href, directHosts) || redirects > 0
           ? (false as const)
           : undefined;
     const init: BunFetchRequestInit =

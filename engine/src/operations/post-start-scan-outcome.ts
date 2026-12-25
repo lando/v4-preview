@@ -114,7 +114,7 @@ const tlsRemediation = (hostname: string, trustKind: ScanEndpoint["trustKind"]):
 };
 
 const routeConnectionRemediation = (hostname: string): string =>
-  `The connection to the Lando router for ${hostname} failed. Check that the name resolves to this machine, that the router is running (\`lando doctor\` reports it), and that no outbound proxy intercepts it (NO_PROXY).`;
+  `The connection to the Lando router for ${hostname} failed. Check that the name resolves to this machine and that the router is running (\`lando doctor\` reports it).`;
 
 const hostnameOf = (url: string): string => URL.parse(url)?.hostname ?? url;
 

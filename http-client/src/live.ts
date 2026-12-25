@@ -209,6 +209,7 @@ export const layerWith = (options: ClientOptions = {}): Layer.Layer<HttpClient.H
                     headers: request.headers,
                     body,
                     redirect: policy.redirect ?? "follow",
+                    direct: policy.direct,
                     connectionTarget: policy.connectionTarget,
                   },
                   {

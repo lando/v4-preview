@@ -144,7 +144,9 @@ For Lando-owned outbound requests, `noProxy` matching is case-insensitive and do
 match descendants only. An entry such as `registry.corp.example:8443` restricts the match to that
 host and port. IP literals such as `192.0.2.10` or `2001:db8::10`, and CIDRs such as `10.0.0.0/8`
 or `fd00::/8`, match literal addresses of the same address family. `*` bypasses all hosts.
-Surrounding whitespace is ignored, and empty or whitespace-only entries do not match.
+Surrounding whitespace is ignored, and empty or whitespace-only entries do not match. Lando never uses
+the proxy to [check your app's own URLs](../services/router-and-scanner.mdx), so `lndo.site` doesn't
+need an entry.
 
 `outboundProxy.inherit` defaults to `false`, the opposite of `tls.ca.inherit`. Proxy URLs can carry embedded credentials
 (`http://user:pass@proxy.corp.example:8080`), so Lando never writes proxy env into a service unless

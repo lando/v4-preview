@@ -185,7 +185,7 @@ Run `lando start`, then `lando info` to check the published URLs after changing 
 
 The scanner sends GET requests but reads only response status and headers. It doesn't download the body, so a large download or an endless response doesn't hold up a probe after the headers arrive. At most four URLs are probed at once; extra URLs wait their turn. The timeout budget starts when a URL's probe starts, not while it's queued. Each attempt has a five-second ceiling, capped by the URL's remaining overall budget. Deadline warnings report the measured elapsed time, including retries and waits, rather than repeating the configured timeout.
 
-Loopback targets (`localhost`, IPv4 loopback addresses, and `::1`) connect directly instead of going through an outbound HTTP proxy. Other targets follow the normal proxy and `NO_PROXY` settings, with the same custom CA trust. A `*.lndo.site` name isn't a blanket proxy bypass: configure `NO_PROXY` for local route names if your proxy shouldn't receive them.
+The scanner always connects to your app's URLs directly, even when you've configured an outbound proxy, because the app runs on this computer and the proxy can't reach it. You don't need a `NO_PROXY` entry for `lndo.site` or your own route names. The scanner still trusts your custom CAs.
 
 If a probe fails, the message Lando prints has already been through redaction, so a URL with credentials in it won't leak them into your terminal or logs.
 
@@ -194,8 +194,7 @@ When a check fails, Lando says why when it can. With `--format=json`, only a `la
 | `context.cause` | What happened | Advice, when Lando has some |
 | --- | --- | --- |
 | `dns` | The hostname did not resolve | A name under `lndo.site` relies on public DNS, which fails when the machine is offline or its resolver drops loopback answers (DNS-rebinding protection): add a local DNS rule (dnsmasq or your OS resolver) for `*.lndo.site`, or a hosts entry. A custom `router.defaultDomain` gets a local DNS rule for its wildcard or hosts entries, because Lando writes no host DNS. Any other name gets a hosts entry or local DNS rule. `lando doctor` checks only the configured default domain. See [Resolve lndo.site on this machine](../subsystems/host-dns.mdx). |
-| `connection` | The connection was refused, reset, or the network was unreachable | On a route, check DNS, the router (`lando doctor`), and `NO_PROXY`. On a published port, check the service's listener. |
-| `proxy` | The outbound proxy required authentication or refused the tunnel | Check proxy credentials, or add the host to `outboundProxy.noProxy` / `NO_PROXY`. |
+| `connection` | The connection was refused, reset, or the network was unreachable | On a route, check DNS and the router (`lando doctor`). On a published port, check the service's listener. |
 | `tls` | TLS failed: an untrusted issuer, a certificate that does not match, interception, or a handshake error | Trust the issuer through `tls.ca.certs` or `LANDO_TLS_CA_CERTS`, check the served certificate, or trust the interceptor. Lando-issued certificates need `lando setup` to trust Lando's local CA. |
 | `timeout` | An attempt or the whole scan ran out of time | Check the service's listener when the timeout is on its own port. Raise `scanner.timeoutMs` if the overall deadline cuts retries short; it does not increase the five-second limit per attempt. |
 | `upstream` | The router reported an unreachable service, or a gateway error coincided with a missing or loopback-only listener | Make the service listen where the router expects it. |
