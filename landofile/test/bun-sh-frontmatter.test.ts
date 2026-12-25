@@ -94,7 +94,7 @@ test.each([
 
 test("attributes YAML parse errors to the physical script line", async () => {
   // Given / When
-  const { path, result } = await parse(["description: valid", "flags: {invalid: true}"]);
+  const { path, result } = await parse(["description: valid", "flags: {invalid: true"]);
   // Then
   expect(Result.isFailure(result)).toBe(true);
   if (Result.isFailure(result)) {

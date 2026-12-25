@@ -1,0 +1,7 @@
+name: one-line-maps
+services:
+  web:
+    type: "node:22"
+    port: 3000
+    environment: { DEMO: "echo # hi", APP_HOST: "{{ app.name }}.test" } # shared
+    routes: [{ hostname: web.one-line-maps.lndo.site, scheme: both }]

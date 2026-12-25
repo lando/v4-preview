@@ -48,6 +48,7 @@ import { providerAlternatives } from "../planner/compose-capabilities.ts";
 import { readAppDataIdentity } from "../planner/data-identity.ts";
 import { invalidServiceDnsNameReason } from "../planner/dns-name-validation.ts";
 import { eventContainerAvailabilityIssues } from "../planner/event-availability-issues.ts";
+import { eventHostChoiceIssues } from "../planner/event-host-choices.ts";
 import { invocationSitesOf, resolveLandofileForLint } from "../planner/event-set.ts";
 import { pathNeverRuns } from "../planner/event-step-reach.ts";
 import { attributePlanningFailure } from "../planner/failure-attribution.ts";
@@ -431,9 +432,8 @@ const lintConfig = Effect.fnUntraced(function* (
   }
   const resolution = resolved.resolution;
   // If invocation sites fail to compile, treat every pending site as unresolved so its command is not scanned.
-  const invocationSites = yield* invocationSitesOf(resolution).pipe(
-    Effect.orElseSucceed(() => resolution.pendingSites),
-  );
+  const compiledSites = yield* Effect.option(invocationSitesOf(resolution));
+  const invocationSites = Option.getOrElse(compiledSites, () => resolution.pendingSites);
   const aliasPolicy = yield* effectiveCommandAliasPolicy(resolution.landofile.commandAliases);
   const issues = [
     ...(resolved._tag === "Invalid" ? resolved.issues : []),
@@ -443,6 +443,10 @@ const lintConfig = Effect.fnUntraced(function* (
     ...toolingDeclarationIssues(resolution),
     ...toolingDynamicIssues(resolution, invocationSites),
     ...hostShellIssues(resolution, invocationSites),
+    ...eventHostChoiceIssues(
+      resolution,
+      Option.getOrElse(compiledSites, () => []),
+    ),
     ...secretCommandIssues(resolution, invocationSites),
     ...serviceUrlLintIssues({
       sites: invocationSites.filter(({ path }) => !pathNeverRuns(resolution, path)),
@@ -476,7 +480,12 @@ const lintConfig = Effect.fnUntraced(function* (
         ),
     )
     .map((issue) => attributeEffectiveLintIssue(landofile, issue));
-  const hostCode = yield* hostCodeFindings(plannedHostCode(resolution));
+  const hostCode = yield* hostCodeFindings(
+    plannedHostCode(
+      resolution,
+      Option.getOrElse(compiledSites, () => []),
+    ),
+  );
   const earlier = [...result.violations, ...hostCode, ...envFindings, ...evaluated];
   const planningFindings: ConfigLintViolation[] = [];
   let skip: ConfigLintSkip | undefined;

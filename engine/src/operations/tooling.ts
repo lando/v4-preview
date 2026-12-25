@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { sitesUnder } from "@lando/landofile/compiled-sites";
 import { LANDOFILE_NAME, findAppRoot } from "@lando/landofile/discovery";
 import { requiresProvider } from "@lando/landofile/tooling-normalize";
 import { RedactionService } from "@lando/redaction/service";
@@ -43,7 +44,7 @@ import {
   userAppRef,
 } from "../landofile/app-resolution.ts";
 import { resolveConnectionClientTask } from "../planner/connection-client-task.ts";
-import { invocationToolingForPlan, sitesUnder } from "../planner/invocation-authority.ts";
+import { invocationToolingForPlan } from "../planner/invocation-authority.ts";
 import { materializeLandofileScopesForPlan } from "../planner/landofile-scopes.ts";
 import { scratchNamedLandofile } from "../scratch-app/identity.ts";
 import { InlineScratchInvocation } from "../services/event-command-executor.ts";

@@ -243,6 +243,9 @@ conflicts with the Drupal version you chose, fix the requirement and run
 and `composer.lock` back the way they were, so the next run retries the same
 change. An interrupted first build resumes where it stopped.
 
+If a package host refuses a download, the sync
+[waits and tries again](./drupal-workflow.mdx#when-a-composer-download-fails).
+
 ## Destroy the app
 
 This removes containers and networks. Omit `--keep-data` only if you also want to

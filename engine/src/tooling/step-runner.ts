@@ -6,6 +6,14 @@ import {
   instantiateInvocation,
   replaceSiteValue,
 } from "@lando/landofile/compiled-sites";
+import {
+  type EventData,
+  asText,
+  firstRefusedRead,
+  isEventVariable,
+  withholdEvent,
+} from "@lando/landofile/event-host-data";
+import { type EventHostTargets, eventStepHostCode } from "@lando/landofile/host-code";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ConfigExpressionError, ToolingCompileError, ToolingStepConditionError } from "@lando/sdk/errors";
 import type { ExpressionContext } from "@lando/sdk/expressions";
@@ -14,6 +22,7 @@ import { readsServiceUrl, shellDialectForService } from "@lando/sdk/landofile/ex
 import type { EnvironmentValue, PublicRouteFact } from "@lando/sdk/schema";
 import { Environment, EventForSelector, PortablePath } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
+import { eventDataError, hostByExpressionError } from "./event-errors.ts";
 import { compileSelector } from "./step-compiler.ts";
 import { runToolingStepProgramWith, selectorIterations } from "./step-executor.ts";
 import type {
@@ -91,13 +100,70 @@ export const conditionAllows = (condition: ToolingStepLeaf["condition"], context
   });
 };
 
-export const resolveLeaf = Effect.fnUntraced(function* (leaf: ToolingStepLeaf, context: ExpressionContext) {
+/**
+ * Whether a project step, or the task it names, has host code: the question lint and planning ask. A name
+ * that no task has may belong to a script or a plugin, so it counts.
+ */
+const hasHostCode = (leaf: ToolingStepLeaf, tasks: EventHostTargets["tasks"]): boolean => {
+  if (leaf.source !== "project") return false;
+  const step =
+    leaf.kind === "cmd"
+      ? { cmd: leaf.command, ...(leaf.service === undefined ? {} : { service: leaf.service }) }
+      : leaf;
+  return eventStepHostCode(step, { tasks, isScript: () => true }).length > 0;
+};
+
+/** Fills in the `task` or `command` name, which decides whether the rest of the step has host code. */
+const nameLeaf = Effect.fnUntraced(function* (leaf: ToolingStepLeaf, context: ExpressionContext) {
+  if (leaf.kind === "cmd") return leaf;
+  const sites = (leaf.invocationSites ?? []).filter(({ path }) => path[0] === leaf.kind);
+  const value = yield* instantiateInvocation({ value: leaf, sites, context });
+  const name = String(isPlainRecord(value) ? value[leaf.kind] : undefined);
+  return leaf.kind === "task" ? { ...leaf, task: name } : { ...leaf, command: name };
+});
+
+/**
+ * Fills in the expressions of a step. This is the one place that decides what they can read, before any
+ * of them has a value. A step with host code can't read `event.*`, so no field, known here or not, gives
+ * the host a value that nobody approved. Only its `LANDO_EVENT_` variables get the event. A `task:` step
+ * hands the same two contexts to the task's own fields, which only its run can fill in.
+ */
+export const resolveLeaf = Effect.fnUntraced(function* (
+  leaf: ToolingStepLeaf,
+  given: ExpressionContext,
+  tasks: EventHostTargets["tasks"] = {},
+) {
   const sites = leaf.invocationSites ?? [];
+  // The steps before and after a task have no event, so nothing in them can change after the approval.
+  const withheld: { readonly context: ExpressionContext; readonly eventData?: EventData } =
+    given.event !== undefined && hasHostCode(yield* nameLeaf(leaf, given), tasks)
+      ? withholdEvent(given, leaf.loopReadsEvent === true)
+      : { context: given };
+  const { context, eventData } = withheld;
+  if (eventData !== undefined) {
+    const refused = firstRefusedRead(sites, eventData);
+    if (refused !== undefined) return yield* eventDataError(refused.source.path);
+  }
+  const fields = sites.filter((site) => leaf.kind !== "cmd" || site.path[0] !== "command");
   let value = yield* instantiateInvocation({
     value: leaf,
-    sites: sites.filter((site) => leaf.kind !== "cmd" || site.path[0] !== "command"),
+    sites: fields.filter(({ path }) => !isEventVariable(path)),
     context,
   });
+  value = yield* instantiateInvocation({
+    value,
+    sites: fields.filter(({ path }) => isEventVariable(path)).map(asText),
+    context: { ...context, ...eventData },
+  });
+  // Only text that was planned may say `:host`, since the approval covers nothing else.
+  if (
+    leaf.kind === "cmd" &&
+    leaf.source === "project" &&
+    leaf.service !== ":host" &&
+    isPlainRecord(value) &&
+    value.service === ":host"
+  )
+    return yield* hostByExpressionError(sites.find(isServiceSite)?.source.path ?? ["service"]);
   const locate = (cause: unknown): ConfigExpressionError =>
     compiledValueError(cause, { filePath: "<tooling-step>", value, pendingSites: sites });
   const bindings: Record<string, EnvironmentValue> = {};
@@ -137,7 +203,10 @@ export const resolveLeaf = Effect.fnUntraced(function* (leaf: ToolingStepLeaf, c
     case "task": {
       const resolved = yield* Schema.decodeUnknownEffect(ResolvedTask)(value).pipe(mapFailures(locate));
       const vars = { ...context.vars, ...resolved.vars };
-      return { leaf: { ...resolved, vars }, context: { ...context, vars } };
+      return {
+        leaf: { ...resolved, vars, ...(eventData === undefined ? {} : { eventData }) },
+        context: { ...context, vars },
+      };
     }
     default:
       return leaf satisfies never;
@@ -169,6 +238,7 @@ export const runToolingStepProgram = <E, A>(
   context: ExpressionContext,
   runners: ToolingStepRunners<E, A>,
   serviceUrls?: ToolingStepServiceUrls,
+  tasks: EventHostTargets["tasks"] = {},
 ) =>
   runToolingStepProgramWith(program, context, runners, {
     conditionAllows: (condition, leafContext) =>
@@ -179,9 +249,15 @@ export const runToolingStepProgram = <E, A>(
         : conditionAllows(condition, leafContext),
     resolveLeaf: (leaf, leafContext) =>
       withServiceUrls(serviceUrls, leaf.invocationSites ?? [], leafContext).pipe(
-        Effect.flatMap((resolved) => resolveLeaf(leaf, resolved)),
+        Effect.flatMap((resolved) => resolveLeaf(leaf, resolved, tasks)),
       ),
-    resolveSelector,
+    resolveSelector: (node, given) => {
+      if (given.event === undefined || !hasHostCode(node.body.leaf, tasks))
+        return resolveSelector(node, given);
+      // `item` can carry a project setting to a variable, where no check would see it.
+      const { plan: _plan, ...event } = given.event;
+      return resolveSelector(node, { ...given, event });
+    },
   });
 
 const resolveSelector = Effect.fnUntraced(function* (node: ToolingStepForNode, context: ExpressionContext) {

@@ -375,12 +375,20 @@ const askEveryGate = (app: App, appRoot: string, answer?: true) => {
       gate === undefined ? missing : gate(appRoot, join(appRoot, ".lando/scripts/hi.bun.sh"), "hi.bun.sh"),
     ),
     event: Effect.flatMap(requireProjectEvent, (gate) =>
-      gate === undefined ? missing : gate({ appRoot, file, event: "post-start", index: 0, step: command }),
+      gate === undefined
+        ? missing
+        : gate({ appRoot, file, event: "post-start", index: 0, step: command, sites: [] }),
     ),
     tooling: Effect.flatMap(requireProjectTooling, (gate) =>
       gate === undefined
         ? missing
-        : gate({ appRoot, name: "hi", task: { cmd: "echo host", service: ":host" }, locate: () => at }),
+        : gate({
+            appRoot,
+            name: "hi",
+            task: { cmd: "echo host", service: ":host" },
+            sites: [],
+            locate: () => at,
+          }),
     ),
   };
   return Effect.forEach(Object.entries(gates), ([name, gate]) =>

@@ -1,4 +1,5 @@
 import type { InvocationProgram } from "@lando/landofile/compiled-sites";
+import { readsEvent } from "@lando/landofile/event-host-data";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ToolingCompileError, ToolingStepSelectorUnavailableError } from "@lando/sdk/errors";
 import type { EventForSelector, EventStep, ToolingVarLiteral } from "@lando/sdk/schema";
@@ -221,6 +222,9 @@ export const compileEventStepProgram = (
               const annotated = {
                 ...leaf,
                 invocationSites,
+                ...(sites.some((site) => site.path[0] === "for" && readsEvent(site))
+                  ? { loopReadsEvent: true as const }
+                  : {}),
                 ...(predicate === undefined ? {} : { condition: predicate }),
               };
               if (node.kind === "for")
