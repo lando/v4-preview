@@ -46,6 +46,7 @@ import { appliedAppPlan, selectCommandIdentity } from "../services/execution-ide
 import { validateHostShellSteps } from "../services/host-shell-validation.ts";
 import { runHostToolingWith } from "../services/host-tooling-engine.ts";
 import { withShellRedactionTokens } from "../services/shell-runner.ts";
+import { commandTakingArguments } from "../tooling/argument-placement.ts";
 import { compileToolingLauncher } from "../tooling/launchers.ts";
 import { checkToolingService, toolingServiceSelection } from "../tooling/service-target.ts";
 import type { ToolingShellBindings } from "../tooling/task-shape.ts";
@@ -244,16 +245,34 @@ export const compileToolingInvocations = Effect.fnUntraced(function* (
               remediation: `Remove ${clash[0]} from the environment passed to ${input.name}; Lando owns that generated name.`,
             }),
           );
+        const args = index === normalized.steps.length - 1 ? argv : [];
+        const onHost = service === ":host";
+        const cmd =
+          args.length === 0 || step.argv !== undefined || (!onHost && POSITIONAL_PARAMETER.test(step.cmd))
+            ? step.cmd
+            : yield* Effect.fromResult(
+                Result.mapError(
+                  commandTakingArguments(step.cmd, onHost ? "bun" : "posix"),
+                  (ending) =>
+                    new ToolingCompileError({
+                      tool: input.name,
+                      message: `Cannot pass arguments to ${input.name}: Lando adds the flags and args a task doesn't read to its last command, but this one ends with ${ending}.`,
+                      remediation:
+                        "Say where they go with {{ flags.<name> }} or {{ args.<name> }}, or with {{ raw }} when the task declares neither. Or end the task with the command that takes them.",
+                    }),
+                ),
+              );
         return stepInvocation(
           input.name,
           {
             ...step,
+            cmd,
             ...(loweredArgv === undefined ? {} : { argv: loweredArgv }),
             ...(service === undefined ? {} : { resolvedService: service }),
           },
           {
             ...input,
-            args: index === normalized.steps.length - 1 ? argv : [],
+            args,
             ...(bound === undefined ? {} : { env: { ...input.env, ...bound } }),
           },
         );
