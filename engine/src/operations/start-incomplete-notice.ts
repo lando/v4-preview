@@ -57,6 +57,12 @@ export interface IncompleteStartCommand {
   readonly park?: boolean;
   /** A reset's container paths, repeated as shell-quoted `--path` arguments in rerun advice. */
   readonly paths?: readonly string[];
+  /** The command was approved with `--yes`, so a rerun needs it too. */
+  readonly yes?: boolean;
+  /** Databases this command already took back to a restore point. */
+  readonly restored?: readonly string[];
+  /** Snapshots the user named with `--restore-point`. A rerun offers its own. */
+  readonly restorePoints?: readonly string[];
 }
 
 const VERB_LABEL: Readonly<Record<IncompleteStartVerb, string>> = {
@@ -66,12 +72,13 @@ const VERB_LABEL: Readonly<Record<IncompleteStartVerb, string>> = {
   "storage:reset": "Storage reset",
 };
 
-const rerunCommand = (command: IncompleteStartCommand): string =>
+export const rerunCommand = (command: IncompleteStartCommand): string =>
   [
     `lando ${command.verb}`,
     ...(command.services ?? []).map((service) => `-s ${shellArg(service)}`),
     ...(command.paths ?? []).map((path) => `--path ${shellArg(path)}`),
     ...(command.park === true ? ["--park"] : []),
+    ...(command.yes === true ? ["--yes"] : []),
   ].join(" ");
 
 /**
@@ -100,8 +107,13 @@ const unchangedNotice = (
   stepVolumes: ReadonlySet<string>,
 ): string => {
   const rerun = permittedRerun(command, failure);
-  const unchanged = stepVolumes.size === 0 ? "No app resources changed." : "No other app resources changed.";
-  return `${VERB_LABEL[command.verb]} did not complete.${stepVolumesSentence([...stepVolumes])} ${unchanged}${
+  const { verb, restored = [] } = command;
+  const other = stepVolumes.size === 0 ? "" : "other ";
+  const changed =
+    restored.length === 0
+      ? `No ${other}app resources changed.`
+      : `${listed(restored)} went back to ${restored.length === 1 ? "its restore point" : "their restore points"}. Nothing else changed.`;
+  return `${VERB_LABEL[verb]} did not complete.${stepVolumesSentence([...stepVolumes])} ${changed}${
     rerun === undefined ? "" : ` Fix the reported error, then run \`${rerun}\`.`
   }`;
 };
@@ -150,6 +162,7 @@ const inventoryNotice = Effect.fnUntraced(function* (
     : yield* observeServices(registry.value.select(plan), plan, services);
   const running: string[] = [];
   const stopped: string[] = [];
+  const paused: string[] = [];
   const unverified: string[] = [];
   for (const service of services) {
     const runtime = observed.get(service);
@@ -170,8 +183,10 @@ const inventoryNotice = Effect.fnUntraced(function* (
       case "restarting":
         running.push(`${service} (restarting)`);
         break;
-      case "created":
       case "paused":
+        paused.push(service);
+        break;
+      case "created":
       case "exited":
       case "dead":
         stopped.push(service);
@@ -201,7 +216,7 @@ const inventoryNotice = Effect.fnUntraced(function* (
       : rerun === undefined
         ? `${inspection}.`
         : `${inspection}; fix the reported error, then run \`${rerun}\`.`;
-  return `${VERB_LABEL[command.verb]} did not complete. Resources were left in place. Running: ${listed(running)}; created/stopped: ${listed(stopped)}; unverified: ${listed(unverified)}.${stepVolumesSentence(kept)} Agent forwarding/file sync remain active where established. ${advice} Run \`lando stop\` to shut down or \`lando destroy --keep-data\` to tear down the app without deleting named data volumes.`;
+  return `${VERB_LABEL[command.verb]} did not complete. Resources were left in place. Running: ${listed(running)};${paused.length === 0 ? "" : ` paused: ${listed(paused)};`} created/stopped: ${listed(stopped)}; unverified: ${listed(unverified)}.${stepVolumesSentence(kept)} Agent forwarding/file sync remain active where established. ${advice} Run \`lando stop\` to shut down or \`lando destroy --keep-data\` to tear down the app without deleting named data volumes.`;
 });
 
 /**

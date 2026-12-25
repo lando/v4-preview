@@ -91,7 +91,7 @@ test.each(operations)("%s names who keeps it from finishing an earlier restore",
     operation,
     store: "data",
     message:
-      "An earlier restore or import of volume data was cut short, and jobs and web are using the volume.",
+      "An earlier restore, import, or upgrade of volume data was cut short, and jobs and web are using the volume.",
     remediation: "Stop jobs and web, then retry.",
   });
   expect(volumeLists).toBe(1);

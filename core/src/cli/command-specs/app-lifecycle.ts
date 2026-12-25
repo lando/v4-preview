@@ -4,7 +4,6 @@ import { previewAppChanges } from "@lando/engine/operations/preview-changes";
 import { rebuildApp } from "@lando/engine/operations/rebuild";
 import { restartApp } from "@lando/engine/operations/restart";
 import { startApp } from "@lando/engine/operations/start";
-import { withIncompleteStartNotice } from "@lando/engine/operations/start-incomplete-notice";
 import { stopApp } from "@lando/engine/operations/stop";
 import type { McpCommandSpec } from "@lando/mcp/registry";
 import { CommandInputValidationError } from "@lando/sdk/errors";
@@ -45,6 +44,7 @@ import { buildStartSummary, renderPlainStartAppResult } from "../commands/start-
 import { buildStopAppDocument, renderPlainStopAppResult } from "../commands/stop";
 import { uiDocumentResult } from "../renderer-boundary";
 import { confirmCommand } from "../require-confirmation";
+import { withRestorePointOffer } from "../restore-point-offer";
 import type { LandoCommandSpec } from "../spec/command-spec";
 import { booleanFlag, serviceNamesFlag, specFlagsOf, stringArrayFlag } from "../spec/input-coercion";
 import { activationOptionsFromInput, prepareWebInfo, prepareWebStart } from "./app-lifecycle-input";
@@ -56,7 +56,24 @@ export const startOptionsFromInput = (input: unknown): NonNullable<Parameters<ty
   ...(booleanFlag(specFlagsOf(input), "park") ? { park: true } : {}),
 });
 
+/** Only the stored data says whether a restore point is needed, and a preview does not read it. */
+const restorePointPreviewConflict =
+  (command: "start" | "restart" | "rebuild") =>
+  (input: unknown): CommandInputValidationError | undefined =>
+    isPreview(input) && stringArrayFlag(specFlagsOf(input), "restore-point").length > 0
+      ? new CommandInputValidationError({
+          target: `app:${command}`,
+          field: "restore-point",
+          kind: "flag",
+          reason: "conflict",
+          message: `lando ${command}: --restore-point cannot be combined with --dry-run.`,
+          remediation: `Remove --restore-point to preview the ${command}, or remove --dry-run to run it.`,
+        })
+      : undefined;
+
 const validateStartInput = (input: unknown): CommandInputValidationError | undefined => {
+  const conflict = restorePointPreviewConflict("start")(input);
+  if (conflict !== undefined) return conflict;
   const options = startOptionsFromInput(input);
   if (isPreview(input) && booleanFlag(specFlagsOf(input), "web"))
     return new CommandInputValidationError({
@@ -81,7 +98,8 @@ const validateStartInput = (input: unknown): CommandInputValidationError | undef
 
 const runStartCommand = (input: unknown) => {
   const options = startOptionsFromInput(input);
-  return withIncompleteStartNotice(
+  return withRestorePointOffer(
+    input,
     Effect.andThen(refreshAppCache({ capabilities: "live", purpose: "create" }), startApp(options)),
     {
       verb: "start",
@@ -133,10 +151,12 @@ export const restartOptionsFromInput = (input: unknown): NonNullable<Parameters<
 export const restartSpec = {
   ...builtInMeta("app:restart"),
   resultSchema: Schema.Union([PreviewAppResult, RestartAppResult]),
+  validateInput: restorePointPreviewConflict("restart"),
   run: (input: unknown) => {
     const options = restartOptionsFromInput(input);
     if (isPreview(input)) return previewAppChanges({ operation: "restart", ...options });
-    return withIncompleteStartNotice(
+    return withRestorePointOffer(
+      input,
       Effect.andThen(refreshAppCache({ capabilities: "live", purpose: "create" }), restartApp(options)),
       {
         verb: "restart",
@@ -176,10 +196,12 @@ export const runRebuildCommand = Effect.fn("RebuildCommand.run")(function* (inpu
     commandId: "app:rebuild",
     ...rebuildQuestion(options.services),
   });
-  return yield* withIncompleteStartNotice(
+  return yield* withRestorePointOffer(
+    input,
     Effect.andThen(refreshAppCache({ capabilities: "live", purpose: "create" }), rebuildApp(options)),
     {
       verb: "rebuild",
+      ...(booleanFlag(specFlagsOf(input), "yes") ? { yes: true } : {}),
       ...(options.services === undefined ? {} : { services: options.services }),
     },
   );
@@ -189,6 +211,7 @@ export const rebuildSpec = {
   ...builtInMeta("app:rebuild"),
   resultSchema: Schema.Union([PreviewAppResult, RebuildAppResult]),
   streaming: StreamFrame,
+  validateInput: restorePointPreviewConflict("rebuild"),
   run: runRebuildCommand,
   render: (result) =>
     "dryRun" in result

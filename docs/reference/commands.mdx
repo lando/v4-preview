@@ -424,7 +424,9 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--dry-run` | Report what the command would change and which secrets it needs, without changing anything. |
-| `--no-snapshot` | Skip restore points before in-place database upgrades. |
+| `--no-interactive` | Never prompt. |
+| `--no-snapshot` | Skip restore points before databases change version. |
+| `--restore-point` | Database restore point id to go back to if the selected version can't open newer data (repeatable). |
 | `--service, -s` | Rebuild a specific planned service and its prerequisites (repeatable). |
 | `--yes, -y` | Skip the confirmation prompt. |
 
@@ -534,7 +536,9 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--dry-run` | Report what the command would change and which secrets it needs, without changing anything. |
-| `--no-snapshot` | Skip restore points before in-place database upgrades. |
+| `--no-interactive` | Never prompt. |
+| `--no-snapshot` | Skip restore points before databases change version. |
+| `--restore-point` | Database restore point id to go back to if the selected version can't open newer data (repeatable). |
 | `--service, -s` | Restart a specific planned service without pulling in dependencies (repeatable). |
 
 ## `lando app:share`
@@ -635,8 +639,10 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--dry-run` | Report what the command would change and which secrets it needs, without changing anything. |
-| `--no-snapshot` | Skip restore points before in-place database upgrades. |
+| `--no-interactive` | Never prompt. |
+| `--no-snapshot` | Skip restore points before databases change version. |
 | `--park` | Park the named services: run Lando's holding process instead of each service's own, so you can work in it before its command works. Prerequisites start normally; `lando start` runs the service's own process again. |
+| `--restore-point` | Database restore point id to go back to if the selected version can't open newer data (repeatable). |
 | `--service, -s` | Service to start, with its prerequisites (repeatable). |
 | `--web` | Save a local HTML status report and open it in a browser when running in a desktop terminal. |
 
@@ -1069,7 +1075,7 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--any-series` | Allow an unverified or different database series. Ownership and volume checks still apply. |
+| `--any-series` | Restore even when the snapshot's database version is unknown or differs from the Landofile. Ownership and volume checks still apply. |
 | `--service` | Target database service. |
 | `--yes, -y` | Skip the confirmation prompt. |
 

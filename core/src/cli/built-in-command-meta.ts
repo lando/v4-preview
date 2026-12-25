@@ -212,6 +212,12 @@ const PREVIEW_FLAG = Flags.boolean({
   description: "Report what the command would change and which secrets it needs, without changing anything.",
 });
 
+const RESTORE_POINT_FLAG = Flags.string({
+  description:
+    "Database restore point id to go back to if the selected version can't open newer data (repeatable).",
+  multiple: true,
+});
+
 const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "app:agent:skills:install",
@@ -680,11 +686,13 @@ const RAW_BUILT_IN_COMMAND_META = [
     bootstrap: "app",
     topLevelAlias: true,
     helpGroup: "common",
-    usage: "[--service SERVICE] [--no-snapshot] [--dry-run] [--yes]",
+    usage: "[--service SERVICE] [--no-snapshot] [--restore-point ID] [--dry-run] [--yes]",
     rendersNdjson: true,
     flags: {
-      "no-snapshot": Flags.boolean({ description: "Skip restore points before in-place database upgrades." }),
+      "no-snapshot": Flags.boolean({ description: "Skip restore points before databases change version." }),
+      "restore-point": RESTORE_POINT_FLAG,
       "dry-run": PREVIEW_FLAG,
+      "no-interactive": Flags.boolean({ description: "Never prompt." }),
       yes: yesFlag("Skip the confirmation prompt."),
       service: Flags.string({
         char: "s",
@@ -772,10 +780,12 @@ const RAW_BUILT_IN_COMMAND_META = [
     topLevelAlias: true,
     mcpAllowed: true,
     helpGroup: "common",
-    usage: "[--service SERVICE] [--dry-run]",
+    usage: "[--service SERVICE] [--no-snapshot] [--restore-point ID] [--dry-run]",
     flags: {
-      "no-snapshot": Flags.boolean({ description: "Skip restore points before in-place database upgrades." }),
+      "no-snapshot": Flags.boolean({ description: "Skip restore points before databases change version." }),
+      "restore-point": RESTORE_POINT_FLAG,
       "dry-run": PREVIEW_FLAG,
+      "no-interactive": Flags.boolean({ description: "Never prompt." }),
       service: Flags.string({
         char: "s",
         description: "Restart a specific planned service without pulling in dependencies (repeatable).",
@@ -883,11 +893,13 @@ const RAW_BUILT_IN_COMMAND_META = [
     topLevelAlias: true,
     mcpAllowed: true,
     helpGroup: "common",
-    usage: "[--service SERVICE] [--park] [--dry-run] [--web]",
+    usage: "[--service SERVICE] [--no-snapshot] [--restore-point ID] [--park] [--dry-run] [--web]",
     rendersNdjson: true,
     flags: {
-      "no-snapshot": Flags.boolean({ description: "Skip restore points before in-place database upgrades." }),
+      "no-snapshot": Flags.boolean({ description: "Skip restore points before databases change version." }),
+      "restore-point": RESTORE_POINT_FLAG,
       "dry-run": PREVIEW_FLAG,
+      "no-interactive": Flags.boolean({ description: "Never prompt." }),
       service: Flags.string({
         char: "s",
         description: "Service to start, with its prerequisites (repeatable).",

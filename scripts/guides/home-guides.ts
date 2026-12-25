@@ -312,6 +312,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/sql/src/commands/snapshot.ts",
       "plugins/sql/src/commands/snapshots.ts",
       "core/src/cli/commands/snapshots-gc.ts",
+      "core/src/cli/restore-point-offer.ts",
       "plugins/sql/src/recovery.ts",
       "plugins/sql/src/recovery-target.ts",
       "plugins/sql/src/recovery-adoption.ts",
@@ -1193,7 +1194,9 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "service-postgres",
     guide: "docs/guides/services/postgres.mdx",
     sources: [
+      "engine/src/operations/data-migration.ts",
       "plugins/service-lando/src/services/_postgres-conf.ts",
+      "plugins/service-lando/src/services/_postgres-migration.ts",
       "plugins/service-lando/src/services/postgres.ts",
     ],
   },

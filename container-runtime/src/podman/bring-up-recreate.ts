@@ -10,6 +10,7 @@ import { Result } from "effect";
 import type { LabelledService } from "../create-fingerprint.ts";
 import { CREATE_CONFIG_LABEL } from "../create-fingerprint.ts";
 import { normalizeImageRef } from "../image-list.ts";
+import { sameImageId } from "../image-pull.ts";
 import { HOST_PROXY_CONTRACT_LABEL, PARKED_LABEL, SSH_AGENT_OVERLAY_LABEL } from "../labels.ts";
 import { commonContainerLabels, fingerprintPlannedPublishPorts } from "../plan.ts";
 import { preparedInlineSource } from "../private-file-mounts.ts";
@@ -34,6 +35,8 @@ export interface BringUpInspectSnapshot {
   readonly labels?: Readonly<Record<string, string>> | undefined;
   /** The image reference the container was created from. */
   readonly imageRef?: string | undefined;
+  /** The id of the image the container runs. */
+  readonly imageId?: string | undefined;
 }
 
 const sourceLookup = (
@@ -189,6 +192,22 @@ export const createConfigDrift = (
   });
 };
 
+/**
+ * An image without a registry digest gives the create fingerprint nothing that changes when its tag
+ * moves or a rebuild reuses its name, so a database service compares the image the engine read with
+ * the one its container runs.
+ */
+const databaseImageMoved = (service: ServicePlan, inspected: BringUpInspectSnapshot): boolean => {
+  const checked = service.dataVersion?.series?.imageId;
+  return (
+    checked !== undefined &&
+    inspected.imageId !== undefined &&
+    service.artifact?.kind === "ref" &&
+    service.artifact.digest === undefined &&
+    !sameImageId(checked, inspected.imageId)
+  );
+};
+
 /** Both names come from Lando's own builds, whose name changes with every input of the build. */
 const builtFromOtherInputs = (service: ServicePlan, inspected: BringUpInspectSnapshot): boolean => {
   if (service.artifact?.kind !== "ref" || service.artifact.origin !== "build") return false;
@@ -241,6 +260,8 @@ export const bringUpRecreateReasons = (
       if (open.has("image-build") && builtFromOtherInputs(service, inspected)) reasons.push("config");
     } else if (created !== expectedLabels[CREATE_CONFIG_LABEL]) {
       reasons.push(createConfigDrift(plan, service, inspected));
+    } else if (databaseImageMoved(service, inspected)) {
+      reasons.push("config");
     }
     return reasons;
   });

@@ -1,4 +1,9 @@
-import { mapFailureCause, mergeFailure } from "@lando/sdk/command-result";
+import {
+  DATABASE_NEXT_STEP_CONTEXT_KEY,
+  annotateFailureContext,
+  mapFailureCause,
+  mergeFailure,
+} from "@lando/sdk/command-result";
 import { MessageInfoEvent } from "@lando/sdk/events";
 import { Cause, DateTime, Effect, Exit, absurd } from "effect";
 
@@ -14,6 +19,7 @@ import { startAfterRestore } from "./restore-data-series.ts";
 
 const quoted = (command: string) => `\`${command}\``;
 const START = `Run ${quoted("lando start")} to start it.`;
+const RESTORE_DONE = "The restore is finished, so there is nothing to run again.";
 
 /** What a failure or cancel left behind that its error doesn't show, and what to run about it. */
 type DatabaseNotice = {
@@ -29,8 +35,10 @@ export const describeState = (input: {
   readonly state: DatabaseState;
   readonly replacement: DataReplacement;
   readonly restore: SqlPhysicalRestore | undefined;
+  /** Set when the swap ended before Lando removed the data it replaced: what became of that old copy. */
+  readonly oldCopy?: "removed" | "kept";
 }): DatabaseNotice | undefined => {
-  const { service, state, replacement, restore } = input;
+  const { service, state, replacement, restore, oldCopy } = input;
   const runs = state === "running" || state === "restarted";
   switch (replacement) {
     case "none":
@@ -60,7 +68,8 @@ export const describeState = (input: {
     case "attempted":
       return {
         state: `${service} is ${runs ? "running, but" : "stopped, and"} its data may be incomplete.`,
-        next: "`lando start` finishes or discards the restore.",
+        next: "Run `lando start` to finish or discard the restore.",
+        replacesRemediation: true,
       };
     case "volume-absent":
     case "generation-changed": {
@@ -77,8 +86,13 @@ export const describeState = (input: {
       return runs
         ? { state: `${service} is running on the snapshot's data.` }
         : {
-            state: `${service} is stopped and holds the snapshot's data.`,
+            state: `${service} is stopped and holds the snapshot's data.${
+              oldCopy === "kept"
+                ? " The old data still takes up disk space until the next `lando start`."
+                : ""
+            }`,
             next: restore?.kind === "series" ? startAfterRestore(restore.plan) : START,
+            ...(oldCopy === undefined ? {} : { replacesRemediation: true as const }),
           };
     default:
       return absurd(replacement);
@@ -125,12 +139,19 @@ export const restartOnFailure =
     const { runtime } = context;
     const recover = Effect.fnUntraced(function* (cause: Cause.Cause<E>): Effect.fn.Return<never, unknown> {
       let failure: Cause.Cause<unknown> = cause;
-      // Settle the data before anything is said about it, or opens it.
-      if ((yield* context.replacement) === "attempted") {
-        const outcome = yield* settle;
-        if (outcome !== undefined) context.settleReplacement(outcome);
-      }
       let state = yield* context.state;
+      let oldCopy: "removed" | "kept" | undefined;
+      const reached = yield* context.replacement;
+      // Settle the data before anything is said about it, or opens it. After the swap this only removes
+      // the old copy, which a cancel can leave behind.
+      if (reached === "attempted" || (reached === "replaced" && state !== "running")) {
+        const outcome = yield* settle;
+        // Nothing left to finish means "unchanged" only when Lando never learned that the swap was done.
+        if (outcome !== undefined && !(reached === "replaced" && outcome === "unchanged"))
+          context.settleReplacement(outcome);
+        if (outcome === "replaced") oldCopy = "removed";
+        else if (reached === "replaced" && outcome === undefined) oldCopy = "kept";
+      }
       if (runtime.kind === "container" && state === "stopped" && (yield* runtime.mayRestart)) {
         const restart = yield* Effect.exit(runtime.resume);
         if (Exit.isSuccess(restart)) state = "restarted";
@@ -142,24 +163,38 @@ export const restartOnFailure =
           else failure = mergeFailure(cause, restart.cause, "rollback");
         }
       }
-      const notice = describeState({ service, state, replacement: yield* context.replacement, restore });
+      const replacement = yield* context.replacement;
+      const notice = describeState({
+        service,
+        state,
+        replacement,
+        restore,
+        ...(oldCopy === undefined ? {} : { oldCopy }),
+      });
       if (notice === undefined) return yield* Effect.failCause(failure);
       if (Cause.hasFails(cause))
         return yield* Effect.failCause(
           mapFailureCause(failure, (error, role) => (role === undefined ? withNotice(error, notice) : error)),
         );
+      // A cancel ends with one line of advice, so the next step belongs there, not beside "run it again".
+      const cancelled = Cause.hasInterruptsOnly(failure);
+      const next = notice.next ?? (replacement === "replaced" ? RESTORE_DONE : undefined);
       yield* DateTime.now.pipe(
         Effect.flatMap((timestamp) =>
           publish(
             MessageInfoEvent.make({
-              body: notice.next === undefined ? notice.state : `${notice.state} ${notice.next}`,
+              body: cancelled || notice.next === undefined ? notice.state : `${notice.state} ${notice.next}`,
               timestamp,
             }),
           ),
         ),
         Effect.catch(() => Effect.logWarning("Could not publish the database state notice.")),
       );
-      return yield* Effect.failCause(failure);
+      return yield* Effect.failCause(
+        cancelled && next !== undefined
+          ? annotateFailureContext(failure, { [DATABASE_NEXT_STEP_CONTEXT_KEY]: next })
+          : failure,
+      );
     });
     return Effect.uninterruptibleMask((interruptible) =>
       interruptible(body).pipe(Effect.catchCause(recover)),

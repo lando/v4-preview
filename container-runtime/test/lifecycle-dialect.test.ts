@@ -161,7 +161,8 @@ describe("lifecycle dialect", () => {
         api: fake.api,
         ctx,
         dialect: dockerLifecycleDialect,
-        ensureImage: ({ force }) => Effect.sync(() => calls.push(`ensure:${force}`)).pipe(Effect.asVoid),
+        ensureImage: ({ force }) =>
+          Effect.sync(() => calls.push(`ensure:${force}`)).pipe(Effect.as(undefined)),
       }),
     );
 
@@ -382,7 +383,7 @@ describe("lifecycle dialect", () => {
         api: fake.api,
         ctx,
         dialect: dockerLifecycleDialect,
-        ensureImage: ({ force }) => Effect.sync(() => forces.push(force)).pipe(Effect.asVoid),
+        ensureImage: ({ force }) => Effect.sync(() => forces.push(force)).pipe(Effect.as(undefined)),
         retryCreateOnMissingImage: true,
       }),
     );
@@ -414,7 +415,7 @@ describe("lifecycle dialect", () => {
           api: fake.api,
           ctx,
           dialect: dockerLifecycleDialect,
-          ensureImage: ({ force }) => Effect.sync(() => forces.push(force)).pipe(Effect.asVoid),
+          ensureImage: ({ force }) => Effect.sync(() => forces.push(force)).pipe(Effect.as(undefined)),
           retryCreateOnMissingImage: true,
         }),
       ),
@@ -454,7 +455,7 @@ describe("lifecycle dialect", () => {
         ctx,
         dialect: dockerLifecycleDialect,
         ensureImage: ({ ref, force }) =>
-          Effect.sync(() => calls.push(`ensure:${ref}:${force}`)).pipe(Effect.asVoid),
+          Effect.sync(() => calls.push(`ensure:${ref}:${force}`)).pipe(Effect.as(undefined)),
       }),
     );
 

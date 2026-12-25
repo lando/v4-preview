@@ -1,4 +1,13 @@
-import type { AppPlan, AppPlanBase, ServiceChangeFact, ServiceName, ServicePlan } from "@lando/sdk/schema";
+import { imageLookup, isProducedArtifact } from "@lando/container-runtime/image-ensure";
+import {
+  type AppPlan,
+  type AppPlanBase,
+  type ServiceChangeFact,
+  type ServiceDataVersion,
+  type ServiceName,
+  type ServicePlan,
+  stampDataVersionImage,
+} from "@lando/sdk/schema";
 import {
   type EnvironmentValueResolverSession,
   PathsService,
@@ -12,6 +21,7 @@ import { Effect } from "effect";
 import { artifactBuildStoreKey } from "../services/build-artifact-name.ts";
 import { projectArtifacts } from "../services/build-artifact-projection.ts";
 import type { ImageLookupProvider } from "../services/source-artifact.ts";
+import { withContracts } from "./data-version-types.ts";
 import { filteredPlan } from "./service-selection.ts";
 
 /** A plan with the images its next build would give it. */
@@ -23,10 +33,38 @@ interface ServiceImages {
   readonly builds: ReadonlyArray<ServicePlan>;
 }
 
-export const builtImages = (plan: AppPlan): ServiceImages => ({
-  plan,
-  settled: new Set(Object.values(plan.services).map(({ name }) => name)),
-  builds: [],
+/**
+ * The version contracts of `services`, stamped with the images the runtime has for them now. An
+ * admitted contract names the image a build starts from, which the container of a service with build
+ * steps never runs.
+ */
+export const readImageContracts = Effect.fnUntraced(function* (
+  provider: ImageLookupProvider,
+  services: ReadonlyArray<ServicePlan>,
+) {
+  const contracts = new Map<ServiceName, ServiceDataVersion>();
+  if (!provider.capabilities.artifactPull) return contracts;
+  for (const service of services) {
+    const { artifact, dataVersion } = service;
+    const { imageVersion, imageId } = dataVersion?.series ?? {};
+    if (artifact?.kind !== "ref" || dataVersion === undefined || imageVersion === undefined) continue;
+    if (imageId !== undefined && !isProducedArtifact(service)) continue;
+    const image = yield* provider
+      .findArtifact(imageLookup(service, artifact.ref))
+      .pipe(Effect.orElseSucceed(() => undefined));
+    contracts.set(service.name, stampDataVersionImage(dataVersion, image ?? {}));
+  }
+  return contracts;
+});
+
+/** The images of a plan that Lando has just built. */
+export const builtImages = Effect.fnUntraced(function* (provider: ImageLookupProvider, plan: AppPlan) {
+  const services = Object.values(plan.services);
+  return {
+    plan: withContracts(plan, yield* readImageContracts(provider, services)),
+    settled: new Set(services.map(({ name }) => name)),
+    builds: [],
+  } satisfies ServiceImages;
 });
 
 /** Projects the images of `services` without pulling, building, or recording anything. */
@@ -47,9 +85,14 @@ export const projectServiceImages = Effect.fnUntraced(function* (
     },
     names,
   );
+  const settled = new Set([...names].filter((name) => !projected.unsettled.has(name)));
+  const contracts = yield* readImageContracts(
+    provider,
+    Object.values(projected.plan.services).filter(({ name }) => settled.has(name)),
+  );
   return {
-    plan: projected.plan,
-    settled: new Set([...names].filter((name) => !projected.unsettled.has(name))),
+    plan: withContracts(projected.plan, contracts),
+    settled,
     builds: projected.builds,
   } satisfies ServiceImages;
 });

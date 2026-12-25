@@ -61,6 +61,7 @@ export { commandResultEnvelopePolicy } from "./output-policies.ts";
 export { listSelectableResultKeys, projectEncodedResult } from "./project-result.ts";
 export { redactStableString } from "./redacted-json.ts";
 export {
+  DATABASE_NEXT_STEP_CONTEXT_KEY,
   STORAGE_PRUNE_CONTEXT_KEYS,
   STORAGE_RESET_CONTEXT_KEYS,
   storagePruneRetryRemediation,

@@ -1273,7 +1273,7 @@ const observeVolumeUse = (options: ProviderDataPlaneOptions, operation: string, 
             providerId: options.providerId,
             operation,
             store,
-            message: `An earlier restore or import of volume ${store} was cut short, and ${users === undefined ? "Lando could not check whether a running container is using the volume" : users.using}.`,
+            message: `An earlier restore, import, or upgrade of volume ${store} was cut short, and ${users === undefined ? "Lando could not check whether a running container is using the volume" : users.using}.`,
             remediation:
               users === undefined
                 ? "Run `lando doctor` to check the container runtime, then retry."
@@ -1393,8 +1393,10 @@ type ArchivePhase = "extract" | "publish" | "dispose";
 const freeSpaceRemediation =
   "Free disk space and retry: replacing a volume's contents needs room for a second copy of its data while Lando swaps the new data in.";
 
-const archiveRemediation = (stderr: string): string =>
-  /no space left on device/iu.test(stderr) ? freeSpaceRemediation : runtimeRemediation;
+const outOfSpace = (stderr: string): boolean => /no space left on device/iu.test(stderr);
+
+const outOfSpaceMessage =
+  "The disk filled up while Lando unpacked the archive, so the volume's data is unchanged.";
 
 const helperFailureMessage: Readonly<Record<ArchivePhase, string>> = {
   extract: "Lando's volume archive helper exited unsuccessfully.",
@@ -1427,14 +1429,16 @@ interface ArchiveFailureInput {
 }
 
 const phaseRemediation = (phase: ArchivePhase, stderr: string, input: ArchiveFailureInput): string => {
-  const replacedIn = input.replaced === undefined ? "" : ` in ${input.replaced}`;
   switch (phase) {
     case "extract":
-      return `${input.spaceHint === true ? `${freeSpaceRemediation} ` : ""}${archiveRemediation(stderr)}`;
+      if (outOfSpace(stderr)) return freeSpaceRemediation;
+      return input.spaceHint === true
+        ? "The disk may be full. Free disk space, then retry. If it isn't full, run `lando doctor`."
+        : runtimeRemediation;
     case "publish":
-      return `${archiveRemediation(stderr)} If the swap is still unfinished, the previous contents are kept${replacedIn}, and the next \`lando start\`, or the next import, restore, or snapshot of this volume, finishes it.`;
+      return `${outOfSpace(stderr) ? "Free disk space, then run" : "Run"} \`lando start\` to finish the swap.`;
     case "dispose":
-      return `The new contents are installed. The previous copy${replacedIn} could not be removed; the next \`lando start\`, or the next import, restore, or snapshot of this volume, removes it. Do not repeat the restore.`;
+      return "The new contents are installed, so do not repeat the restore. The next `lando start` removes the previous copy.";
   }
 };
 
@@ -1473,6 +1477,8 @@ const collectHelperOutcome = (
   options: ProviderDataPlaneOptions,
   spec: EphemeralRunSpec,
   onZeroExit?: () => void,
+  /** Keeps what the helper said when its connection then breaks. */
+  onStderr?: (tail: string) => void,
 ): Effect.Effect<{ readonly exitCode: number | undefined; readonly stderr: string }, ProviderError> =>
   Effect.scoped(
     Stream.runFold(
@@ -1480,9 +1486,10 @@ const collectHelperOutcome = (
       () => ({ exitCode: undefined as number | undefined, stderr: "" }),
       (state, chunk) => {
         if ("kind" in chunk) {
-          return chunk.kind === "stderr"
-            ? { exitCode: state.exitCode, stderr: appendStderrTail(state.stderr, chunk.chunk) }
-            : state;
+          if (chunk.kind !== "stderr") return state;
+          const stderr = appendStderrTail(state.stderr, chunk.chunk);
+          onStderr?.(stderr);
+          return { exitCode: state.exitCode, stderr };
         }
         if (chunk.exitCode === 0) onZeroExit?.();
         return { exitCode: chunk.exitCode, stderr: state.stderr };
@@ -1583,22 +1590,35 @@ const extractStagedArchive = <E, R>(
       });
       const stdin = yield* Stream.toAsyncIterableEffect(Stream.fromQueue(queue));
       const use = yield* observeVolumeUse(options, staged.operation, staged.store);
-      const outcome = yield* collectHelperOutcome(options, {
-        image: dataHelperImage.ref,
-        command: volumeArchiveExtractCommand(staged.stagingId, use),
-        mounts: [staged.mount],
-        remove: true,
-        stdinStream: stdin,
-      }).pipe(
+      let stderr = "";
+      const outcome = yield* collectHelperOutcome(
+        options,
+        {
+          image: dataHelperImage.ref,
+          command: volumeArchiveExtractCommand(staged.stagingId, use),
+          mounts: [staged.mount],
+          remove: true,
+          stdinStream: stdin,
+        },
+        undefined,
+        (tail) => {
+          stderr = tail;
+        },
+      ).pipe(
         Effect.catch(
           (cause): Effect.Effect<never, ProviderError | E> =>
             cause instanceof ProviderUnavailableError && cause.cause instanceof ContainerTransportError
               ? stopProducer.pipe(
                   Effect.andThen(
-                    Effect.fail(
-                      failure(
-                        "Lando's volume helper stopped while extracting the archive, so the volume's data is unchanged.",
-                        { cause, spaceHint: true },
+                    Effect.suspend(() =>
+                      Effect.fail(
+                        // The helper stops reading when the disk is full. The broken connection says nothing more.
+                        outOfSpace(stderr)
+                          ? failure(outOfSpaceMessage, { stderr })
+                          : failure(
+                              "Lando's volume helper stopped while extracting the archive, so the volume's data is unchanged.",
+                              { cause, stderr, spaceHint: true },
+                            ),
                       ),
                     ),
                   ),
@@ -1611,10 +1631,12 @@ const extractStagedArchive = <E, R>(
         const held = use.heldSwap(outcome.exitCode);
         if (held !== undefined) return yield* Effect.fail(held);
         return yield* Effect.fail(
-          failure("Lando's volume helper could not extract the archive, so the volume's data is unchanged.", {
-            exitCode: outcome.exitCode,
-            stderr: outcome.stderr,
-          }),
+          failure(
+            outOfSpace(outcome.stderr)
+              ? outOfSpaceMessage
+              : "Lando's volume helper could not extract the archive, so the volume's data is unchanged.",
+            { exitCode: outcome.exitCode, stderr: outcome.stderr },
+          ),
         );
       }
       const sourceUnfinished = {

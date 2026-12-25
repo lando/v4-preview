@@ -38,6 +38,13 @@ export type DbCommandInput = {
   readonly stdio?: ExecutableCommandStdio;
 };
 
+/** The image that decides a service's database version could not be read. */
+export interface UnreadImage {
+  readonly contract: ServiceDataVersion;
+  readonly ref: string;
+  readonly cause: import("@lando/sdk/services").ProviderError;
+}
+
 export type SqlCommandDeps = SqlMover &
   Omit<SqlRecoveryDeps, "exec"> & {
     readonly landofile: SqlLandofile;
@@ -52,7 +59,16 @@ export type SqlCommandDeps = SqlMover &
     ) => ReturnType<SqlExec>;
     readonly environmentResolver: EnvironmentValueResolver["Service"];
     readonly providerId: string;
-    readonly desiredDataVersion?: (service: string) => Effect.Effect<ServiceDataVersion | undefined>;
+    /**
+     * The version contract of the image the Landofile selects, read from that image. `missing` may pull
+     * it; `never` reads only a local copy. A Dockerfile's version is known only once it is built, so its
+     * service has the version it last ran. Fails when the image is needed to tell the version and can't
+     * be read.
+     */
+    readonly desiredDataVersion?: (
+      service: string,
+      policy: "missing" | "never",
+    ) => Effect.Effect<ServiceDataVersion | undefined, UnreadImage>;
     readonly desiredImageRef?: (service: string) => Effect.Effect<string | undefined>;
     readonly failedSeedResetTarget?: (service: string, store: string) => Effect.Effect<string | undefined>;
     readonly waitForReady: (service: string) => Effect.Effect<void, unknown>;

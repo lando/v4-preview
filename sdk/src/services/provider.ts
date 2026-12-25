@@ -235,16 +235,30 @@ export type { ProviderArtifactRef } from "../schema/artifacts.ts";
 
 export type ArtifactPullPolicy = "always" | "missing" | "never";
 
-export interface ArtifactPullSpec {
+/** Which image, and what to read back from it. */
+export interface ArtifactLookupSpec {
   readonly ref: string;
+  /** Platform of the image, in os/arch or os/arch/variant form; omitted lets the engine choose its default. */
+  readonly platform?: string;
+  /** Image environment variables to read back; the provider returns these and never any other. */
+  readonly readEnv?: ReadonlyArray<string>;
+}
+
+export interface ArtifactPullSpec extends ArtifactLookupSpec {
   /**
    * `always` (the default when omitted) acquires from the artifact's source;
    * `missing` reuses a provider-local copy and acquires only when absent;
    * `never` reuses a provider-local copy and fails without contacting the source when absent.
    */
   readonly policy?: ArtifactPullPolicy;
-  /** Platform to acquire, in os/arch or os/arch/variant form; omitted lets the engine choose its default. */
-  readonly platform?: string;
+}
+
+/** What an acquisition or a lookup found. The extra facts stay in memory: never persist, log, or report `env`. */
+export interface PulledArtifact extends ProviderArtifactRef {
+  /** The engine's local id for the acquired image. */
+  readonly imageId?: string;
+  /** Requested `readEnv` variables the image sets. */
+  readonly env?: Readonly<Record<string, string>>;
 }
 
 export interface ApplyOptions {
@@ -889,13 +903,15 @@ export class RuntimeProvider extends Context.Service<
     readonly buildArtifact: (
       spec: ArtifactBuildRequest,
     ) => Effect.Effect<ProviderArtifactRef, ProviderError, Scope.Scope>;
-    readonly pullArtifact: (spec: ArtifactPullSpec) => Effect.Effect<ProviderArtifactRef, ProviderError>;
+    readonly pullArtifact: (spec: ArtifactPullSpec) => Effect.Effect<PulledArtifact, ProviderError>;
     /**
-     * The runtime's own copy of an image, or `undefined` when it has none, with the digest
-     * `pullArtifact` would report for it. Only reads: never contacts a registry, and never starts,
+     * The runtime's own copy of an image, or `undefined` when it has none for that platform, as
+     * `pullArtifact` would report it. Only reads: never contacts a registry, and never starts,
      * repairs, or prepares the runtime, unlike `pullArtifact` with any policy.
      */
-    readonly findArtifact: (ref: string) => Effect.Effect<ProviderArtifactRef | undefined, ProviderError>;
+    readonly findArtifact: (
+      spec: ArtifactLookupSpec,
+    ) => Effect.Effect<PulledArtifact | undefined, ProviderError>;
     /**
      * Removes exactly the requested image ref or ID. With pruneParents, the runtime may also reclaim
      * dangling parents; otherwise parent pruning is disabled. Never forces and never starts a runtime.

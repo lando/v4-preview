@@ -75,6 +75,7 @@
     "./parking": "./src/parking.ts",
     "./data-version-diagnostic": "./src/data-version-diagnostic.ts",
     "./data-version-records": "./src/data-version-records.ts",
+    "./snapshot-data-series": "./src/snapshot-data-series.ts",
     "./dependency-schedule": "./src/dependency-schedule.ts",
     "./service-start-schedule": "./src/service-start-schedule.ts",
     "./start-failure": "./src/start-failure.ts",
@@ -141,7 +142,9 @@
     "./project-user-realization": "./src/project-user-realization.ts",
     "./purge-placement": "./src/purge-placement.ts",
     "./engine-liveness": "./src/engine-liveness.ts",
-    "./quiet-volume": "./src/quiet-volume.ts"
+    "./private-file-mounts": "./src/private-file-mounts.ts",
+    "./quiet-volume": "./src/quiet-volume.ts",
+    "./volume-archive-completeness": "./src/volume-archive-completeness.ts"
   },
   "files": ["./src", "./dist", "!./dist/**/*.tsbuildinfo"],
   "keywords": ["lando", "container-runtime", "provider"],

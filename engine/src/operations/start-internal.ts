@@ -500,6 +500,7 @@ const activateAppLaunch = Effect.fnUntraced(function* (input: {
               ...(execution.announceApplyOutcome === true ? { notices: { created: false } } : {}),
               pendingStart,
               prepareUpgrade: admitted.prepareUpgrade,
+              openData: admitted.openData,
               prepareGpgHome,
               converge: convergeAppLaunch(admitted, runtimePlan),
               retire: Effect.gen(function* () {

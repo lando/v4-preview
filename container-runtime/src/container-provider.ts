@@ -406,21 +406,16 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
                 dialect: dialect.pull,
                 ...(spec.policy === undefined ? {} : { policy: spec.policy }),
                 ...(spec.platform === undefined ? {} : { platform: spec.platform }),
+                ...(spec.readEnv === undefined ? {} : { readEnv: spec.readEnv }),
                 publish: publishPullEvent,
-              }).pipe(
-                Effect.map((result) => ({
-                  providerId,
-                  ref: result.ref,
-                  ...(result.digest === undefined ? {} : { digest: result.digest }),
-                })),
-              ),
+              }).pipe(Effect.map((result) => ({ providerId, ...result }))),
             ),
     ),
     // Without `beforeArtifactWrite`: a lookup never prepares the runtime it reads.
-    findArtifact: (reference: string) =>
+    findArtifact: ({ ref, ...lookup }: Parameters<RuntimeProviderShape["findArtifact"]>[0]) =>
       api === undefined
         ? Effect.fail(unavailable("findArtifact"))
-        : findImage(api, reference, { ctx, dialect: dialect.pull }).pipe(
+        : findImage(api, ref, { ...lookup, ctx, dialect: dialect.pull }).pipe(
             Effect.map((found) => (found === undefined ? undefined : { providerId, ...found })),
           ),
     removeArtifact: (request: Parameters<RuntimeProviderShape["removeArtifact"]>[0]) =>

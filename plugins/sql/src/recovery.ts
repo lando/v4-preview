@@ -248,6 +248,12 @@ export const runPhysicalOperation = <A, E>(
         return yield* input.body(context, recovery.id, quiet);
       }).pipe(
         mapFailures((cause) => {
+          // A restore replaces the data in one step, and what became of it isn't known yet.
+          // `restartOnFailure` finds out and adds the next step.
+          const withRecovery = (advice: string) =>
+            input.reason === "restore"
+              ? advice
+              : `${advice} Use lando db:restore ${recovery.id} after resolving the failure if recovery is needed.`;
           const normalized = normalizeCommandFailure(cause);
           if (Option.isSome(normalized)) {
             const failure = normalized.value;
@@ -262,7 +268,7 @@ export const runPhysicalOperation = <A, E>(
                   stderrTail: failure.stderrTail,
                   ...(failure.cause === undefined ? {} : { cause: failure.cause }),
                   recoverySnapshotId: recovery.id,
-                  remediation: `${failure.remediation} Use lando db:restore ${recovery.id} after resolving the failure if recovery is needed.`,
+                  remediation: withRecovery(failure.remediation),
                 });
               case "DataTransferError":
                 return new DataTransferError({
@@ -274,7 +280,7 @@ export const runPhysicalOperation = <A, E>(
                   reason: failure.reason,
                   stderrTail: failure.stderrTail,
                   recoverySnapshotId: recovery.id,
-                  remediation: `${failure.remediation ?? "Resolve the command failure."} Use lando db:restore ${recovery.id} after resolving the failure if recovery is needed.`,
+                  remediation: withRecovery(failure.remediation ?? "Resolve the command failure."),
                   ...(failure.cause === undefined ? {} : { cause: failure.cause }),
                 });
               case "SqlDumpIncompatibleError":
@@ -303,10 +309,12 @@ export const runPhysicalOperation = <A, E>(
             recoverySnapshotId: recovery.id,
             cause,
             remediation: isProviderError(cause)
-              ? `${cause.remediation} Use lando db:restore ${recovery.id} after resolving the failure if recovery is needed.`
+              ? withRecovery(cause.remediation)
               : input.reason === "manual"
                 ? `Snapshot ${recovery.id} remains available. Resolve the database restart failure and start the service again.`
-                : `Resolve the failure, then retry or restore recovery snapshot ${recovery.id} if needed.`,
+                : input.reason === "restore"
+                  ? "Resolve the failure, then retry."
+                  : `Resolve the failure, then retry or restore recovery snapshot ${recovery.id} if needed.`,
           });
         }),
       );

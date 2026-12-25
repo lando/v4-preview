@@ -70,7 +70,7 @@ const projectArtifact = Effect.fnUntraced(function* (
   ) {
     const reuses = { artifact: cachedArtifact(service, entry), builds: false } satisfies ProjectedArtifact;
     if (entry.artifactOrigin !== "build") return reuses;
-    if ((yield* provider.findArtifact(entry.artifactRef)) !== undefined) return reuses;
+    if ((yield* provider.findArtifact({ ref: entry.artifactRef })) !== undefined) return reuses;
   }
   if (dispatchesArtifactBuild(resolved))
     return {

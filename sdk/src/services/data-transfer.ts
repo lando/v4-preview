@@ -105,6 +105,23 @@ export class DataMover extends Context.Service<
         readonly onCommit?: () => void;
       },
     ) => Effect.Effect<void, DataMoverError | E, Scope.Scope | R>;
+    /**
+     * Replace the contents of an existing volume with a tar stream that a version migration
+     * produces, as one publication: the volume keeps its identity, and nothing in it changes unless
+     * `archive` ends successfully and `beforeCommit` passes. Refuses a volume other than
+     * `expectedGeneration`. `onCommit` observes that the volume holds the new data, even if the
+     * caller fails or is interrupted before return. A failure after `beforeCommit` without it proves
+     * nothing either way; the next activation finishes or discards the replacement.
+     */
+    readonly upgradeVolume: <E, R, CommitE = never, CommitR = never>(
+      target: VolumeRef,
+      archive: Stream.Stream<Uint8Array, E, R>,
+      opts: {
+        readonly expectedGeneration: string;
+        readonly beforeCommit?: Effect.Effect<void, CommitE, CommitR>;
+        readonly onCommit?: () => void;
+      },
+    ) => Effect.Effect<void, DataMoverError | E | CommitE, Scope.Scope | R | CommitR>;
     readonly listSnapshots: (
       filter: SnapshotFilter,
     ) => Effect.Effect<ReadonlyArray<SnapshotInfo>, DataMoverError>;

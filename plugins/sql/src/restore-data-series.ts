@@ -1,3 +1,10 @@
+import { type VersionSource, selectVersionCommand } from "@lando/container-runtime/data-version-diagnostic";
+import {
+  confirmedSeries,
+  seriesOfVersion,
+  snapshotDataSeries,
+} from "@lando/container-runtime/snapshot-data-series";
+import { causeRemediation } from "@lando/sdk/command-result";
 import { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
 import {
   type ServiceDataVersion,
@@ -5,7 +12,6 @@ import {
   type SnapshotMetadata,
   canonicalImageReference,
   compareDataSeries,
-  imageReferenceWithVersion,
   sameImageReference,
 } from "@lando/sdk/schema";
 import { Effect } from "effect";
@@ -15,44 +21,22 @@ import type { SqlFamily } from "./families.ts";
 import type { UndoPrerequisite } from "./schemas.ts";
 import type { SqlPlanService } from "./views.ts";
 
-/** `server-version` is what the running server reported at capture, not a record read from its files. */
-export type SnapshotDataSeries = {
-  readonly series: string;
-  readonly source: NonNullable<SnapshotMetadata["dataVersion"]>["source"] | "server-version";
-  readonly label?: string;
-};
-
-/** The service key that decides which version of the database runs, and the image it selects now. */
-export type VersionSource = { readonly key: "image" | "type"; readonly image: string | undefined };
-
-/**
- * An authored image keeps its registry and variant: PostgreSQL text indexes built on Alpine can be wrong
- * on Debian. A tag that names no version has no series to compare, so it never gets this far.
- */
-export const selectVersionCommand = (
-  service: string,
-  { key, image }: VersionSource,
-  family: string,
-  version: string,
-): string => {
-  const variant =
-    key === "type" || image === undefined ? undefined : imageReferenceWithVersion(image, version);
-  return `lando app:config:set services.${service}.${key} ${variant ?? `${family}:${version}`}`;
-};
-
 export type DesiredSeriesCheck = {
   readonly label: string;
-  readonly image: string;
+  /** The version the service is set to, or last ran when only a build can tell. Undefined when unknown. */
+  readonly image: string | undefined;
   readonly depth: 1 | 2;
   readonly anySeries: boolean;
   readonly versionSource: VersionSource;
 };
 
 export type SeriesRestorePlan = {
+  readonly service: string;
   readonly contract: ServiceDataVersion;
   readonly appliedDataVersion?: NonNullable<SnapshotMetadata["dataVersion"]>;
   readonly desiredSeries: DesiredSeriesCheck;
   readonly restoredSeries: string | undefined;
+  /** Empty when the user has to edit a Dockerfile first. */
   readonly startCommands: ReadonlyArray<string>;
   /** The server version the snapshot recorded, when one was running at capture. */
   readonly snapshotVersion?: string;
@@ -60,35 +44,33 @@ export type SeriesRestorePlan = {
   readonly appliedImage?: string;
 };
 
+/** Whether the restored data is known to be of the series the applied plan records. */
+export const restoresAppliedSeries = ({
+  restoredSeries,
+  appliedDataVersion,
+  desiredSeries,
+}: SeriesRestorePlan): boolean =>
+  restoredSeries !== undefined &&
+  appliedDataVersion !== undefined &&
+  compareDataSeries(restoredSeries, appliedDataVersion.series, desiredSeries.depth) === 0;
+
 /** What to do about a database that a restore left stopped. */
-export const startAfterRestore = ({ restoredSeries, startCommands }: SeriesRestorePlan): string =>
-  restoredSeries === undefined
-    ? "Verify the restored data series and pin it in the Landofile before running `lando start`."
-    : `Run ${startCommands.map((command) => `\`${command}\``).join(", then ")} to start the database on the restored series.`;
+export const startAfterRestore = ({
+  service,
+  restoredSeries,
+  startCommands,
+  desiredSeries,
+}: SeriesRestorePlan): string => {
+  if (restoredSeries === undefined)
+    return `Lando could not confirm which database version this data is from. Set ${service} to that version, then run \`lando start\`.`;
+  if (startCommands.length === 0)
+    return `Check that the Dockerfile of ${service} selects ${desiredSeries.label} ${restoredSeries}, then run \`lando start\`.`;
+  return `Run ${startCommands.map((command) => `\`${command}\``).join(", then ")} to start the database${startCommands.length === 1 ? "" : ` on version ${restoredSeries}`}.`;
+};
 
 /** Series depth for listing, where no service contract is at hand. Undefined: only the same image restores it. */
 export const familySeriesDepth = (family: string): 1 | 2 | undefined =>
   family === "mysql" || family === "mariadb" ? 2 : family === "postgres" ? 1 : undefined;
-
-const seriesOfVersion = (version: string | undefined, depth: 1 | 2 | undefined): string | undefined => {
-  const parts = /^\d+(?:\.\d+)*/u.exec(version?.trim() ?? "")?.[0].split(".");
-  return parts === undefined || depth === undefined || parts.length < depth
-    ? undefined
-    : parts.slice(0, depth).join(".");
-};
-
-export const snapshotDataSeries = (
-  metadata: SnapshotMetadata | undefined,
-  depth: 1 | 2 | undefined,
-): SnapshotDataSeries | undefined => {
-  if (metadata?.dataVersion !== undefined) return metadata.dataVersion;
-  const series = seriesOfVersion(metadata?.version, depth);
-  return series === undefined ? undefined : { series, source: "server-version" };
-};
-
-/** The snapshot's series unless only the applied plan vouches for it. */
-export const confirmedSeries = (resolved: SnapshotDataSeries | undefined): string | undefined =>
-  resolved?.source === "applied-plan" ? undefined : resolved?.series;
 
 /** `8.0.46` from `8.0.46-debian` or `10.11.8-MariaDB`. A version without a patch, such as `8.0`, has none. */
 const exactPatch = (version: string | undefined): string | undefined =>
@@ -194,22 +176,35 @@ export const undoPrerequisiteFor = (input: {
   readonly serviceName: string;
   readonly family: SqlFamily;
   readonly desiredSeries: DesiredSeriesCheck;
+  readonly restoredSeries: string | undefined;
   readonly undoMetadata: SnapshotMetadata | undefined;
 }): UndoPrerequisite | undefined => {
-  const { serviceName, family, desiredSeries, undoMetadata } = input;
-  const resolved = snapshotDataSeries(undoMetadata, desiredSeries.depth);
+  const { serviceName, family, desiredSeries, restoredSeries, undoMetadata } = input;
+  const { versionSource, image, depth } = desiredSeries;
+  const resolved = snapshotDataSeries(undoMetadata, depth);
   const series = confirmedSeries(resolved);
   if (series === undefined) return { verified: false, step: "verify-data-series" };
-  if (compareDataSeries(series, desiredSeries.image, desiredSeries.depth) === 0) {
-    return undefined;
-  }
+  // What a Dockerfile selects, or an image Lando could not read, is best told by the data now in place.
+  const selected = versionSource.key === "build" || image === undefined ? restoredSeries : image;
+  if (selected !== undefined && compareDataSeries(series, selected, depth) === 0) return undefined;
   return {
     verified: true,
     step: "select-data-series",
     series,
-    command: selectVersionCommand(serviceName, desiredSeries.versionSource, family, series),
+    ...(versionSource.key === "build"
+      ? {}
+      : { command: selectVersionCommand(serviceName, versionSource, family, series) }),
   };
 };
+
+/** What the snapshot is compared by: the version it holds, or else the exact image that took it. */
+export type RestoreMatch =
+  | { readonly kind: "series"; readonly plan: SeriesRestorePlan }
+  | {
+      readonly kind: "exact";
+      /** Whether `--any-series` can restore it without that image. */
+      readonly takesAnySeries: boolean;
+    };
 
 export const planSeriesRestore = Effect.fn("Sql.planSeriesRestore")(function* (input: {
   readonly source: SnapshotInfo;
@@ -217,13 +212,28 @@ export const planSeriesRestore = Effect.fn("Sql.planSeriesRestore")(function* (i
   readonly desiredDataVersion: SqlCommandDeps["desiredDataVersion"];
   readonly desiredImageRef?: SqlCommandDeps["desiredImageRef"];
   readonly anySeries: boolean;
-  /** `image` when the Landofile sets one. The plan carries an image either way. */
+  /** What the Landofile sets. The plan carries an image either way. */
   readonly versionKey: VersionSource["key"];
-}): Effect.fn.Return<SeriesRestorePlan | undefined, SqlRecoveryUnavailableError> {
+}): Effect.fn.Return<RestoreMatch, SqlRecoveryUnavailableError> {
+  const restoreAnyway = `lando db:restore ${input.source.id} --service ${input.service.name} --any-series`;
   const { service, source, desiredDataVersion, desiredImageRef, anySeries, versionKey } = input;
   const metadata = source.metadata;
-  if (metadata === undefined) return undefined;
-  const desired = yield* desiredDataVersion?.(service.name) ?? Effect.succeed(undefined);
+  if (metadata === undefined) return { kind: "exact", takesAnySeries: false };
+  const desired = yield* (desiredDataVersion?.(service.name, "missing") ?? Effect.succeed(undefined)).pipe(
+    Effect.catch(({ contract, ref, cause }) =>
+      anySeries
+        ? Effect.succeed(contract)
+        : Effect.fail(
+            new SqlRecoveryUnavailableError({
+              service: service.name,
+              message: `Lando could not get ${ref} to check which version ${service.name} is set to.`,
+              reason: cause.message,
+              remediation: `${causeRemediation(cause) ?? "Check network access to the container registry, then retry."} If you know that ${service.name} is set to the version of the snapshot, run \`${restoreAnyway}\`.`,
+              cause,
+            }),
+          ),
+    ),
+  );
   const applied = service.dataVersion;
   const depth = desired?.series?.depth ?? applied?.series?.depth;
   const resolved = snapshotDataSeries(metadata, depth);
@@ -232,8 +242,10 @@ export const planSeriesRestore = Effect.fn("Sql.planSeriesRestore")(function* (i
     metadata.dataVersion !== undefined ||
     metadata.version === undefined ||
     metadata.recoveryReason === "upgrade";
+  const knowsVersion = desired?.series?.image !== undefined;
   // Without a series on both sides there is nothing to compare but the exact image.
-  if (!recordsSeries && (desired?.series?.image === undefined || resolved === undefined)) return undefined;
+  if (!recordsSeries && (resolved === undefined || (!knowsVersion && !anySeries && versionKey !== "build")))
+    return { kind: "exact", takesAnySeries: desired?.series !== undefined && resolved !== undefined };
 
   const current = applied?.series;
   const requested = desired?.series;
@@ -247,52 +259,70 @@ export const planSeriesRestore = Effect.fn("Sql.planSeriesRestore")(function* (i
       (resolved?.label !== undefined && resolved.label !== applied.label));
   if (
     desired === undefined ||
-    requested?.image === undefined ||
+    requested === undefined ||
     appliedMismatch ||
     (resolved?.label !== undefined && resolved.label !== desired.label)
   ) {
     return yield* new SqlRecoveryUnavailableError({
       service: service.name,
-      message: `Cannot prove the database series for snapshot ${source.id}.`,
+      message: `Lando can't match snapshot ${source.id} to ${service.name}.`,
       reason:
-        "The snapshot, applied service, and Landofile must identify the same database family and data mount.",
+        "The snapshot, the database as it last ran, and the Landofile must name the same kind of database and the same data directory.",
       remediation:
-        "Use the original database service and select the snapshot's series in the Landofile, then retry.",
+        "Set the database type and version that the snapshot was taken from in the Landofile, then retry.",
     });
   }
+  if (requested.image === undefined && !anySeries)
+    return yield* new SqlRecoveryUnavailableError({
+      service: service.name,
+      message: `Lando can't tell which ${desired.label} version ${service.name} is set to.`,
+      reason:
+        versionKey === "build"
+          ? "Its Dockerfile decides that, and Lando has no image of it that ran."
+          : "Its image does not say which version it has.",
+      remediation: `${resolved === undefined ? "Check" : `The snapshot holds ${desired.label} ${resolved.series} data. Check`} that ${service.name} is set to the same version, then run \`${restoreAnyway}\`.`,
+    });
   const verifiedSeries = confirmedSeries(resolved);
   const matchesDesired =
-    verifiedSeries !== undefined && compareDataSeries(verifiedSeries, requested.image, requested.depth) === 0;
+    verifiedSeries !== undefined &&
+    requested.image !== undefined &&
+    compareDataSeries(verifiedSeries, requested.image, requested.depth) === 0;
   const desiredImage = yield* desiredImageRef?.(service.name) ?? Effect.succeed(undefined);
-  const versionSource: VersionSource = { key: versionKey, image: desiredImage };
-  const pin = selectVersionCommand(
-    service.name,
-    versionSource,
-    metadata.family,
-    resolved?.series ?? requested.image,
-  );
+  const versionSource: VersionSource =
+    versionKey === "build" ? { key: versionKey } : { key: versionKey, image: desiredImage };
+  const wanted = resolved?.series ?? requested.image;
+  const startCommands =
+    matchesDesired || wanted === undefined
+      ? ["lando start"]
+      : versionSource.key === "build"
+        ? []
+        : [selectVersionCommand(service.name, versionSource, metadata.family, wanted), "lando start"];
   return {
-    contract: desired,
-    ...(applied !== undefined && current?.image !== undefined
-      ? {
-          appliedDataVersion: {
-            label: applied.label,
-            series: current.image,
-            source: "applied-plan" as const,
-          },
-        }
-      : {}),
-    desiredSeries: {
-      label: desired.label,
-      image: requested.image,
-      depth: requested.depth,
-      anySeries,
-      versionSource,
+    kind: "series",
+    plan: {
+      service: service.name,
+      contract: desired,
+      ...(applied !== undefined && current?.image !== undefined
+        ? {
+            appliedDataVersion: {
+              label: applied.label,
+              series: current.image,
+              source: "applied-plan" as const,
+            },
+          }
+        : {}),
+      desiredSeries: {
+        label: desired.label,
+        image: requested.image,
+        depth: requested.depth,
+        anySeries,
+        versionSource,
+      },
+      restoredSeries: verifiedSeries,
+      startCommands,
+      ...(metadata.version === undefined ? {} : { snapshotVersion: metadata.version }),
+      ...(desiredImage === undefined ? {} : { desiredImage }),
+      ...(service.image === undefined ? {} : { appliedImage: service.image }),
     },
-    restoredSeries: verifiedSeries,
-    startCommands: matchesDesired ? ["lando start"] : [pin, "lando start"],
-    ...(metadata.version === undefined ? {} : { snapshotVersion: metadata.version }),
-    ...(desiredImage === undefined ? {} : { desiredImage }),
-    ...(service.image === undefined ? {} : { appliedImage: service.image }),
   };
 });

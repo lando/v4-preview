@@ -1398,6 +1398,72 @@ export const makeDataMoverService = (
       );
       return yield* mapLockFailure(withVolumeTransactionLock(persistence.stateStore, volumeLock, capture));
     }),
+    upgradeVolume: Effect.fn("DataMover.upgradeVolume")(function* <E, R, CommitE = never, CommitR = never>(
+      target: VolumeRef,
+      archive: Stream.Stream<Uint8Array, E, R>,
+      opts: {
+        readonly expectedGeneration: string;
+        readonly beforeCommit?: Effect.Effect<void, CommitE, CommitR>;
+        readonly onCommit?: () => void;
+      },
+    ) {
+      // The caller's own failures keep their type through the mapping of provider failures.
+      type CallerFailure = { readonly _tag: "CallerFailure"; readonly error: E | CommitE };
+      const fromCaller = (error: E | CommitE): CallerFailure => ({ _tag: "CallerFailure", error });
+      const provider = yield* selectedProvider;
+      if (provider.capabilities.volumeArchive !== true)
+        return yield* failUnsupported(
+          { _tag: "stream" },
+          { _tag: "volume", app: target.app, store: target.store },
+          "typed volume archives are unavailable",
+        );
+      const requireGeneration = Effect.gen(function* () {
+        const { identity } = yield* provider
+          .locateVolume(target)
+          .pipe(mapFailures((cause) => providerFailure("locateVolume", cause)));
+        if (identity?.generation === opts.expectedGeneration) return;
+        return yield* Effect.fail(
+          new DataTransferError({
+            message: `Volume ${target.store} is not the one whose data was read, so Lando did not replace its contents.`,
+            operation: "upgradeVolume",
+            remediation: "Check that the volume holds the data you expect, then retry.",
+          }),
+        );
+      });
+      const volumeLock = yield* volumeLockRequestFor(provider, target);
+      yield* mapLockFailure(
+        withVolumeTransactionLock(
+          persistence.stateStore,
+          volumeLock,
+          Effect.gen(function* () {
+            yield* requireGeneration;
+            yield* publishArchive<CallerFailure | DataTransferError, R | CommitR>(
+              {
+                stateStore: persistence.stateStore,
+                provider,
+                operation: "upgrade",
+                onCommit: opts.onCommit,
+              },
+              {
+                target,
+                archive: archive.pipe(mapStreamFailures(fromCaller)),
+                beforeCommit: requireGeneration.pipe(
+                  Effect.andThen((opts.beforeCommit ?? Effect.void).pipe(mapFailures(fromCaller))),
+                ),
+              },
+            ).pipe(
+              mapFailures((cause) =>
+                cause._tag === "CallerFailure"
+                  ? cause
+                  : isProviderError(cause)
+                    ? providerFailure("importVolume", cause)
+                    : cause,
+              ),
+            );
+          }),
+        ),
+      ).pipe(mapFailures((cause) => (cause._tag === "CallerFailure" ? cause.error : cause)));
+    }),
     restore: Effect.fn("DataMover.restore")(function* <E = never, R = never>(
       handle: SnapshotHandle,
       store: VolumeRef,
@@ -1815,6 +1881,7 @@ export const layerWithPrivateFileAccess: Layer.Layer<
         read: (from) => service(from).read(from),
         snapshot: (store, opts, onCommit) => service(store).snapshot(store, opts, onCommit),
         restore: (handle, store, opts) => service(store).restore(handle, store, opts),
+        upgradeVolume: (target, archive, opts) => service(target).upgradeVolume(target, archive, opts),
         listSnapshots: (filter) => service().listSnapshots(filter),
         resolveSnapshot: (reference, scope) => service().resolveSnapshot(reference, scope),
         findOrphanedSnapshots: Effect.suspend(() => service().findOrphanedSnapshots),

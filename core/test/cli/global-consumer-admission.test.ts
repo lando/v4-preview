@@ -72,6 +72,7 @@ const emptySnapshotsLayer = Layer.succeed(
     read: () => Stream.die("unexpected read"),
     snapshot: () => Effect.die("unexpected snapshot"),
     restore: () => Effect.die("unexpected restore"),
+    upgradeVolume: () => Effect.die("unexpected upgrade"),
     listSnapshots: () => Effect.succeed([]),
     resolveSnapshot: () => Effect.die("unexpected resolveSnapshot"),
     removeSnapshot: () => Effect.die("unexpected removeSnapshot"),

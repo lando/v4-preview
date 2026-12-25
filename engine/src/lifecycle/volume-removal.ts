@@ -9,6 +9,7 @@ import {
   type StateStoreShape,
   VolumeReceipts,
 } from "@lando/sdk/services";
+import { databaseMigrationUnsettled, settleDatabaseMigration } from "@lando/state-store/database-migration";
 import { readVolumeInitialization, volumeInitialization } from "@lando/state-store/volume-initialization";
 import {
   heldVolumeLocks,
@@ -24,17 +25,23 @@ import { ActiveLocatedVolumes, activeLocatedVolumes, rebindVolume } from "./volu
 import { sameVolumeLocation } from "./volume-location.ts";
 
 /**
- * Forgets an interrupted restore of a volume that is gone. A record that stays is harmless: the next
- * start retires one whose volume is absent or was recreated.
+ * Forgets an interrupted restore or data migration of a volume that is gone. A record that stays is
+ * harmless: the next start clears it.
  */
 const forgetInterruptedRestore = Effect.fnUntraced(
-  function* (store: StateStoreShape, coordinationKey: string) {
+  function* (
+    store: StateStoreShape,
+    volume: { readonly coordinationKey: string; readonly nativeName: string },
+  ) {
+    const { coordinationKey, nativeName } = volume;
+    if (yield* databaseMigrationUnsettled(store, nativeName))
+      yield* settleDatabaseMigration(store, { coordinationKey, nativeName });
     if ((yield* readVolumePublication(store, coordinationKey)) === null) return;
     const hold = yield* requireExclusiveVolumeLock(coordinationKey, "volume-publication.retire");
     yield* (yield* volumePublication(store, coordinationKey)).retire(hold);
   },
   Effect.catch((cause) =>
-    Effect.logWarning("Could not clear the interrupted restore of a deleted volume.", cause),
+    Effect.logWarning("Could not clear what was recorded about a deleted volume.", cause),
   ),
 );
 
@@ -51,7 +58,7 @@ export const settleGoneVolume = Effect.fn("Lifecycle.settleGoneVolume")(function
     ]);
   const store = yield* Effect.serviceOption(StateStore);
   if (Option.isNone(store)) return yield* warnRetireFailed();
-  yield* forgetInterruptedRestore(store.value, identity.coordinationKey);
+  yield* forgetInterruptedRestore(store.value, identity);
   const retired = yield* volumeInitialization(store.value, identity).pipe(
     Effect.flatMap((initialization) => initialization.retire),
     Effect.catch(() => Effect.succeed(false)),
@@ -69,7 +76,7 @@ export const settleAbsentVolume = Effect.fn("Lifecycle.settleAbsentVolume")(func
 }) {
   const store = yield* Effect.serviceOption(StateStore);
   if (Option.isNone(store)) return;
-  yield* forgetInterruptedRestore(store.value, volume.coordinationKey);
+  yield* forgetInterruptedRestore(store.value, volume);
   const recorded = yield* readVolumeInitialization(store.value, volume.coordinationKey).pipe(
     Effect.catch(() => Effect.succeed(null)),
   );

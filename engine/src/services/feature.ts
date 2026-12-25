@@ -114,12 +114,6 @@ const makeContext = (
   },
   setDataVersion: (contract) => {
     draft.dataVersion = contract;
-    draft.dataVersionProcess = {
-      artifactRef: draft.artifact?.kind === "ref" ? draft.artifact.ref : undefined,
-      command: draft.command,
-      entrypoint: draft.entrypoint,
-      pgdata: draft.environment.PGDATA,
-    };
   },
   setCerts: (certs) => {
     draft.certs = { ...certs };
@@ -160,7 +154,6 @@ export const applyPreparedService = Effect.fn("ServiceFeature.applyPreparedServi
     readonly routeHostnameEnv: readonly string[];
     readonly extraArgsLauncher: ExtraArgsLauncher | undefined;
     readonly launcherProjectUser: DraftServicePlan["launcherProjectUser"];
-    readonly dataVersionProcess: DraftServicePlan["dataVersionProcess"];
   },
   ServiceFeatureError
 > {
@@ -223,7 +216,6 @@ export const applyPreparedService = Effect.fn("ServiceFeature.applyPreparedServi
     routeHostnameEnv,
     extraArgsLauncher: launcher.current,
     launcherProjectUser: draft.launcherProjectUser,
-    dataVersionProcess: draft.dataVersionProcess,
   };
 });
 
@@ -256,7 +248,7 @@ export const composeServiceWithContributions = Effect.fn("ServiceFeature.compose
 export const composeService = Effect.fn("ServiceFeature.composeService")(function* (
   input: ComposeServiceInput,
 ): Effect.fn.Return<PreFinalizationServicePlan, ServiceFeatureError> {
-  const { plan, endpointContributions, dataVersionProcess } = yield* composeServiceWithContributions(input);
+  const { plan, endpointContributions } = yield* composeServiceWithContributions(input);
   const endpoints = normalizeEndpoints(endpointContributions, input.normalizedConfig);
   const endpointError = endpointValidationError(endpoints, {
     appRoot: input.appRoot,
@@ -272,5 +264,5 @@ export const composeService = Effect.fn("ServiceFeature.composeService")(functio
       }),
     );
   }
-  return finalizeDataVersion({ ...plan, endpoints }, dataVersionProcess);
+  return finalizeDataVersion({ ...plan, endpoints });
 });

@@ -2,10 +2,12 @@ import { describe, expect, test } from "bun:test";
 import type { DataPlaneHttpRequest } from "@lando/container-runtime/data-plane";
 import { dataHelperImage, makeProviderDataPlane } from "@lando/container-runtime/data-plane";
 import { createStandaloneRedactor } from "@lando/redaction/service";
+import { failureOutcomeFromCause } from "@lando/sdk/command-result";
 import { DataTransferError, ProviderUnavailableError, VolumeOperationError } from "@lando/sdk/errors";
 import { AppId, ProviderId } from "@lando/sdk/schema";
 import type { VolumeArchiveImportSpec } from "@lando/sdk/services";
 import { Deferred, Effect, Exit, Fiber, Option, Stream } from "effect";
+import { ContainerTransportError } from "../src/transport-error.ts";
 import { classifyVolumeArchiveCommand } from "../src/volume-archive.ts";
 
 const app = AppId.make("bridge-app");
@@ -46,6 +48,8 @@ interface BridgeFake {
   readonly waitForever: () => void;
   readonly setExit: (kind: string, code: number) => void;
   readonly failDelete: (kind: string) => void;
+  /** The helper prints `stderr`, then its connection breaks because it stopped reading. */
+  readonly breakConnection: (kind: string, stderr: string) => void;
 }
 
 const makeBridgeFake = (): BridgeFake => {
@@ -53,6 +57,7 @@ const makeBridgeFake = (): BridgeFake => {
   const containers = new Map<string, { command: ReadonlyArray<string>; exitCode: number }>();
   const exits = new Map<string, number>();
   const failedDeletes = new Set<string>();
+  const broken = new Map<string, string>();
   let exitCode = 0;
   let hangExtract = false;
   let deletions = 0;
@@ -100,8 +105,33 @@ const makeBridgeFake = (): BridgeFake => {
     return Effect.succeed({ status: 200, body: "{}" });
   };
   const stream = (input: DataPlaneHttpRequest) => {
-    if (input.path.includes("/attach?")) input.onResponseHead?.();
-    return Stream.empty;
+    if (!input.path.includes("/attach?")) return Stream.empty;
+    input.onResponseHead?.();
+    const name = nameOf(input.path.split("?")[0] ?? "", "/attach");
+    const stderr = broken.get(classifyVolumeArchiveCommand(containers.get(name)?.command ?? []).kind);
+    if (stderr === undefined) return Stream.empty;
+    const payload = encoder.encode(stderr);
+    const frame = new Uint8Array(8 + payload.byteLength);
+    new DataView(frame.buffer).setUint32(4, payload.byteLength);
+    frame[0] = 2;
+    frame.set(payload, 8);
+    return Stream.concat(
+      payload.byteLength === 0 ? Stream.empty : Stream.make(frame),
+      Stream.fail(
+        new ProviderUnavailableError({
+          providerId: "bridge",
+          operation: "run.attach",
+          message: "read ECONNRESET",
+          remediation: "Run `lando doctor`.",
+          cause: new ContainerTransportError({
+            kind: "read",
+            operation: "run.attach",
+            message: "read ECONNRESET",
+            systemCode: "ECONNRESET",
+          }),
+        }),
+      ),
+    );
   };
   return {
     commands,
@@ -120,6 +150,9 @@ const makeBridgeFake = (): BridgeFake => {
     },
     failDelete: (kind: string) => {
       failedDeletes.add(kind);
+    },
+    breakConnection: (kind: string, stderr: string) => {
+      broken.set(kind, stderr);
     },
   };
 };
@@ -617,5 +650,54 @@ describe("beforeCommit boundary ordering and helper removal", () => {
     );
     expect(Exit.isFailure(nativeExit)).toBe(true);
     expect(nativeBeforeCommit).toBe(0);
+  });
+});
+
+describe("a failed replacement names one next step", () => {
+  const failureOf = async (fake: BridgeFake) => {
+    const outcome = await runImport(fake, {
+      target,
+      archive: Stream.make(safeArchive()),
+      beforeCommit: Effect.void,
+    });
+    if (Option.isNone(outcome) || Exit.isSuccess(outcome.value)) throw new Error("expected a failure");
+    const error = failureOutcomeFromCause(outcome.value.cause).error;
+    if (!(error instanceof VolumeOperationError)) throw error;
+    return error;
+  };
+  const FULL = "tar: ibdata1: Cannot write: No space left on device";
+
+  test("a full disk is the reason, not the connection it broke", async () => {
+    const fake = makeBridgeFake();
+    fake.breakConnection("extract", FULL);
+    const error = await failureOf(fake);
+    expect(error.message).toBe(
+      "The disk filled up while Lando unpacked the archive, so the volume's data is unchanged.",
+    );
+    expect(error.remediation).toStartWith("Free disk space and retry");
+    expect(error.cause).toBeUndefined();
+    expect(JSON.stringify(error)).not.toMatch(/ECONNRESET|doctor/u);
+  });
+
+  test("a broken connection without a reason names the doctor once", async () => {
+    const fake = makeBridgeFake();
+    fake.breakConnection("extract", "");
+    const error = await failureOf(fake);
+    expect(error.message).toEndWith("so the volume's data is unchanged.");
+    expect(error.remediation).toBe(
+      "The disk may be full. Free disk space, then retry. If it isn't full, run `lando doctor`.",
+    );
+  });
+
+  test.each([
+    ["publish", "Run `lando start` to finish the swap."],
+    [
+      "dispose",
+      "The new contents are installed, so do not repeat the restore. The next `lando start` removes the previous copy.",
+    ],
+  ])("%s", async (kind, remediation) => {
+    const fake = makeBridgeFake();
+    fake.setExit(kind, 1);
+    expect((await failureOf(fake)).remediation).toBe(remediation);
   });
 });

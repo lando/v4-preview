@@ -252,7 +252,6 @@ export type AuthoredStorageInfo = {
 export type PlannedServiceDraft = {
   readonly name: string;
   readonly extraArgsProcess?: Pick<ServicePlan, "command" | "entrypoint">;
-  readonly dataVersionProcess?: import("../services/draft.ts").DataVersionProcess;
   readonly dependencyEnvironments?: readonly import("@lando/sdk/schema").DependencyEnvironmentIntent[];
   /** Authored `build.prepare` steps, run by a generated job before the service starts. */
   readonly buildPrepare?: ReadonlyArray<Exclude<import("@lando/sdk/schema").BuildScriptStep, string>>;

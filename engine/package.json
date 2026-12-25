@@ -184,6 +184,7 @@
     "./operations/uninstall-runtime-dir": "./src/operations/uninstall-runtime-dir.ts",
     "./operations/unknown-service": "./src/operations/unknown-service.ts",
     "./operations/update": "./src/operations/update.ts",
+    "./operations/upgrade-restore-remediation": "./src/operations/upgrade-restore-remediation.ts",
     "./package.json": "./package.json",
     "./planner/app-defaults": "./src/planner/app-defaults.ts",
     "./planner/authored-mounts": "./src/planner/authored-mounts.ts",

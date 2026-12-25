@@ -29,6 +29,33 @@ const compilePattern = (source: string, flags: "gu" | "u") => {
   }
 };
 
+/**
+ * Records which server version an acquired image holds, read only from the variable the service type
+ * names. An image that does not state a usable version keeps its id and gets no version.
+ */
+export const stampDataVersionImage = (
+  contract: ServiceDataVersion,
+  image: { readonly imageId?: string; readonly env?: Readonly<Record<string, string>> },
+): ServiceDataVersion => {
+  if (contract.series === undefined) return contract;
+  const { image: _image, imageId: _imageId, ...series } = contract.series;
+  const rule = series.imageVersion;
+  const stated = rule === undefined ? undefined : image.env?.[rule.env];
+  const version =
+    rule === undefined || stated === undefined
+      ? undefined
+      : validVersion(compilePattern(rule.pattern, "u")?.exec(stated)?.[1]);
+  const components = version?.split(".") ?? [];
+  return {
+    ...contract,
+    series: {
+      ...series,
+      ...(components.length < series.depth ? {} : { image: components.slice(0, series.depth).join(".") }),
+      ...(image.imageId === undefined ? {} : { imageId: image.imageId }),
+    },
+  };
+};
+
 const INNODB_DICTIONARY_HEADER_BYTES = 38;
 const INNODB_VERSION_MIN = 80000;
 const INNODB_VERSION_MAX = 999999;

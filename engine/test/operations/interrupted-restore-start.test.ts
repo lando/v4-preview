@@ -231,6 +231,13 @@ test("a start finishes a restore killed mid-swap before any init event or create
   expect(await f.recorded()).toBe(false);
 });
 
+test("a start names the data upgrade it finishes, not a restore", async () => {
+  const f = await fixture({ record: "upgrade" });
+  await Effect.runPromise(startApp({}, f.target).pipe(Effect.provide(f.layer)));
+  expect(f.infos()).toEqual(["Finished an interrupted upgrade of web."]);
+  expect(await f.recorded()).toBe(false);
+});
+
 test("a start discards unused staging and says the old data is unchanged", async () => {
   const f = await fixture({ verdict: "discarded-staging", record: "import" });
   await Effect.runPromise(startApp({}, f.target).pipe(Effect.provide(f.layer)));

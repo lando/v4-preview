@@ -238,6 +238,17 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_DATABASE_MIGRATION_NOTES: {
+    summary: "Moving a database's data to another version left something out.",
+    remediation:
+      "Check whether the app needs what the warning names, and set it again for the new version. The restore point, if there is one, has the old data.",
+    context: {
+      service: "Database service name.",
+      from: "Version the data came from.",
+      to: "Version the data is in now.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_DATABASE_MISSING: {
     summary: "The configured database is not accessible to the checked login on a custom image or launcher.",
     remediation: "Restore the previous database name or grant that login access in your image.",
@@ -245,7 +256,7 @@ export const COMMAND_WARNING_CODES = {
     owner: "@lando/engine",
   },
   LANDO_DATABASE_VERSION_UNVERIFIED: {
-    summary: "Lando could not verify the version of the data in a database volume.",
+    summary: "Lando could not tell whether a database's data and its image have the same version.",
     remediation:
       "Check the reported reason, and confirm that the data matches the selected database version.",
     context: { service: "Database service name.", reason: "Why the version could not be verified." },
@@ -692,6 +703,13 @@ export const COMMAND_WARNING_CODES = {
       resources: "Identities of the resources in the affected orphan group.",
     },
     owner: "@lando/engine, @lando/container-runtime",
+  },
+  LANDO_RESTORE_POINT_NOT_NEEDED: {
+    summary: "`--restore-point` named a snapshot, but the selected version could open the database's data.",
+    remediation:
+      "Nothing needs fixing. To replace the current data with that snapshot anyway, run `lando db:restore <id>`.",
+    context: { restorePoint: "Snapshot id that Lando did not use." },
+    owner: "@lando/core",
   },
   LANDO_ROUTER_APP_NETWORK_FAILED: {
     summary:

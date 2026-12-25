@@ -77,6 +77,7 @@ import type {
   SecretNotFoundError,
   SecretReferenceInvalidError,
   SecretStoreUnavailableError,
+  ServiceDataMigrationError,
   ServiceDataVersionError,
   ServiceNotFoundError,
   ServiceNotReadyError,
@@ -288,6 +289,7 @@ export type StartAppError =
   | ServiceNotReadyError
   | ServiceParkError
   | ServiceDataVersionError
+  | ServiceDataMigrationError
   | ServiceRestorePointError
   | UserLandofileError
   | AppPlannerError

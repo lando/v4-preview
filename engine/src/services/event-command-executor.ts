@@ -17,6 +17,8 @@ export interface EventCommandExecutorInput {
   readonly args: Readonly<Record<string, unknown>>;
   readonly argv: ReadonlyArray<string>;
   readonly cwd: string;
+  /** Ask for the command's own result. It can hold secrets, so never print it. */
+  readonly returnValue?: true;
   readonly silent?: boolean;
   readonly plan?: AppPlan;
   readonly redactionTokens?: ReadonlyArray<string>;
@@ -26,6 +28,8 @@ interface EventCommandExecutorResult {
   readonly exitCode: number;
   readonly stdout: string;
   readonly stderr: string;
+  /** What the command returned, unredacted, when the caller set `returnValue`. The command owns its schema. */
+  readonly value?: unknown;
 }
 
 export class EventCommandExecutor extends Context.Service<

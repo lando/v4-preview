@@ -628,7 +628,7 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
         return image;
       });
     },
-    findArtifact: (ref) =>
+    findArtifact: ({ ref }) =>
       Effect.sync(
         () =>
           testImages.get(ref) ??

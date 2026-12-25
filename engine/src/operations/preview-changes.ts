@@ -10,7 +10,6 @@ import type {
   PreviewedService,
   ServiceName,
   ServicePlan,
-  VolumeLocator,
 } from "@lando/sdk/schema";
 import {
   EnvironmentValueResolver,
@@ -49,7 +48,7 @@ import type { ImageLookupProvider } from "../services/source-artifact.ts";
 import { resolvePendingAcceleratedStart } from "./accelerated-start-journal.ts";
 import { recordedStartCommand } from "./accelerated-start-record.ts";
 import { reconcileDesiredDataIdentity } from "./data-identity-reconcile.ts";
-import { storedDataCheck } from "./data-version-admission.ts";
+import { withContracts } from "./data-version-types.ts";
 import { validateDesiredFileSyncEngine } from "./file-sync-acquire.ts";
 import { fileSyncPriorIsCompatibleWithDesired, preflightSelectedStartFileSync } from "./file-sync-plan.ts";
 import { requireSelectableRouter } from "./global-consumer-admission.ts";
@@ -57,9 +56,10 @@ import { mountedStoreNames } from "./mounted-stores.ts";
 import { ownedContainers } from "./owned-containers.ts";
 import { parkedServiceNames, selectParkedStartPlan } from "./parked-start.ts";
 import { requirePendingStartScope } from "./pending-start-scope.ts";
+import { uncheckedDataVersions } from "./preview-data-versions.ts";
 import { containerNeed, hasBuildSecrets, usesSecrets } from "./secret-check.ts";
 import { preflightSelectedRelaunch } from "./selected-relaunch.ts";
-import { judgeServiceChanges, projectServiceImages } from "./service-change-judgment.ts";
+import { judgeServiceChanges, projectServiceImages, readImageContracts } from "./service-change-judgment.ts";
 import { selectRebuildPlan, selectRestartPlan } from "./service-selection.ts";
 import { removedServiceContainers } from "./start-convergence.ts";
 import { prepareStartOverlays, projectStartOverlays } from "./start-overlays.ts";
@@ -190,22 +190,6 @@ const mountedDataVolumes = (plans: readonly AppPlanBase[]): ReadonlySet<string> 
     }),
   );
 
-/** Services whose stored data the operation checks. A volume the runtime proves absent has none. */
-const uncheckedDataVersions = (
-  plan: AppPlan,
-  applied: readonly AppPlanBase[],
-  located: ReadonlyMap<string, VolumeLocator>,
-) => {
-  const unchecked: string[] = [];
-  for (const service of Object.values(plan.services)) {
-    const check = storedDataCheck(plan, service, applied);
-    if (check === undefined) continue;
-    if (check.changed.length > 0 || located.get(check.mount.store)?.presence !== "absent")
-      unchecked.push(service.name);
-  }
-  return unchecked;
-};
-
 const hasActiveStep = (plan: AppPlan, event: string): boolean =>
   plan.events?.[event]?.some(({ status }) => status === "active") === true;
 
@@ -327,7 +311,6 @@ const previewTarget = Effect.fnUntraced(function* (options: PreviewAppOptions, t
   if (scoped && operation !== "start")
     applied = yield* preflightSelectedRelaunch(target, selected, { operation, provider: live });
   const appliedPlans = [...(applied === undefined ? [] : [applied]), ...superseded];
-  const versions = uncheckedDataVersions(selected, appliedPlans, volumes?.located ?? new Map());
   const certificates = yield* projectServiceCertificates(selected);
 
   const services = Object.values(selected.services);
@@ -372,6 +355,30 @@ const previewTarget = Effect.fnUntraced(function* (options: PreviewAppOptions, t
   const imageBuilds = rebuild
     ? Object.values(artifactBuildTargets(selected.services, plan.services)).filter(dispatchesArtifactBuild)
     : images.builds;
+  // A start builds from the image the runtime has. Only a rebuild looks for a newer one first.
+  const builds = new Set(images.builds.map(({ name }) => name));
+  const versions =
+    provider?.capabilities.artifactPull === false
+      ? []
+      : yield* uncheckedDataVersions({
+          plan: withContracts(
+            images.plan,
+            live === undefined
+              ? new Map()
+              : yield* readImageContracts(
+                  live,
+                  services.filter(({ name }) => !images.settled.has(name)),
+                ),
+          ),
+          planned: selected.services,
+          applied: appliedPlans,
+          located: volumes?.located ?? new Map(),
+          pulling: new Set(
+            services.flatMap(({ name, pullPolicy }) =>
+              pullPolicy === "never" || images.settled.has(name) || builds.has(name) ? [] : [name],
+            ),
+          ),
+        });
 
   const remaining = scoped ? [{ ...plan, services: { ...applied?.services, ...selected.services } }] : [plan];
   const stillMounted = new Set(remaining.flatMap(({ services: kept }) => [...mountedStoreNames(kept)]));
@@ -423,7 +430,7 @@ const previewTarget = Effect.fnUntraced(function* (options: PreviewAppOptions, t
       : [
           {
             code: "data-version-unchecked" as const,
-            message: `The preview does not read the stored data of ${versions.join(", ")}. The command compares its version with the planned one, and refuses if it cannot use that data.`,
+            message: `The preview does not read the stored data of ${versions.join(", ")}, and it downloads no image. The command can do both. If the data is then from another version than the image, Lando moves it to the image's version, or refuses if it cannot.`,
           },
         ]),
     ...(volumes === undefined || volumes.unjudged.length === 0

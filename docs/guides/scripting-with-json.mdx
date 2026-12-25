@@ -766,7 +766,7 @@ envelope does not carry app-wide `rollback` entries. Other commands still
 can: role `rollback` means that command tried to undo partial work.
 Acquisition-local cleanup can still fail and show up with role `cleanup`.
 Whatever start established stays in place. The human report adds one warning
-after the error. It lists running, created/stopped, and unverified services,
+after the error. It lists running, paused, created/stopped, and unverified services,
 and says agent forwarding and file sync stay active where they were
 established. That warning is not in the JSON or YAML envelope. Call
 `lando info --format=json` to see what is there, then `lando start` again

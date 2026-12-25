@@ -1,5 +1,6 @@
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
+import { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
 import { DateTime, Effect, Scope, Stream, absurd, flow } from "effect";
 
 // allow: SIZE_OK — This command dispatcher keeps confirmation, recovery, and result publication in one ordered action state machine; family policy, readiness, seeding, and compatibility are separate modules.
@@ -51,6 +52,7 @@ import { runPhysicalOperation, withPhysicalVolumeLock } from "./recovery.ts";
 import {
   planRestoreResume,
   planSeriesRestore,
+  restoresAppliedSeries,
   startAfterRestore,
   undoPrerequisiteFor,
 } from "./restore-data-series.ts";
@@ -526,8 +528,13 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
         const contract =
           rawDeps.desiredDataVersion === undefined
             ? service.dataVersion
-            : yield* rawDeps.desiredDataVersion(target.name);
-        restoreMatch = contract?.series?.image === undefined ? "image" : "version-series";
+            : yield* rawDeps
+                .desiredDataVersion(target.name, "never")
+                .pipe(Effect.catch(({ contract }) => Effect.succeed(contract)));
+        const series = contract?.series;
+        // An image that isn't local yet still states its version once `db:restore` pulls it.
+        const unstated = series?.imageId !== undefined && series.image === undefined;
+        restoreMatch = series === undefined || unstated ? "image" : "version-series";
       }
       break;
     }
@@ -554,25 +561,40 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
       yield* requireExclusiveRestoreVolume(rawDeps.plan, service, restoreMount);
       snapshotId = restoreSource.id;
       const handle = snapshotHandle(restoreSource);
-      const seriesRestore = yield* planSeriesRestore({
+      const authored = rawDeps.landofile.services?.[target.name];
+      const match = yield* planSeriesRestore({
         source: restoreSource,
         service,
         desiredDataVersion: rawDeps.desiredDataVersion,
         desiredImageRef: rawDeps.desiredImageRef,
         anySeries: input.anySeries === true,
-        versionKey: rawDeps.landofile.services?.[target.name]?.image === undefined ? "type" : "image",
+        versionKey:
+          authored?.buildsImage === true ? "build" : authored?.image === undefined ? "type" : "image",
       });
-      const restoreTarget =
-        seriesRestore !== undefined
-          ? ({ kind: "series", source: restoreSource, plan: seriesRestore } as const)
-          : ({ kind: "exact", source: restoreSource } as const);
+      const seriesRestore = match.kind === "series" ? match.plan : undefined;
       let resumeAfterRestore = true;
       const { result: databaseLeftStopped, undoMetadata } = yield* runPhysical({
         reason: "restore",
-        body: Effect.fnUntraced(function* ({ runtime, volume }, _recoveryId, quiet) {
+        body: Effect.fnUntraced(function* ({ runtime, volume, volumeIdentity }, _recoveryId, quiet) {
           yield* quiet.confirm;
+          const record =
+            seriesRestore !== undefined && !restoresAppliedSeries(seriesRestore)
+              ? rawDeps.recordRestoredData(volumeIdentity).pipe(
+                  mapFailures(
+                    (cause) =>
+                      new SqlRecoveryUnavailableError({
+                        message: `Lando did not restore ${target.name}.`,
+                        service: target.name,
+                        reason: "Lando could not record that the next start must check the data's version.",
+                        remediation:
+                          "Check permissions and free space in Lando's data directory, then retry.",
+                        cause,
+                      }),
+                  ),
+                )
+              : Effect.void;
           yield* rawDeps.restore(handle, volume, {
-            beforeCommit: quiet.beforeCommit,
+            beforeCommit: record.pipe(Effect.andThen(quiet.beforeCommit)),
             onCommit: quiet.onCommit,
           });
           if (runtime.kind !== "container" || !runtime.running || !resumeAfterRestore) return true;
@@ -581,7 +603,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
         }),
         resumeAfterSnapshot: false,
         preflight: Effect.fnUntraced(function* (context) {
-          yield* requireRestoreCompatibleSnapshot(restoreSource, context, seriesRestore?.desiredSeries);
+          yield* requireRestoreCompatibleSnapshot(restoreSource, context, match);
           if (seriesRestore === undefined) return;
           resumeAfterRestore = yield* planRestoreResume({
             source: restoreSource,
@@ -594,7 +616,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
         }),
         // The snapshot just restored from may itself be an automatic recovery snapshot.
         retainSnapshotIds: [restoreSource.id],
-        restore: restoreTarget,
+        restore: { ...match, source: restoreSource },
       });
       if (seriesRestore !== undefined) {
         const { restoredSeries, startCommands } = seriesRestore;
@@ -602,13 +624,17 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
           serviceName: target.name,
           family: target.family,
           desiredSeries: seriesRestore.desiredSeries,
+          restoredSeries,
           undoMetadata,
         });
         restoreOutcome = {
           databaseLeftStopped,
           ...(restoredSeries === undefined
             ? {}
-            : { restoredSeries, ...(databaseLeftStopped ? { startCommands } : {}) }),
+            : {
+                restoredSeries,
+                ...(databaseLeftStopped && startCommands.length > 0 ? { startCommands } : {}),
+              }),
           ...(undoPrerequisite === undefined ? {} : { undoPrerequisite }),
         };
         if (databaseLeftStopped) nextStep = startAfterRestore(seriesRestore);

@@ -67,12 +67,15 @@ const mcpDoctorCommand = (spec: McpCommandSpec): McpCommandSpec => {
 };
 
 /** Flags only the direct CLI offers; the MCP tool neither lists nor accepts them. */
-const CLI_ONLY_FLAGS: ReadonlyMap<string, string> = new Map([
-  ["app:start", "web"],
-  ["app:info", "web"],
+const CLI_ONLY_FLAGS: ReadonlyMap<string, readonly string[]> = new Map([
+  // Going back to a restore point replaces a database's data, and the flag answers its question.
+  ["app:start", ["web", "restore-point"]],
+  ["app:restart", ["restore-point"]],
+  ["app:rebuild", ["restore-point"]],
+  ["app:info", ["web"]],
   // Drops cached entries, while the listing itself is offered to clients as a read.
-  ["apps:list", "prune"],
-  ["meta:templates:list", "index-url"],
+  ["apps:list", ["prune"]],
+  ["meta:templates:list", ["index-url"]],
 ]);
 
 const withoutCliOnlyFlags = (spec: McpCommandSpec): McpCommandSpec => {
@@ -80,7 +83,7 @@ const withoutCliOnlyFlags = (spec: McpCommandSpec): McpCommandSpec => {
   if (hidden === undefined || spec.flags === undefined) return spec;
   return {
     ...spec,
-    flags: Object.fromEntries(Object.entries(spec.flags).filter(([name]) => name !== hidden)),
+    flags: Object.fromEntries(Object.entries(spec.flags).filter(([name]) => !hidden.includes(name))),
   };
 };
 

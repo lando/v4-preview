@@ -271,6 +271,7 @@ export const makeEventCommandExecutor = (
           }
           return {
             exitCode,
+            ...(resolved.returnValue === true ? { value } : {}),
             stdout:
               target.kind === "tooling" &&
               typeof value === "object" &&
