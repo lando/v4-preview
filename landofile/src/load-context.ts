@@ -114,7 +114,9 @@ export const loadContext = Effect.fnUntraced(function* (
   const policy =
     config._tag === "None"
       ? DEFAULT_LANDOFILE_LOAD_POLICY
-      : yield* config.value.load.pipe(Effect.map((value) => value.landofileLoad));
+      : yield* config.value.load.pipe(
+          Effect.map((value) => ({ ...DEFAULT_LANDOFILE_LOAD_POLICY, ...value.landofileLoad })),
+        );
   const captured = hostExpressionEnvironment(env);
   const environmentRecorder = recordEnvironment(captured);
   return {

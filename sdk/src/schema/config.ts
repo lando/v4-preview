@@ -197,17 +197,6 @@ export const LandofileLoadConfig = Schema.Struct({
       description: "Allow Landofile load/import paths outside the app root (default false).",
     }),
   ),
-  maxFileBytes: Schema.Number.pipe(Schema.check(Schema.isInt()), Schema.check(Schema.isGreaterThan(0))).pipe(
-    withDefaultKey(1_048_576, { description: "Maximum bytes read by one Landofile load/import call." }),
-  ),
-  maxFilesPerExpression: Schema.Number.pipe(
-    Schema.check(Schema.isInt()),
-    Schema.check(Schema.isGreaterThan(0)),
-  ).pipe(withDefaultKey(16, { description: "Maximum distinct files read by one Landofile expression." })),
-  maxRecursionDepth: Schema.Number.pipe(
-    Schema.check(Schema.isInt()),
-    Schema.check(Schema.isGreaterThan(0)),
-  ).pipe(withDefaultKey(4, { description: "Maximum nested Landofile load/import call depth." })),
 });
 export type LandofileLoadConfig = typeof LandofileLoadConfig.Type;
 
@@ -406,8 +395,8 @@ export const GlobalConfig = Schema.Struct({
   }),
   landofileLoad: LandofileLoadConfig.pipe(
     withDefaultKey(
-      { allowOutsideRoot: false, maxFileBytes: 1_048_576, maxFilesPerExpression: 16, maxRecursionDepth: 4 },
-      { description: "Which files Landofile load/import expressions may read, and how many." },
+      { allowOutsideRoot: false },
+      { description: "Which files Landofile load/import expressions may read." },
     ),
   ),
   tls: Schema.optionalKey(TlsConfig).annotate({
@@ -442,25 +431,8 @@ export const GlobalConfig = Schema.Struct({
     description:
       "Top-level command alias policy for every app and outside apps (global commandAliases). A Landofile's commandAliases layers over it: enabled overrides, custom merges per alias, and excludes replaces the inherited list. Custom targets must be built-in or plugin command ids.",
   }),
-  eventDelivery: Schema.optionalKey(
-    Schema.Struct({
-      queueCapacity: Schema.optionalKey(
-        Schema.Number.pipe(
-          Schema.check(Schema.isInt()),
-          Schema.check(Schema.isGreaterThan(0)),
-          Schema.check(Schema.isLessThanOrEqualTo(65_536)),
-        ).annotate({
-          description:
-            "Positive per-subscriber event delivery queue capacity up to 65536 (global eventDelivery.queueCapacity; default 64).",
-        }),
-      ),
-    }),
-  ).annotate({
-    description: "Global event delivery policy (global eventDelivery).",
-  }),
   hostEvents: Schema.optionalKey(HostEvents).annotate({
-    description:
-      "Host-wide lifecycle steps from config.yml. Distinct from eventDelivery (delivery policy) and never part of the global-app Landofile.",
+    description: "Host-wide lifecycle steps from config.yml, never part of the global-app Landofile.",
   }),
   tracing: Schema.optionalKey(TracingConfig).annotate({
     description: "Global tracing export policy (global tracing).",

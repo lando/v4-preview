@@ -462,12 +462,7 @@ describe("HttpClient network trust", () => {
     const config: GlobalConfig = {
       defaultProvider: ProviderId.make("lando"),
       telemetry: { enabled: false },
-      landofileLoad: {
-        allowOutsideRoot: false,
-        maxFileBytes: 1_048_576,
-        maxFilesPerExpression: 16,
-        maxRecursionDepth: 4,
-      },
+      landofileLoad: { allowOutsideRoot: false },
       outboundProxy: { https: "http://config-proxy:3128", noProxy: [] },
       tls: { ca: { certs: [caPath], trustHost: true } },
     };
@@ -518,12 +513,7 @@ describe("HttpClient network trust", () => {
     const config: GlobalConfig = {
       defaultProvider: ProviderId.make("lando"),
       telemetry: { enabled: false },
-      landofileLoad: {
-        allowOutsideRoot: false,
-        maxFileBytes: 1_048_576,
-        maxFilesPerExpression: 16,
-        maxRecursionDepth: 4,
-      },
+      landofileLoad: { allowOutsideRoot: false },
       tls: { ca: { certs: [missing], trustHost: true } },
     };
     const configLayer = Layer.succeed(
@@ -568,12 +558,7 @@ describe("HttpClient network trust", () => {
     const config: GlobalConfig = {
       defaultProvider: ProviderId.make("lando"),
       telemetry: { enabled: false },
-      landofileLoad: {
-        allowOutsideRoot: false,
-        maxFileBytes: 1_048_576,
-        maxFilesPerExpression: 16,
-        maxRecursionDepth: 4,
-      },
+      landofileLoad: { allowOutsideRoot: false },
     };
     const configLayer = Layer.succeed(
       ConfigService,

@@ -685,9 +685,6 @@ describe("GlobalConfig (MVP)", () => {
     const decoded = Schema.decodeUnknownSync(GlobalConfig)({});
     expect(decoded.telemetry.enabled).toBe(true);
     expect(decoded.landofileLoad.allowOutsideRoot).toBe(false);
-    expect(decoded.landofileLoad.maxFileBytes).toBe(1_048_576);
-    expect(decoded.landofileLoad.maxFilesPerExpression).toBe(16);
-    expect(decoded.landofileLoad.maxRecursionDepth).toBe(4);
   });
 
   test("defaultProvider accepts an explicit null (opt-out signal)", () => {

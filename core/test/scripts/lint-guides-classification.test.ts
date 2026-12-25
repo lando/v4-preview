@@ -13,15 +13,15 @@ describe("YAML fence applicability", () => {
     ["events fragment", "events:\n  pre-build:\n    - task: lint", undefined, false],
     ["router fragment", "router:\n  httpPort: 8080", undefined, false],
     ["global router", "router:\n  defaultDomain: example.test", undefined, false],
-    ["global events", "eventDelivery:\n  queueCapacity: 32", undefined, false],
+    ["global notify", "notify:\n  thresholdMs: 32", undefined, false],
     [
       "global overlapping keys",
-      "router:\n  defaultDomain: example.test\neventDelivery:\n  queueCapacity: 32",
+      "router:\n  defaultDomain: example.test\nnotify:\n  thresholdMs: 32",
       undefined,
       false,
     ],
     ["invalid global router", "router:\n  defaultDomain: 32", undefined, true],
-    ["invalid global events", "eventDelivery:\n  queueCapacity: invalid", undefined, true],
+    ["invalid global notify", "notify:\n  thresholdMs: invalid", undefined, true],
     [
       "mixed document shapes",
       "router:\n  defaultDomain: example.test\nevents:\n  pre-build:\n    - task: lint",

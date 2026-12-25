@@ -42,7 +42,6 @@ test("publishes reachable host defaults without changing decoded values", () => 
       landofileLoad: {
         properties: {
           allowOutsideRoot: { allOf: [{ default: false }] },
-          maxFileBytes: { allOf: expect.arrayContaining([expect.objectContaining({ default: 1_048_576 })]) },
         },
       },
       telemetry: { allOf: [{ default: { enabled: true } }] },

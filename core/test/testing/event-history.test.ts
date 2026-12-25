@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { makeTestRuntime } from "@lando/core/testing";
-import { GlobalConfig } from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
-import { Effect, Exit, Queue, Schema, Scope } from "effect";
+import { Effect, Exit, Queue, Scope } from "effect";
+import { makeTestEventService } from "../../src/testing/test-runtime-events.ts";
 
 test("TestRuntime snapshots bounded redacted history independently from its call recorder", async () => {
   const runtime = makeTestRuntime();
@@ -27,10 +27,7 @@ test("TestRuntime snapshots bounded redacted history independently from its call
   expect(runtime.calls.events).toHaveLength(66);
 });
 
-test("TestRuntime tracks subscription drops and preserves the queue until scope release", async () => {
-  const runtime = makeTestRuntime({
-    config: Schema.decodeUnknownSync(GlobalConfig)({ eventDelivery: { queueCapacity: 1 } }),
-  });
+test("the test event service tracks subscription drops and preserves the queue until scope release", async () => {
   const outcome = await Effect.runPromise(
     Effect.gen(function* () {
       const events = yield* EventService;
@@ -45,7 +42,7 @@ test("TestRuntime tracks subscription drops and preserves the queue until scope 
       yield* Scope.close(scope, Exit.void);
       const released = yield* Queue.take(subscription.queue).pipe(Effect.exit);
       return { queued, dropped, released };
-    }).pipe(Effect.provide(runtime.layer)),
+    }).pipe(Effect.provideService(EventService, makeTestEventService([], 1))),
   );
   expect(outcome.queued.map((event) => event.index)).toEqual([1]);
   expect(outcome.dropped).toBe(2);

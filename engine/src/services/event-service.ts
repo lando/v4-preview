@@ -8,7 +8,7 @@ import type { EventError } from "@lando/sdk/errors";
 import { LandoEvent as LandoEventSchema } from "@lando/sdk/events";
 import type { CommandWarning } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
-import { ConfigService, type EventFor, EventService, type LandoEvent } from "@lando/sdk/services";
+import { type EventFor, EventService, type LandoEvent } from "@lando/sdk/services";
 import {
   Cause,
   Context,
@@ -341,21 +341,6 @@ export const layerWith = (
         ),
       });
       return Layer.mergeAll(events, control, metrics);
-    }),
-  );
-
-export const layerRuntimeWithConfig = (
-  queueCapacity?: number,
-): Layer.Layer<EventService | EventDispatchControl | EventDeliveryMetrics, never, ConfigService> =>
-  Layer.unwrap(
-    Effect.gen(function* () {
-      const config = yield* ConfigService;
-      const delivery = yield* config.get("eventDelivery");
-      return layerWith(
-        DEFAULT_HISTORY_CAP,
-        {},
-        queueCapacity ?? delivery?.queueCapacity ?? DEFAULT_QUEUE_CAPACITY,
-      );
     }),
   );
 

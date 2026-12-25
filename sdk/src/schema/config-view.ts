@@ -32,7 +32,6 @@ export const GlobalConfigView = Schema.toType(
       "agentEnv",
       "notify",
       "commandAliases",
-      "eventDelivery",
       "hostEvents",
       "tracing",
     ]),

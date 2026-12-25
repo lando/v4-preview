@@ -182,12 +182,12 @@ export const resolveLandofileLoadExpressions = (
           const depth = callDepth(expression);
           if (depth > options.policy.maxRecursionDepth) {
             throw new LandofileLoadLimitError({
-              message: `Landofile load/import recursion depth ${depth} exceeds the configured limit.`,
+              message: `Landofile load/import calls are nested ${depth} deep, over the limit of ${options.policy.maxRecursionDepth}.`,
               kind: "recursion-depth",
               limit: options.policy.maxRecursionDepth,
               observed: depth,
               sourcePath: options.source.sourcePath,
-              remediation: "Raise landofileLoad.maxRecursionDepth in config.yml or simplify the expression.",
+              remediation: "Simplify the expression so its load/import calls nest less deeply.",
             });
           }
           const { text } = parsed;
