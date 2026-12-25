@@ -4,7 +4,7 @@ import { configEditRecoveryDir, resolveLandoRoots } from "@lando/paths";
 import { type ConfigLayer, InvalidConfigFile, mergeGlobalConfigSources } from "@lando/paths/config-sources";
 import { shellArg } from "@lando/paths/shell-quote";
 import { DuplicateYamlKeyError, MinimalYamlError } from "@lando/paths/yaml-min";
-import { type StructuralRedactionNode, mapFailures, structuralRedaction } from "@lando/sdk/command-result";
+import { mapFailures, structuralRedaction } from "@lando/sdk/command-result";
 import {
   ConfigError,
   type ConfigWriteConflictError,
@@ -34,7 +34,7 @@ import {
   isAppOnlyConfigKey,
 } from "../config-write/key-schema.ts";
 import { type ConfigWriteAttempt, configStore, editConfig, mutateConfig } from "../config-write/mutation.ts";
-import { type ConfigReader, selectConfigValue } from "../config-write/selector.ts";
+import { type ConfigMasking, readConfigValue } from "../config-write/selector.ts";
 import { runEditVerb, runSetVerb, runUnsetVerb } from "../config-write/verbs";
 import type { ValueType } from "../config-write/write-core";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
@@ -67,8 +67,6 @@ export interface ConfigOptions {
   readonly editor?: string;
   readonly configPath?: string;
   readonly editorRunner?: EditorRunner;
-  /** Engine-internal: reads the selected value from its document. The CLI and MCP mask it here. */
-  readonly read?: ConfigReader;
 }
 
 const ConfigValueResultSchema = Schema.Struct({
@@ -294,7 +292,6 @@ const metaConfigSet = Effect.fnUntraced(function* (
       raw,
       type: options.type,
       dryRun,
-      read: options.read,
       masking: { policy: structuralRedaction(GlobalConfigView) },
     }),
   );
@@ -515,10 +512,10 @@ export const config = Effect.fn("AppOperation.config")(function* (
 
   const key = options.key ?? options.path;
   const format = options.format ?? "table";
-  const select = (document: unknown, key: string, policy?: StructuralRedactionNode) =>
-    Effect.fromResult(
-      selectConfigValue(document, key, options.configPath, { read: options.read, policy }),
-    ).pipe(Effect.map((value) => ({ subcommand, key, ...(value === undefined ? {} : { value }), format })));
+  const select = (document: unknown, key: string, masking?: ConfigMasking) =>
+    readConfigValue(document, key, options.configPath, masking).pipe(
+      Effect.map((value) => ({ subcommand, key, ...(value === undefined ? {} : { value }), format })),
+    );
   if (options.source === "raw") {
     const raw = yield* inputs.sources.user
       ? readRawConfig(options.configPath, yield* configSourceStack(options.configPath, "invocation"))
@@ -542,7 +539,7 @@ export const config = Effect.fn("AppOperation.config")(function* (
 
   return key === undefined
     ? { config: merged, format }
-    : yield* select(merged, key, structuralRedaction(GlobalConfigView));
+    : yield* select(merged, key, { policy: structuralRedaction(GlobalConfigView) });
 });
 
 /** Every `meta:config` subcommand, including the schema-only `describe`. */

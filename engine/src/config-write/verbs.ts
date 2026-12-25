@@ -13,12 +13,11 @@ import {
   resolveDocumentEffect as resolve,
   validateWrite,
 } from "./document.ts";
-import { getAtPath } from "./dot-path.ts";
 import { prepareConfigEdit, replacementSuggestion } from "./prepare-edit";
 import { selectedEntryRefusal } from "./selected-entry.ts";
 import {
   type ConfigMasking,
-  type ConfigReader,
+  SelectionReader,
   parseConfigPath,
   resolveSetPath,
   resolveWriteTarget,
@@ -61,7 +60,6 @@ export const runSetVerb = Effect.fnUntraced(function* <
     readonly checkedValue?: unknown;
     readonly type?: ValueType | undefined;
     readonly dryRun: boolean;
-    readonly read?: ConfigReader | undefined;
     readonly masking?: ConfigMasking;
   },
 ) {
@@ -133,7 +131,7 @@ export const runSetVerb = Effect.fnUntraced(function* <
         });
         return Result.succeed({
           key,
-          value: (input.read ?? getAtPath)(candidate.next, path, input.masking),
+          value: (yield* SelectionReader)(candidate.next, path, input.masking),
           changed,
           affectedPaths: paths.map(formatValidationIssuePath),
           dryRun: input.dryRun,

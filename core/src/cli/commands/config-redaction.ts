@@ -1,5 +1,5 @@
 import { getAtPath } from "@lando/engine/config-write/dot-path";
-import type { ConfigMasking, ConfigReader } from "@lando/engine/config-write/selector";
+import { type ConfigMasking, type ConfigReader, SelectionReader } from "@lando/engine/config-write/selector";
 import { collectSecretEnvValues, collectSecretStructuralValues } from "@lando/redaction/service";
 import { redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
 import { decodeLandofileSourceValue, encodeLandofileSourceValue } from "@lando/sdk/landofile";
@@ -93,7 +93,7 @@ export const readMasked: ConfigReader = (document, path, masking) => {
  * still come from the unmasked value, so the output boundary masks other copies of it.
  */
 export const withMaskedSelection = <A extends object, E, R>(
-  run: (read: ConfigReader) => Effect.Effect<A, E, R>,
+  command: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
   Effect.suspend(() => {
     let selected: { readonly key: string; readonly value: unknown; readonly shown: unknown } | undefined;
@@ -102,7 +102,8 @@ export const withMaskedSelection = <A extends object, E, R>(
       selected = { key: formatValidationIssuePath(path), value: getAtPath(document, path), shown };
       return shown;
     };
-    return run(read).pipe(
+    return command.pipe(
+      Effect.provideService(SelectionReader, read),
       Effect.map((result) => {
         if (selected === undefined) return result;
         const { shown, ...original } = selected;

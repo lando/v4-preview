@@ -134,12 +134,9 @@ export const metaConfigSpec: LandoCommandSpec<ConfigResult> = {
   ...builtInMeta("meta:config"),
   resultSchema: ConfigResultSchema,
   redactionTokens: configRedactionTokens,
-  run: (input) =>
-    withMaskedSelection(
-      Effect.fn("ConfigCommand.run")(function* (read) {
-        return yield* runConfig({ ...metaConfigOptionsFromInput(input, yield* CliInvocation), read });
-      }),
-    ),
+  run: Effect.fn("ConfigCommand.run")(function* (input: unknown) {
+    return yield* runConfig(metaConfigOptionsFromInput(input, yield* CliInvocation));
+  }, withMaskedSelection),
   render: (result, _input, ctx) => presentConfigResult(result, panelRedactor(ctx)),
 };
 
