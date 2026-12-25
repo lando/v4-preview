@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { sitesUnder } from "@lando/landofile/compiled-sites";
 import { ConfigExpressionError } from "@lando/sdk/errors";
 import type { ExpressionContext } from "@lando/sdk/expressions";
 import { AppPlan, LoadScopedLandofile } from "@lando/sdk/schema";
@@ -6,7 +7,7 @@ import { PluginRegistry } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { effectiveToolingForPlan } from "../../src/planner/effective-tooling.ts";
-import { invocationAuthorityForPlan, sitesUnder } from "../../src/planner/invocation-authority.ts";
+import { invocationAuthorityForPlan } from "../../src/planner/invocation-authority.ts";
 import * as Registry from "../../src/plugins/registry.ts";
 import { compileEventStepProgram } from "../../src/tooling/step-compiler.ts";
 import { resolveToolingTaskShape, runToolingStepProgram } from "../../src/tooling/step-runner.ts";

@@ -1,15 +1,23 @@
+import type { InvocationProgram } from "@lando/landofile/compiled-sites";
 import { normalizeHostPlatform } from "@lando/paths";
 import type { LoadScopedLandofile, ValidationIssuePath, ValidationIssueSource } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
 import { resolveAppIdentity } from "./app-identity.ts";
 import { declaredCapabilitiesFrom } from "./capability-source.ts";
 import { readAppDataIdentity } from "./data-identity.ts";
-import { type ResolvedLandofile, plannerServices, resolveLandofileForLint } from "./event-set.ts";
+import {
+  type ResolvedLandofile,
+  invocationSitesOf,
+  plannerServices,
+  resolveLandofileForLint,
+} from "./event-set.ts";
 import { toolingIssueSource } from "./tooling-provenance.ts";
 
 /** Tooling and events to approve, and where a declaration was authored when the origins do not say. */
 export interface HostCodeDocument {
   readonly value: Readonly<Record<string, unknown>>;
+  /** Compiled expression sites that wait for a run. A document that could not be planned has none. */
+  readonly sites: InvocationProgram;
   readonly originAt?: (path: ValidationIssuePath) => ValidationIssueSource | undefined;
 }
 
@@ -18,10 +26,11 @@ export interface HostCodeDocument {
  * applied, and the tasks that service types add included. A run digests the plan's own copy, so an
  * approval or a finding must come from this document and not from the loaded one.
  */
-export const plannedHostCode = ({
-  toolingResolution,
-  landofile,
-}: Pick<ResolvedLandofile, "toolingResolution" | "landofile">): HostCodeDocument => ({
+export const plannedHostCode = (
+  { toolingResolution, landofile }: Pick<ResolvedLandofile, "toolingResolution" | "landofile">,
+  sites: InvocationProgram,
+): HostCodeDocument => ({
+  sites,
   value: {
     // Every declared task is in `tasks` too, which is sorted; this keeps them in authored order.
     tooling: { ...landofile.tooling, ...toolingResolution.tasks },
@@ -57,7 +66,7 @@ export const resolveHostCode = Effect.fnUntraced(function* (landofile: LoadScope
     services.pathsService?.platform ?? normalizeHostPlatform(),
   );
   const loaded = (messages: readonly string[]): ResolvedHostCode => ({
-    document: { value: landofile.document },
+    document: { value: landofile.document, sites: [] },
     unresolved: { paths: landofile.pendingSites.map(({ path }) => path), reason: sentences(messages) },
   });
   const resolved = yield* resolveLandofileForLint({
@@ -81,7 +90,9 @@ export const resolveHostCode = Effect.fnUntraced(function* (landofile: LoadScope
   const outcome = resolved.success;
   if (outcome._tag === "ExpressionAborted") return loaded([outcome.error.message]);
   const { resolution } = outcome;
-  const document = plannedHostCode(resolution);
+  const sites = yield* Effect.result(invocationSitesOf(resolution));
+  if (Result.isFailure(sites)) return loaded([sites.failure.message]);
+  const document = plannedHostCode(resolution, sites.success);
   if (outcome._tag === "Resolved") return { document } satisfies ResolvedHostCode;
   const known = new Set(resolution.services.map(({ name }) => name));
   const complete = Object.entries(resolution.landofile.services ?? {}).every(([name, service]) =>

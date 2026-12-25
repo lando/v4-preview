@@ -4,6 +4,7 @@ import {
   authoredInvocationSites,
   compileInvocationSites,
   compiledValueError,
+  sitesUnder,
 } from "@lando/landofile/compiled-sites";
 import { provenanceOf } from "@lando/landofile/provenance";
 import type {
@@ -72,14 +73,6 @@ export const attachCompiledInvocationPlan = <Plan extends AppPlanBase>(
   sites: InvocationProgram,
   events: EventsPlan,
 ): Plan => attachInvocationAuthority({ ...plan, events }, { sites });
-
-export const sitesUnder = (
-  sites: InvocationProgram,
-  prefix: readonly (string | number)[],
-): InvocationProgram =>
-  sites
-    .filter((site) => prefix.every((part, index) => site.path[index] === part))
-    .map((site) => ({ ...site, path: site.path.slice(prefix.length) }));
 
 export const effectiveInvocationSites = (input: {
   readonly landofile: Pick<LandofileShape, "tooling" | "toolingDefaults">;

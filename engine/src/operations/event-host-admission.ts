@@ -1,5 +1,6 @@
 import { HostFileScope } from "@lando/data-mover/host-file";
 import { bunShellScriptPaths } from "@lando/landofile/bun-sh-discovery";
+import { sitesUnder } from "@lando/landofile/compiled-sites";
 import {
   type EventHostSite,
   type EventHostTargets,
@@ -11,6 +12,7 @@ import type { HostApprovalRequiredError } from "@lando/sdk/errors";
 import type { AppPlan, LandofileEventName } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { effectiveToolingForPlan, toolingSourceResolverForPlan } from "../planner/effective-tooling.ts";
+import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
 import { installedPluginCommands } from "../plugins/contribution-graph.ts";
 import type { ReachedHostCode } from "../project-approval/events.ts";
 import {
@@ -33,9 +35,10 @@ const siteGrant = (
   { tasks, outsideFiles }: Pick<EventHostTargets, "tasks" | "outsideFiles">,
   site: EventHostSite,
 ): HostCodeGrant | undefined => {
+  const sites = invocationAuthorityForPlan(plan)?.sites ?? [];
   if (site.kind === "event")
     return eventGrant(
-      site,
+      { ...site, sites: sitesUnder(sites, ["events", site.event, site.index]) },
       {
         file: eventStepFile("project", plan.metadata.source),
         path: ["events", site.event, site.index],
@@ -49,6 +52,7 @@ const siteGrant = (
     {
       name: site.name,
       task,
+      sites: sitesUnder(sites, ["tooling", site.name]),
       locate: (path) => {
         const origin = source.locate?.(path);
         return {

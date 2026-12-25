@@ -1,3 +1,4 @@
+import { sitesUnder } from "@lando/landofile/compiled-sites";
 import {
   RedactionService,
   collectSecretStructuralValues,
@@ -30,7 +31,7 @@ import {
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Option } from "effect";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
-import { invocationAuthorityForPlan, sitesUnder } from "../planner/invocation-authority.ts";
+import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
 import { missingEventApproval, requireProjectEvent } from "../project-approval/events.ts";
 import { admitRecordedApp, planAppKind } from "../providers/app-placement.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
@@ -506,13 +507,14 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
                 }),
               )
           : undefined;
+      const planSites = invocationAuthorityForPlan(plan)?.sites ?? [];
       const program = yield* compileEventStepProgram(
         runnable.map((entry) => entry.step),
         validateCommand,
         runnable.map((entry) => ({
           authoredIndex: entry.sourceIndex,
           source: entry.source,
-          invocationSites: sitesUnder(invocationAuthorityForPlan(plan)?.sites ?? [], [
+          invocationSites: sitesUnder(planSites, [
             entry.source === "host" ? "hostEvents" : "events",
             event,
             entry.sourceIndex,
@@ -534,9 +536,10 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
           event,
           index,
         };
+        const sites = sitesUnder(planSites, ["events", event, index]);
         return authorize === undefined || entry === undefined
           ? Effect.fail(missingEventApproval(at, reached))
-          : authorize({ ...at, step: entry.step, ...(reached === undefined ? {} : { reached }) });
+          : authorize({ ...at, step: entry.step, sites, ...(reached === undefined ? {} : { reached }) });
       };
 
       yield* runToolingStepProgram(

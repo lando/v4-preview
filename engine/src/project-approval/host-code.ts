@@ -1,6 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { bunShellScriptPaths } from "@lando/landofile/bun-sh-discovery";
+import { type InvocationProgram, sitesUnder } from "@lando/landofile/compiled-sites";
 import {
   type OutsideFiles,
   eventFilePath,
@@ -47,14 +48,39 @@ export interface HostCodeGrant {
   readonly outsideFile?: ApprovedOutsideFile;
 }
 
-const toolingContent = (name: string, task: unknown) => ({
+/**
+ * The values planning froze into expressions that wait for a run, as an approval covers them. The text
+ * alone would let a changed project value run something else without a new question. `env` is the user's
+ * own environment, and a secret is only a reference here.
+ */
+const coveredCaptures = (sites: InvocationProgram) => {
+  const covered = sites.flatMap(({ path, captures }) => {
+    const kept = Object.entries(captures).filter(
+      ([key]) => !key.startsWith('["env",') && !key.startsWith('["secrets",'),
+    );
+    return kept.length === 0 ? [] : [{ path, captures: Object.fromEntries(kept) }];
+  });
+  if (covered.length === 0) return [];
+  const byPath = (site: (typeof covered)[number]) => JSON.stringify(site.path);
+  return [covered.sort((left, right) => (byPath(left) < byPath(right) ? -1 : 1))];
+};
+
+const toolingContent = (name: string, task: unknown, sites: InvocationProgram) => ({
   scope: `tooling:${name}`,
-  digest: coveredContentDigest("tooling", [name, task]),
+  digest: coveredContentDigest("tooling", [name, task, ...coveredCaptures(sites)]),
 });
+
+/** What a grant for one tooling task covers. `sites` are the task's own, relative to it. */
+export interface ToolingGrantInput {
+  readonly name: string;
+  readonly task: ToolingTaskShape;
+  readonly sites: InvocationProgram;
+  readonly locate: LocateHostCode;
+}
 
 /** `force` covers a task known to have reached the host, even when it is disabled or lists no site. */
 export const toolingGrant = (
-  { name, task, locate }: { name: string; task: ToolingTaskShape; locate: LocateHostCode },
+  { name, task, sites, locate }: ToolingGrantInput,
   force: boolean,
 ): HostCodeGrant | undefined => {
   const root = ["tooling", name];
@@ -65,7 +91,7 @@ export const toolingGrant = (
   }));
   if (force && items.length === 0) items.push({ kind: "tooling-command", ...locate(root) });
   const [first, ...rest] = items;
-  return first === undefined ? undefined : { ...toolingContent(name, task), items: [first, ...rest] };
+  return first === undefined ? undefined : { ...toolingContent(name, task, sites), items: [first, ...rest] };
 };
 
 /** The outside file an authored step names literally. A template has none until it runs. */
@@ -74,12 +100,20 @@ export const authoredOutsideFile = (step: unknown, outsideFiles: OutsideFiles): 
   return outside && { by: "target", outside };
 };
 
+/** One authored event step. `sites` are the step's own, relative to it. */
+interface EventGrantInput {
+  readonly event: string;
+  readonly index: number;
+  readonly step: unknown;
+  readonly sites: InvocationProgram;
+}
+
 /**
  * The approval of one authored event step. A file outside the project that the step names literally is
  * part of what is approved, so a link that points somewhere else needs a new approval.
  */
 export const eventGrant = (
-  { event, index, step }: { readonly event: string; readonly index: number; readonly step: unknown },
+  { event, index, step, sites }: EventGrantInput,
   location: HostCodeLocation,
   file: CoveredFile | undefined,
 ): HostCodeGrant => {
@@ -92,6 +126,7 @@ export const eventGrant = (
       index,
       step,
       ...(outside === undefined ? [] : [outside]),
+      ...coveredCaptures(sites),
     ]),
     items: [{ kind: "event-command", ...location, ...(detail === undefined ? {} : { detail }) }],
   };
@@ -130,7 +165,7 @@ export const projectHostCodeGrants = (input: {
   /** Without them, an `app:<name>` that no task or script claims may be a plugin's, so it gets a grant. */
   readonly pluginCommands?: ReadonlySet<string> | undefined;
 }): readonly HostCodeGrant[] => {
-  const { value, originAt, provenance } = input.document;
+  const { value, sites, originAt, provenance } = input.document;
   const locate: LocateHostCode = (path) => {
     const planned = originAt?.(path);
     if (planned !== undefined && "file" in planned && planned.file !== undefined)
@@ -145,10 +180,10 @@ export const projectHostCodeGrants = (input: {
     ...tooling.map(({ name, entry, task }) =>
       task === undefined
         ? {
-            ...toolingContent(name, entry),
+            ...toolingContent(name, entry, sitesUnder(sites, ["tooling", name])),
             items: [{ kind: "tooling-command", ...locate(["tooling", name]) }] as const,
           }
-        : toolingGrant({ name, task, locate }, false),
+        : toolingGrant({ name, task, sites: sitesUnder(sites, ["tooling", name]), locate }, false),
     ),
     ...events.map(({ event, index, entry, step }): HostCodeGrant | undefined => {
       if (
@@ -161,7 +196,11 @@ export const projectHostCodeGrants = (input: {
       const file = authoredOutsideFile(declared, input.outsideFiles);
       const outsideFile = approvedOutsideFile(declared, location, file);
       return {
-        ...eventGrant({ event, index, step: declared }, location, file),
+        ...eventGrant(
+          { event, index, step: declared, sites: sitesUnder(sites, ["events", event, index]) },
+          location,
+          file,
+        ),
         ...(outsideFile === undefined ? {} : { outsideFile }),
       };
     }),

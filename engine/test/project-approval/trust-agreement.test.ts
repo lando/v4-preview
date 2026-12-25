@@ -498,6 +498,69 @@ describe("what app:trust approves is what a run accepts", () => {
     expect(await start(["hosty"])).toMatchObject(ranEverywhere("renamed"));
   });
 
+  /** `{{ args.who }}` keeps each text for the run, which the project's own values are baked into. */
+  const waiting = (user: string) => `name: trust-probe
+${services.replace("shopper", user)}tooling:
+  hosty:
+    service: ":host"
+    args:
+      who:
+        default: world
+    vars:
+      said:
+        sh: echo {{ services.db.creds.user }} {{ args.who }}
+    cmd: echo {{ services.db.creds.user }}-{{ args.who }}
+events:
+  post-start:
+    - for: [a]
+      cmd: echo {{ services.db.creds.user }} {{ item }}
+      service: ":host"
+    - task: hosty
+`;
+  test("a project value inside text that waits for a run asks again when it changes", async () => {
+    await write({ ".lando.yml": waiting("alice") });
+    const { trust, start, lint } = machine();
+    const before = await start(["hosty"]);
+    expect(before.host).toEqual([]);
+    expect(await lint()).toEqual(before.asked);
+    await trust();
+    const approved = await start(["hosty"]);
+    expect(approved.refused).toEqual([]);
+    expect(approved.host.length).toBe(5);
+    // The same project never asks twice.
+    expect(await start(["hosty"])).toEqual(approved);
+    await write({ ".lando.yml": waiting("mallory") });
+    const changed = await start(["hosty"]);
+    expect(changed.host).toEqual([]);
+    expect(changed.refused).toEqual([
+      "post-start:0: asks for events.post-start.0",
+      "post-start:1: asks for tooling.hosty.cmd, tooling.hosty.vars.said.sh",
+      "hosty: asks for tooling.hosty.cmd, tooling.hosty.vars.said.sh",
+    ]);
+    await trust();
+    expect((await start(["hosty"])).refused).toEqual([]);
+  });
+
+  test("the user's environment and secrets inside waiting text never ask again", async () => {
+    await write({
+      ".lando.yml": `name: trust-probe
+${services}tooling:
+  hosty:
+    service: ":host"
+    args:
+      who:
+        default: world
+    cmd: echo {{ env.LANDO_TEST_TRUST }} \${secret:TRUST} {{ args.who }}
+`,
+    });
+    const { trust, start } = machine();
+    await trust();
+    expect((await start(["hosty"])).refused).toEqual([]);
+    process.env.LANDO_TEST_TRUST = "changed";
+    process.env.LANDO_SECRET_TRUST = "changed";
+    expect(await start(["hosty"])).toMatchObject({ host: [expect.stringContaining("changed")], refused: [] });
+  });
+
   const hostStep = (cmd: string) => `events:
   post-start:
     - cmd: ${cmd}

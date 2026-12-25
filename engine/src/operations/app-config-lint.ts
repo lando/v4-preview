@@ -418,9 +418,8 @@ const lintConfig = Effect.fnUntraced(function* (
   }
   const resolution = resolved.resolution;
   // If invocation sites fail to compile, treat every pending site as unresolved so its command is not scanned.
-  const invocationSites = yield* invocationSitesOf(resolution).pipe(
-    Effect.orElseSucceed(() => resolution.pendingSites),
-  );
+  const compiledSites = yield* Effect.option(invocationSitesOf(resolution));
+  const invocationSites = Option.getOrElse(compiledSites, () => resolution.pendingSites);
   const aliasPolicy = yield* effectiveCommandAliasPolicy(resolution.landofile.commandAliases);
   const issues = [
     ...(resolved._tag === "Invalid" ? resolved.issues : []),
@@ -463,7 +462,12 @@ const lintConfig = Effect.fnUntraced(function* (
         ),
     )
     .map((issue) => attributeEffectiveLintIssue(landofile, issue));
-  const hostCode = yield* hostCodeFindings(plannedHostCode(resolution));
+  const hostCode = yield* hostCodeFindings(
+    plannedHostCode(
+      resolution,
+      Option.getOrElse(compiledSites, () => []),
+    ),
+  );
   const earlier = [...result.violations, ...hostCode, ...envFindings, ...evaluated];
   const planningFindings: ConfigLintViolation[] = [];
   let skip: ConfigLintSkip | undefined;

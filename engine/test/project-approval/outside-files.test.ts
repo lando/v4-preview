@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink, unlink, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HostFileScope } from "@lando/data-mover/host-file";
+import { sitesUnder } from "@lando/landofile/compiled-sites";
 import { loadLandofileFile } from "@lando/landofile/service";
 import { HostApprovalRequiredError } from "@lando/sdk/errors";
 import { StateStore } from "@lando/sdk/services";
@@ -11,6 +12,7 @@ import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect, Result } from "effect";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
 import { withHostStepApproval } from "../../src/operations/event-host-admission.ts";
+import { invocationAuthorityForPlan } from "../../src/planner/invocation-authority.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import { projectEventApprovalLayer, requireProjectEvent } from "../../src/project-approval/events.ts";
 import { admitProjectHostCode } from "../../src/project-approval/host-code.ts";
@@ -106,6 +108,11 @@ const approvals = () => {
                 event: "post-start",
                 index,
                 step,
+                sites: sitesUnder(invocationAuthorityForPlan(plan)?.sites ?? [], [
+                  "events",
+                  "post-start",
+                  index,
+                ]),
                 ...(reached === undefined ? {} : { reached }),
               }),
             Effect.service(HostFileScope),

@@ -1,3 +1,4 @@
+import { sitesUnder } from "@lando/landofile/compiled-sites";
 import type { ExpressionContext } from "@lando/sdk/expressions";
 import {
   type AppPlan,
@@ -6,7 +7,7 @@ import {
   formatValidationIssuePath,
 } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
-import { invocationAuthorityForPlan, sitesUnder } from "../planner/invocation-authority.ts";
+import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
 import { serviceNames, unknownServiceError } from "../tooling/service-target.ts";
 import { compileEventStepProgram } from "../tooling/step-compiler.ts";
 import { resolveStepServices } from "../tooling/step-runner.ts";
