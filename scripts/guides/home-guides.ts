@@ -45,6 +45,15 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  */
 export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
+    feature: "app-name",
+    guide: "docs/guides/landofile/app-name-edge-cases.mdx",
+    sources: [
+      "landofile/src/app-name.ts",
+      "engine/src/operations/app-id-collision.ts",
+      "engine/src/operations/renamed-folder-warning.ts",
+    ],
+  },
+  {
     feature: "app-primary-service",
     guide: "docs/guides/landofile/your-landofile.mdx",
     sources: ["engine/src/planner/primary-service.ts"],

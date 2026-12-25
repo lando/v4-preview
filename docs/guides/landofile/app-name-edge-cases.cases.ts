@@ -1,5 +1,5 @@
 import { expect } from "bun:test";
-import { mkdir, rm, symlink } from "node:fs/promises";
+import { mkdir, rename, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { Effect } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
@@ -116,7 +116,7 @@ export const cases: readonly GuideCase[] = [
   },
   {
     id: "taken-name-of-a-deleted-folder",
-    reason: "A name held by a folder that no longer exists is freed by destroying that root.",
+    reason: "A name held by a folder that no longer exists offers three ways out and no suggested name.",
     tags: ["naming"],
     layer: "scenario",
     run: (context) =>
@@ -127,10 +127,99 @@ export const cases: readonly GuideCase[] = [
         yield* Effect.promise(() => rm(first.root, { recursive: true }));
         const refused = yield* second.run(1, "start");
         expect(refused.error).toMatchObject({ _tag: "AppIdCollisionError", ownerRoot: first.root });
-        expect(refused.error.remediation).toContain("That folder no longer exists.");
-        expect(refused.error.remediation).toContain(`lando destroy --root ${first.root} --volumes`);
+        expect(refused.error.suggested).toBeUndefined();
+        expect(refused.error.remediation.split("\n")).toEqual([
+          "That folder no longer exists. If you moved or renamed this app's folder, or its drive is not mounted, put it back to keep its data.",
+          "If this is a different app, give it its own name: add this line to .lando.local.yml, then run `lando start` again.",
+          "name: b-shop",
+          `To delete what the app in that folder left behind, including its data, run \`lando destroy --root ${first.root} --volumes\`. Then run \`lando start\` again.`,
+        ]);
         yield* second.run(0, `destroy --root ${first.root} --volumes --yes`);
         yield* second.run(0, "start");
+      }),
+  },
+  {
+    id: "moved-folder-of-a-named-app-is-refused",
+    reason: "An app with a name: that moves to another folder is refused until the folder is put back.",
+    tags: ["naming"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const app = yield* folderApp(context, "sites/shop", `name: storefront\n${database}`);
+        yield* app.run(0, "start");
+        const moved = join(context.testDir, "sites", "shop-moved");
+        yield* Effect.promise(() => rename(app.root, moved));
+        const refused = yield* context.runCli("lando start --format=json", { cwd: moved });
+        expect(refused.exitCode).toBe(1);
+        const error = JSON.parse(refused.stdout.trim().split("\n").at(-1) ?? "").envelope.error;
+        expect(error).toMatchObject({
+          _tag: "AppIdCollisionError",
+          appId: "storefront",
+          ownerRoot: app.root,
+        });
+        expect(error.suggested).toBeUndefined();
+        expect(error.remediation).toContain("put it back to keep its data");
+        yield* Effect.promise(() => rename(moved, app.root));
+        const started = yield* app.run(0, "start");
+        expect(started.warnings.map(({ code }: { code: string }) => code)).not.toContain(
+          "LANDO_APP_FOLDER_RENAMED",
+        );
+        // Destroyed first, the app moves freely and starts under its name in the new folder.
+        yield* app.run(0, "destroy --yes");
+        yield* Effect.promise(() => rename(app.root, moved));
+        const fresh = yield* context.runCli("lando start --format=json", { cwd: moved });
+        expect(fresh.exitCode, fresh.stdout).toBe(0);
+      }),
+  },
+  {
+    id: "renamed-folder-warns-about-data-left-behind",
+    reason: "An unnamed app whose folder was renamed starts empty and says where the old data is.",
+    tags: ["naming"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const app = yield* folderApp(context, "sites/kept", database);
+        yield* app.run(0, "start");
+        const renamed = join(context.testDir, "sites", "kept-renamed");
+        yield* Effect.promise(() => rename(app.root, renamed));
+        const inRenamed = Effect.fnUntraced(function* (command: string) {
+          const result = yield* context.runCli(`lando ${command} --format=json`, { cwd: renamed });
+          expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+          const last = JSON.parse(result.stdout.trim().split("\n").at(-1) ?? "");
+          return last.envelope ?? last;
+        });
+        const started = yield* inRenamed("start");
+        expect(started.result.app).toBe("kept-renamed");
+        expect(started.warnings).toContainEqual(
+          expect.objectContaining({
+            code: "LANDO_APP_FOLDER_RENAMED",
+            message: expect.stringContaining(app.root),
+            remediation: expect.stringContaining("run `lando destroy`, then rename this folder back"),
+          }),
+        );
+        // Following the advice brings the first app, and its data name, back.
+        yield* inRenamed("destroy --yes");
+        yield* Effect.promise(() => rename(renamed, app.root));
+        const back = yield* app.run(0, "start");
+        expect(back.result.app).toBe("kept");
+        expect(back.warnings.map(({ code }: { code: string }) => code)).not.toContain(
+          "LANDO_APP_FOLDER_RENAMED",
+        );
+        // Moved under another parent with the same folder name, the app still claims "kept": refused.
+        const elsewhere = join(context.testDir, "elsewhere", "kept");
+        yield* Effect.promise(async () => {
+          await mkdir(join(context.testDir, "elsewhere"));
+          await rename(app.root, elsewhere);
+        });
+        const moved = yield* context.runCli("lando start --format=json", { cwd: elsewhere });
+        expect(moved.exitCode).toBe(1);
+        expect(moved.stdout).toContain('"_tag":"AppIdCollisionError"');
+        // Moved and renamed at once, it is a new app, and only the old parent folder is searched.
+        const far = join(context.testDir, "elsewhere", "kept-far");
+        yield* Effect.promise(() => rename(elsewhere, far));
+        const fresh = yield* context.runCli("lando start --format=json", { cwd: far });
+        expect(fresh.exitCode, fresh.stdout).toBe(0);
+        expect(fresh.stdout).not.toContain("LANDO_APP_FOLDER_RENAMED");
       }),
   },
   {
