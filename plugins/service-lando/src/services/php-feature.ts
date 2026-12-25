@@ -199,7 +199,7 @@ export const phpServiceFeature: ServiceFeatureDefinition = {
         ...(protectsUploads ? (["uploadDirs", "allowOverride"] as const) : []),
       ],
       warnings: [
-        ...(via === "cli" ? [] : phpIniWarnings(service.ini, policy)),
+        ...(via === "cli" ? [] : phpIniWarnings(service, policy)),
         ...(protectsUploads ? uploadDirWarnings(service, webroot) : []),
       ],
     };
