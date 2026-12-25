@@ -77,6 +77,7 @@ const databaseApp = (input: {
   readonly onDisk?: string;
   /** The image the running container was created from; null when the runtime does not say. */
   readonly running?: string | null;
+  readonly status?: "running" | "exited";
   /** How many pulls fail before one works. */
   readonly failedPulls?: number;
   /** Lando adds a build step, so the service runs this image, built on top of the one it names. */
@@ -129,7 +130,9 @@ const databaseApp = (input: {
     inspect: (target) =>
       Effect.sync(() => {
         if (target.plan !== undefined) calls.push("inspect");
-        const { imageIdentity, ...runtime } = databaseRuntime(input.applied, target.service);
+        const { imageIdentity, ...observed } = databaseRuntime(input.applied, target.service);
+        const status = calls.includes("apply") ? "running" : (input.status ?? observed.status);
+        const runtime = { ...observed, status };
         return input.running === null
           ? runtime
           : { ...runtime, imageIdentity: input.running ?? imageIdentity };
@@ -302,7 +305,7 @@ describe("an image that does not state its version", () => {
     const result = await Effect.runPromise(start(app));
 
     expect(app.warnings).toEqual([expect.stringContaining("its image does not state a version")]);
-    expect(app.calls).toEqual(["apply"]);
+    expect(app.calls).toEqual(["inspect", "apply"]);
     expect(result.dataVersionChanges).toBeUndefined();
   });
 
@@ -364,6 +367,24 @@ describe("an image that Lando adds build steps to", () => {
     await Effect.runPromise(start(app));
 
     expect(app.warnings).toEqual([expect.stringContaining("its image does not state a version")]);
+  });
+
+  test.each([
+    ["runs that build already", "running", []],
+    ["is stopped on it", "exited", [expect.stringContaining("its image does not state a version")]],
+  ] as const)("a change its record missed, when the container %s", async (_name, status, warnings) => {
+    const ref = "example/db:custom";
+    const app = databaseApp({
+      applied: record(ref, undefined, imageIdOf("55")),
+      ref,
+      image: { id: imageIdOf("77") },
+      built,
+      running: built.imageId,
+      status,
+    });
+    await Effect.runPromise(start(app));
+
+    expect(app.warnings).toEqual([...warnings]);
   });
 
   test("still refuses an unsupported change before it builds or touches anything", async () => {

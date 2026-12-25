@@ -1,5 +1,4 @@
-import { isProviderError } from "@lando/redaction/provider-error";
-import { mapFailures } from "@lando/sdk/command-result";
+import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
 import {
   DataTransferError,
   SqlCommandFailedError,
@@ -299,6 +298,7 @@ export const runPhysicalOperation = <A, E>(
                 return absurd(failure);
             }
           }
+          const advice = causeRemediation(cause);
           return new SqlRecoveryOperationError({
             message:
               input.reason === "manual"
@@ -308,13 +308,14 @@ export const runPhysicalOperation = <A, E>(
             operation: input.reason === "manual" ? "snapshot" : input.reason,
             recoverySnapshotId: recovery.id,
             cause,
-            remediation: isProviderError(cause)
-              ? withRecovery(cause.remediation)
-              : input.reason === "manual"
-                ? `Snapshot ${recovery.id} remains available. Resolve the database restart failure and start the service again.`
-                : input.reason === "restore"
-                  ? "Resolve the failure, then retry."
-                  : `Resolve the failure, then retry or restore recovery snapshot ${recovery.id} if needed.`,
+            remediation:
+              advice !== undefined
+                ? withRecovery(advice)
+                : input.reason === "manual"
+                  ? `Snapshot ${recovery.id} remains available. Resolve the database restart failure and start the service again.`
+                  : input.reason === "restore"
+                    ? "Resolve the failure, then retry."
+                    : `Resolve the failure, then retry or restore recovery snapshot ${recovery.id} if needed.`,
           });
         }),
       );

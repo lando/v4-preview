@@ -3,7 +3,7 @@ import type { DataVersionRead } from "@lando/container-runtime/data-version-reco
 import type { InterruptedPublicationResult } from "@lando/container-runtime/interrupted-publication";
 import type { QuietVolumeRefusal } from "@lando/container-runtime/quiet-volume";
 import { failureOutcomeFromCause, storageWorkRecovery } from "@lando/sdk/command-result";
-import { SecretNotFoundError } from "@lando/sdk/errors";
+import { SecretNotFoundError, StateStoreError } from "@lando/sdk/errors";
 import { AppId, PortablePath, type ServiceDataVersion, ServiceName } from "@lando/sdk/schema";
 import { Cause, Deferred, Effect, Exit, Fiber, Stream } from "effect";
 import { TestClock } from "effect/testing";
@@ -162,6 +162,26 @@ test("an explicitly accepted unverified snapshot leaves the database stopped", a
   expect(result.databaseLeftStopped).toBe(true);
   expect(result.startCommands).toBeUndefined();
   expect(f.harness.lifecycle()).toEqual(["lock", "suspend", "restore"]);
+});
+
+test.each([
+  [
+    "is from a newer Lando",
+    new StateStoreError({
+      reason: "newer-version",
+      operation: "get",
+      path: "/data/database-migration/volume.json",
+      remediation: "Upgrade Lando.",
+    }),
+    "Upgrade Lando.",
+  ],
+  ["cannot be written", new Error("disk full"), "Check permissions and free space in Lando's data directory"],
+])("keeps the data when the record of other data %s", async (_name, cause, advice) => {
+  const f = await fixture({ applied: "8.4", desired: "8.0" });
+  const deps = { ...f.deps, recordRestoredData: () => Effect.fail(cause) };
+  const error = await Effect.runPromise(executeDbCommand(deps, f.options).pipe(Effect.flip));
+  expect(error).toMatchObject({ remediation: expect.stringContaining(advice) });
+  expect(f.harness.restores()).toEqual([]);
 });
 
 test("refuses to replace files if the database starts again during the undo snapshot", async () => {

@@ -76,7 +76,8 @@ const versionSource = Effect.fnUntraced(function* (
 /** `Dec 22, 14:03` in the user's time zone, with the year when it isn't this one. */
 export const restorePointTime = Effect.fnUntraced(function* (createdAt: string) {
   const saved = DateTime.makeUnsafe(createdAt);
-  const thisYear = DateTime.getPartUtc(saved, "year") === DateTime.getPartUtc(yield* DateTime.now, "year");
+  const year = (at: DateTime.DateTime) => DateTime.formatLocal(at, { year: "numeric" });
+  const thisYear = year(saved) === year(yield* DateTime.now);
   return DateTime.formatLocal(saved, {
     locale: "en-US",
     ...(thisYear ? {} : { year: "numeric" }),

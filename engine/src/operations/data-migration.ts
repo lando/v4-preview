@@ -31,6 +31,7 @@ import {
   type VolumeStagingMount,
 } from "@lando/sdk/services";
 import type { TaskTreeController } from "@lando/sdk/task-progress";
+import { storeErrorRemediation } from "@lando/state-store";
 import { recordDatabaseMigration } from "@lando/state-store/database-migration";
 import { Clock, Effect, Option, Predicate, Result } from "effect";
 import { readSettledVersion } from "../lifecycle/interrupted-restores.ts";
@@ -364,7 +365,10 @@ export const migrateDatabase = Effect.fn("AppActivation.migrateDatabase")(functi
       fail(
         "migration-record-failed",
         "Lando could not record that it is about to copy the data.",
-        "Check permissions and free space in Lando's data directory, then retry.",
+        storeErrorRemediation(
+          cause,
+          "Check permissions and free space in Lando's data directory, then retry.",
+        ),
         cause,
       ),
     ),

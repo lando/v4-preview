@@ -1,6 +1,7 @@
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
 import { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
+import { storeErrorRemediation } from "@lando/state-store";
 import { DateTime, Effect, Scope, Stream, absurd, flow } from "effect";
 
 // allow: SIZE_OK — This command dispatcher keeps confirmation, recovery, and result publication in one ordered action state machine; family policy, readiness, seeding, and compatibility are separate modules.
@@ -586,8 +587,10 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
                         message: `Lando did not restore ${target.name}.`,
                         service: target.name,
                         reason: "Lando could not record that the next start must check the data's version.",
-                        remediation:
+                        remediation: storeErrorRemediation(
+                          cause,
                           "Check permissions and free space in Lando's data directory, then retry.",
+                        ),
                         cause,
                       }),
                   ),

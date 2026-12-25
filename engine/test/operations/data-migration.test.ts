@@ -576,16 +576,24 @@ describe("a move that fails before the data is replaced", () => {
     expect(machine.world.container).toMatchObject(running(OLD));
   });
 
-  test("a move that cannot be recorded does not begin", async () => {
+  test.each([
+    ["cannot be read", "not a record", "Check permissions and free space in Lando's data directory"],
+    [
+      "is from a newer Lando",
+      JSON.stringify({ version: 99, data: [] }),
+      "run the build that wrote it, or a newer Lando",
+    ],
+  ])("a move whose record %s does not begin", async (_name, bytes, advice) => {
     const machine = makeMachine();
     await Effect.runPromise(machine.killDuringDump);
     const record = [...machine.stateStore.snapshot().keys()].find((path) =>
       path.includes("database-migration"),
     );
     if (record === undefined) throw new Error("fixture requires the record");
-    await Effect.runPromise(machine.stateStore.writeRaw(AbsolutePath.make(record), "not a record"));
+    await Effect.runPromise(machine.stateStore.writeRaw(AbsolutePath.make(record), bytes));
     const { error } = await fail(machine.command({ to: NEW }));
     expect(error).toMatchObject({ reason: "migration-record-failed", dataState: "unchanged" });
+    expect(text(error)).toContain(advice);
     expect(machine.world.actions).not.toContain("dump");
     expect(machine.world.container).toMatchObject(running(OLD));
   });

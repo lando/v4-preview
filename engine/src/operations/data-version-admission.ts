@@ -18,7 +18,12 @@ import {
   planAppIdentity,
   planDataId,
 } from "@lando/sdk/schema";
-import { type ProviderError, StateStore, type StateStoreShape } from "@lando/sdk/services";
+import {
+  type ProviderError,
+  type ServiceRuntimeInfo,
+  StateStore,
+  type StateStoreShape,
+} from "@lando/sdk/services";
 import { databaseMigrationUnsettled } from "@lando/state-store/database-migration";
 import { readVolumePublication } from "@lando/state-store/volume-publication";
 import { Effect } from "effect";
@@ -86,8 +91,16 @@ const imageChangeUnknown = (
   ((applied.artifact?.kind === "ref" && applied.artifact.origin === "build") ||
     sameImageName(applied, desired));
 
-/** Whether the container shows the image change that its record left open. */
-const ranAnotherImage = (
+const belongsToService = (plan: AppPlanBase, service: ServiceName, runtime: ServiceRuntimeInfo): boolean =>
+  runtime.app === plan.id &&
+  (runtime.appRoot === planAppIdentity(plan).appRoot ||
+    (runtime.status === "absent" && runtime.appRoot === undefined)) &&
+  runtime.providerId === plan.provider &&
+  runtime.service === service &&
+  (runtime.status !== "running" || runtime.labels === undefined || ownsServiceContainer(plan, runtime));
+
+/** What the app's own container runs: the planned image, another one, or nothing Lando could tell. */
+const containerImageOf = (
   provider: PreparedRuntimeProvider,
   plan: AppPlanBase,
   service: ServiceName,
@@ -95,11 +108,12 @@ const ranAnotherImage = (
 ) =>
   provider.inspect({ app: plan.id, service, plan }).pipe(
     Effect.timeout("2 seconds"),
-    Effect.map(
-      ({ imageIdentity }) =>
-        imageIdentity !== undefined && imageId !== undefined && !sameImageId(imageIdentity, imageId),
-    ),
-    Effect.orElseSucceed(() => false),
+    Effect.map((runtime) => {
+      if (runtime.imageIdentity === undefined || imageId === undefined) return "unknown";
+      if (!sameImageId(runtime.imageIdentity, imageId)) return "another";
+      return runtime.status === "running" && belongsToService(plan, service, runtime) ? "running" : "unknown";
+    }),
+    Effect.orElseSucceed(() => "unknown" as const),
   );
 
 const observeContainer = Effect.fnUntraced(
@@ -120,22 +134,13 @@ const observeContainer = Effect.fnUntraced(
     const runtime = yield* provider
       .inspect(target)
       .pipe(mapFailures(() => unverified("the applied database container could not be observed")));
-    const root = planAppIdentity(appliedPlan).appRoot;
-    const absent = runtime.status === "absent";
-    if (
-      runtime.app !== target.app ||
-      (runtime.appRoot !== root && !(absent && runtime.appRoot === undefined)) ||
-      runtime.providerId !== appliedPlan.provider ||
-      runtime.service !== service.name ||
-      (runtime.status === "running" &&
-        runtime.labels !== undefined &&
-        !ownsServiceContainer(appliedPlan, runtime))
-    )
+    if (!belongsToService(appliedPlan, service.name, runtime))
       return unverified(
         "the applied database container could not be confirmed as the one that belongs to this app",
       );
     input.onImage(runtime.imageIdentity);
-    if (absent) return { kind: "offline", container: "absent" } satisfies ContainerObservation;
+    if (runtime.status === "absent")
+      return { kind: "offline", container: "absent" } satisfies ContainerObservation;
     if (isIdleRunStatus(runtime.status))
       return { kind: "offline", container: "stopped" } satisfies ContainerObservation;
     // Half-replaced data has no version to judge. Admission stops this container to finish the
@@ -185,7 +190,7 @@ const observeContainer = Effect.fnUntraced(
       volume.ref.app !== planDataId(appliedPlan) ||
       volume.ref.store !== mount.store ||
       volume.identity?.nativeName !== mount.store ||
-      volume.identity.ownerRoot !== root
+      volume.identity.ownerRoot !== planAppIdentity(appliedPlan).appRoot
     )
       return unverified("the mounted volume could not be confirmed as this app's database volume");
 
@@ -340,12 +345,9 @@ export const assessDataVersions = Effect.fn("AppActivation.assessDataVersions")(
     let unverifiedReason: string | undefined;
     for (const { appliedPlan, applied, previousMount, appliedSeries, unknownChange } of changed) {
       if (series.image === undefined) {
-        if (
-          unsettled ||
-          !unknownChange ||
-          (yield* ranAnotherImage(yield* provider, appliedPlan, service.name, series))
-        )
-          unverifiedReason ??= UNSTATED_IMAGE_VERSION;
+        const ran = yield* containerImageOf(yield* provider, appliedPlan, service.name, series);
+        const mayDiffer = unsettled || !unknownChange || ran === "another";
+        if (mayDiffer && ran !== "running") unverifiedReason ??= UNSTATED_IMAGE_VERSION;
         continue;
       }
       const runtime = yield* provider;
