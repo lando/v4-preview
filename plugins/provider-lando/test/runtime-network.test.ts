@@ -213,9 +213,12 @@ describe("the managed Linux service", () => {
 
   const MIRRORS = { registryMirrors: { "docker.io": ["mirror.gcr.io"] } };
   test.each<readonly [string, NetworkSettings]>([
-    ["with other settings", { proxy: PROXY, ca: { trustHost: false, certificates: certificates(CORP_PEM) } }],
-    ["with no settings", {}],
-  ])("a process %s leaves a service launched after it read its config alone", (_name, stale) =>
+    [
+      "that has other settings",
+      { proxy: PROXY, ca: { trustHost: false, certificates: certificates(CORP_PEM) } },
+    ],
+    ["that has no settings", {}],
+  ])("a process %s with older config leaves the running service alone", (_name, stale) =>
     withRoot(async (root) => {
       const { paths, launches, ensure } = makeRuntime(root);
       const registries = join(paths.configDir, "registries.conf");
@@ -241,12 +244,20 @@ describe("the managed Linux service", () => {
       expect(launches).toHaveLength(1);
     }));
 
+  test("the newest config wins, even when a process with older config launched the service last", () =>
+    withRoot(async (root) => {
+      const { launches, ensure } = makeRuntime(root);
+      await ensure({}, { configReadAt: 1 });
+      await ensure({ proxy: PROXY }, { configReadAt: 2 });
+      expect(launches).toHaveLength(2);
+    }));
+
   test("a launch record without a time counts as older than any config", () =>
     withRoot(async (root) => {
       const { paths, launches, ensure } = makeRuntime(root);
       await ensure();
       const file = `${paths.pidPath}.launch.json`;
-      const { launchedAt: _launchedAt, ...record } = JSON.parse(await readFile(file, "utf8"));
+      const { configReadAt: _configReadAt, ...record } = JSON.parse(await readFile(file, "utf8"));
       await writeFile(file, JSON.stringify(record));
       await ensure({}, { configReadAt: 0 });
       expect(launches).toHaveLength(1);

@@ -24,7 +24,7 @@ export interface LinuxRuntimeHealthDeps {
   readonly serviceHealthchecks?: boolean;
   /** The configured network settings the running service must have been launched with. */
   readonly network?: ManagedPodmanNetwork;
-  /** When this process read its config; it keeps network settings launched after that. */
+  /** When this process read its config; it keeps network settings that come from a later read. */
   readonly configReadAt?: number;
   readonly generationStore?: RuntimeGenerationStore;
   readonly bootIdReader?: () => Effect.Effect<string, unknown>;

@@ -11,7 +11,7 @@ import { type RetryPolicy, runProbe } from "@lando/sdk/probe";
 import { type HostPlatform, hostPlatformFamily } from "@lando/sdk/schema";
 import { storeErrorRemediation } from "@lando/state-store";
 import { writeFileAtomic } from "@lando/state-store/atomic";
-import { Clock, Duration, Effect, Exit } from "effect";
+import { Duration, Effect, Exit } from "effect";
 import { type EnsureManagedCatatonitOptions, ensureManagedCatatonit } from "./catatonit-provision.ts";
 import { needsDelegatedRelaunch, verifyServicePlacement } from "./delegated-launch.ts";
 import { type DelegatedScopeHost, delegatedLaunchEligibility } from "./delegated-scope.ts";
@@ -219,8 +219,6 @@ const launchRuntime = Effect.fn("ProviderLando.launchRuntime")(function* (
     mirrors === undefined ? undefined : registryMirrorsToml(mirrors),
   );
   yield* deps.admit ?? Effect.void;
-  // Taken before the launch: config read from here on is at least as new as what it applies.
-  const launchedAt = yield* Clock.currentTimeMillis;
   const pid = yield* deps.serviceRunner.launch(spec, scope, resolution).pipe(
     Effect.catch((launchError: RuntimeLaunchError) => {
       const launchCause = launchError.cause;
@@ -242,7 +240,7 @@ const launchRuntime = Effect.fn("ProviderLando.launchRuntime")(function* (
       pid,
       spec,
       deps.runtimeBundleVersion ?? deps.installedRuntimeVersion,
-      launchedAt,
+      deps.configReadAt,
     ).pipe(Effect.andThen(writePidFile(deps.pidPath, pid)));
   yield* recordLaunch.pipe(
     Effect.onExit((exit) => (Exit.isFailure(exit) ? deps.serviceRunner.terminate(pid) : Effect.void)),

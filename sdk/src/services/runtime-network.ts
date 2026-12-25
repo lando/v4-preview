@@ -6,8 +6,8 @@ import type { RegistryMirrors } from "../schema/registry-mirrors.ts";
 /** Network settings from Lando's own config that a Lando-managed runtime pulls images with. */
 export interface RuntimeNetworkSettingsShape {
   /**
-   * When this process read its config, in epoch milliseconds. A runtime keeps settings that were
-   * applied after this, because they may come from newer config.
+   * When this process read its config, in epoch milliseconds. A runtime keeps settings that come from
+   * a later read, because a long-running process can hold older config.
    */
   readonly configReadAt: number;
   /** Absent when Lando config sets no proxy; the runtime then keeps the one it inherits. */

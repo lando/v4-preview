@@ -162,7 +162,7 @@ describe("bringing the machine in line with Lando config", () => {
     expect(machine.spawned[2]?.stdin).toBe(guestNetworkScript({}, { wsl: false }));
   });
 
-  test("a process never replaces what was applied after it read its config", async () => {
+  test("a process never replaces settings that come from newer config", async () => {
     await using machine = await makeMachine({});
     const readBefore = Date.now() - 1;
     await machine.ensure({ proxy: PROXY });

@@ -11,7 +11,7 @@ import { type HostPlatform, hostPlatformFamily } from "@lando/sdk/schema";
 import type { ProcessRunner } from "@lando/sdk/services";
 import { defineTransitions, illegalTransitionMessage } from "@lando/sdk/transitions";
 import { storeErrorRemediation } from "@lando/state-store";
-import { Clock, type Context, Effect, Option, Schema } from "effect";
+import { type Context, Effect, Option, Schema } from "effect";
 import {
   type LoadedRuntimeNetwork,
   type RuntimeNetwork,
@@ -127,8 +127,8 @@ export const MachineNetworkRecord = Schema.Union([
   Schema.Struct({
     createdAt: Schema.NonEmptyString,
     phase: Schema.Literal("applied"),
-    /** Epoch milliseconds. A process whose config is older leaves these settings alone. */
-    appliedAt: Schema.Number,
+    /** When the process that applied them read its config; one with older config leaves them alone. */
+    configReadAt: Schema.Number,
     /** Absent once the settings were removed. */
     digest: Schema.optionalKey(Schema.NonEmptyString),
   }),
@@ -285,7 +285,7 @@ export const makeMachineNetworkSync = (input: {
         ? digest === undefined
         : record.phase === "applied" &&
           (record.digest === digest ||
-            (configured !== undefined && record.appliedAt > configured.settings.configReadAt)),
+            (configured !== undefined && record.configReadAt > configured.settings.configReadAt)),
     );
     if (yield* upToDate) return;
 
@@ -294,14 +294,12 @@ export const makeMachineNetworkSync = (input: {
         if (yield* upToDate) return;
         // The name could belong to a machine someone made after removing Lando's.
         if ((yield* machine.createdAt) !== createdAt) return;
-        // Taken before the change: config read from here on is at least as new as what it applies.
-        const appliedAt = yield* Clock.currentTimeMillis;
         yield* change("begin", { createdAt, phase: "applying" });
         yield* runInGuest(network);
         yield* change("settle", {
           createdAt,
           phase: "applied",
-          appliedAt,
+          configReadAt: configured?.settings.configReadAt ?? 0,
           ...(digest === undefined ? {} : { digest }),
         });
       }),

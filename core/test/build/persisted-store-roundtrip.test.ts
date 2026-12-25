@@ -45,7 +45,7 @@ const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
   "machine-network": {
     createdAt: ISO_TIMESTAMP,
     phase: "applied",
-    appliedAt: 1_781_395_200_000,
+    configReadAt: 1_781_395_200_000,
     digest: SHA256_HEX,
   },
   "sqlite-snapshot-sidecar": {
