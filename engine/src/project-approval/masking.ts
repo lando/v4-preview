@@ -23,7 +23,7 @@ export type ReportApprovals = (items: PendingItems) => HostApprovalRequiredError
 
 const reportMask = Effect.gen(function* () {
   const redaction = yield* Effect.serviceOption(RedactionService);
-  const options = { sourceEnv: yield* HostEnvironment };
+  const options = { hostEnv: yield* HostEnvironment };
   return reportApprovalMask(
     Option.isSome(redaction)
       ? yield* redaction.value.forProfile("secrets", options)
@@ -49,8 +49,8 @@ export const itemsForReport = (items: readonly PendingApproval[]) =>
  * secret, because it could be the part that matters. Only secret values of the user's environment are.
  */
 export const itemsForDecision = (items: PendingItems) =>
-  Effect.map(HostEnvironment, (sourceEnv): HostApprovalRequiredError["items"] => {
-    const values = createPayloadValues([], { sourceEnv });
+  Effect.map(HostEnvironment, (hostEnv): HostApprovalRequiredError["items"] => {
+    const values = createPayloadValues([], { hostEnv });
     const text = (value: string) => redactKnownValues(values, value);
     const mask: ApprovalMask = { text, assigned: (_name, value) => text(value), line: (line) => line };
     const seen = new Set<string>();

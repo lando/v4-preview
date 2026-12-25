@@ -1,0 +1,30 @@
+# lando-lint: expect-invalid app:config:lint landofile.event@events.post-start.0.flags.nope landofile.event@events.post-start.0.args.key landofile.event@events.post-start.1.flags.timestamps landofile.event@events.post-start.2.raw landofile.event@events.post-start.3.flags.level landofile.event@events.post-start.4.flags.folow
+name: config-lint-command-input
+services:
+  db:
+    type: "postgres:17"
+tooling:
+  report:
+    service: db
+    flags:
+      level:
+        choices: [short, full]
+    cmd: echo report
+events:
+  post-start:
+    - lando: app:config:unset
+      flags:
+        nope: true
+    - lando: app:logs
+      flags:
+        timestamps: "yes"
+    - lando: app:info
+      raw: [extra]
+    - lando: app:report
+      flags:
+        level: verbose
+    - lando: app:logs
+      for: [db]
+      flags:
+        service: "{{ item }}"
+        folow: true

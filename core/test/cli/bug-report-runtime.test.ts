@@ -31,7 +31,7 @@ test("approval refusals retain location lists in plain and JSON diagnostics", ()
       remediation: "Run lando app:trust after review.",
     }),
     context: { commandId: "app:sample" },
-    sourceEnv: {},
+    hostEnv: {},
   });
   expect(renderPlainBugReport(report)).toContain(
     [
@@ -59,7 +59,7 @@ test("a terminal leaves out the items somebody just said no to, and JSON keeps t
       additionalErrors: [{ role: "cleanup", error }],
       context: { commandId: "app:start" },
       rendererMode,
-      sourceEnv: {},
+      hostEnv: {},
     });
   expect(report("plain")).toContain("Run echo one");
   rememberDeclined(error.items);
@@ -81,7 +81,7 @@ test("an unreachable runtime renders runtime guidance once without a bug-report 
     }),
   });
 
-  const report = buildBugReport({ error, context: { commandId: "db:import" }, sourceEnv: {} });
+  const report = buildBugReport({ error, context: { commandId: "db:import" }, hostEnv: {} });
   const lines = renderPlainBugReport(report).split("\n");
   const remediation = lines.filter((line) => line.startsWith("  ↳ "));
 
@@ -121,7 +121,7 @@ test("only human reports prefer the scoped socket check, including additional fa
     error: socketError,
     additionalErrors: [{ role: "cleanup" as const, error: socketError }],
     context,
-    sourceEnv: {},
+    hostEnv: {},
   };
   const report = buildBugReport(input);
   const lines = advice(renderPlainBugReport(report));
@@ -146,7 +146,7 @@ test("only human reports prefer the scoped socket check, including additional fa
 });
 
 const expectHumanAdvice = (error: unknown, expected: string[]) => {
-  const input = { error, context, additionalErrors: [], sourceEnv: {} };
+  const input = { error, context, additionalErrors: [], hostEnv: {} };
   expect(advice(renderPlainBugReport(buildBugReport(input)))).toEqual(expected);
   expect(advice(formatBugReport({ ...input, rendererMode: "plain" }))).toEqual(expected);
 };
@@ -255,7 +255,7 @@ test.each(["readiness", "healthcheck"] as const)(
       message: `Provider "docker" does not support ${probeRole} target "host" for service "web".`,
       remediation: "Use target: service.",
     });
-    const report = buildBugReport({ error, context, sourceEnv: {} });
+    const report = buildBugReport({ error, context, hostEnv: {} });
     expect(renderPlainBugReport(report)).toContain(`probeRole: ${probeRole}`);
     expect(JSON.parse(renderJsonBugReport(report))).toMatchObject({
       code: "HealthcheckTargetUnsupportedError",
@@ -309,7 +309,7 @@ test("names the file outside the project that a refused event step leads to", ()
       remediation: "Run `lando app:trust`.",
     }),
     context: { commandId: "app:start" },
-    sourceEnv: {},
+    hostEnv: {},
   });
   expect(renderPlainBugReport(report)).toContain(
     "    dumps/shop.sql leads to /elsewhere/shop.sql, outside the project\n    from .lando.yml, events.post-start[0]",
@@ -337,7 +337,7 @@ test("a refusal wraps in a terminal with its indentation kept, and stays whole i
       additionalErrors: [],
       context: { commandId: "app:go" },
       rendererMode: "plain",
-      sourceEnv: {},
+      hostEnv: {},
       io: { isTTY, terminalColumns: 50 },
     }).split("\n");
   expect(report(false)).toContain(`  ${line}`);

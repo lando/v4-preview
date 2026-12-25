@@ -212,7 +212,7 @@ const run = (engine: "docker" | "libpod", servicePlan: ServicePlan, fake: FakeOp
       ref: artifactName,
       onOutput: (text) => Effect.sync(() => void outputs.push(text)),
     },
-    { providerId, engine, api, sourceEnv: {} },
+    { providerId, engine, api, hostEnv: {} },
   );
   return { build, outputs, ...state };
 };

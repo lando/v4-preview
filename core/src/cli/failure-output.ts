@@ -29,6 +29,7 @@ import {
   preCommandOutputMode,
   resolveLogLevel,
 } from "./invocation-selections";
+import { pluginFlagDefinitions } from "./plugin-flag-definitions";
 
 export { type FailureMode, preCommandOutputMode } from "./invocation-selections";
 
@@ -54,7 +55,7 @@ const staticCommandMetadata = (id: string) => {
   const bundled =
     BUNDLED_COMMAND_DESCRIPTORS.find((row) => row.id === id) ??
     BUNDLED_COMMAND_DESCRIPTORS.find((row) => commandDescriptorAliases(row).includes(id));
-  return bundled === undefined ? undefined : { spec: bundled, flags: bundled.flags };
+  return bundled === undefined ? undefined : { spec: bundled, flags: pluginFlagDefinitions(bundled) };
 };
 
 const commandTailSplit = (
@@ -107,7 +108,7 @@ const selectedPluginCommandMetadata = async (token: string, { env, coldConfig, c
   const inputs = await command?.inputs();
   return command === undefined || inputs === undefined
     ? undefined
-    : { spec: { ...inputs, id: command.id }, flags: inputs.flags };
+    : { spec: { ...inputs, id: command.id }, flags: pluginFlagDefinitions(inputs) };
 };
 
 /**
