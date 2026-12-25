@@ -184,7 +184,7 @@ export const sshAgentPostureCheck = Effect.fnUntraced(function* (
         fixContext.fixExitCode = recovered ? "0" : "1";
         if (!recovered) {
           const { redact } = yield* resolveSecretsRedactor({
-            sourceEnv: input.env ?? (yield* CliInvocation).env,
+            hostEnv: input.env ?? (yield* CliInvocation).env,
           });
           fixContext.fixError = redact(
             Result.isFailure(setup)

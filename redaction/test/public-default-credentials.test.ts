@@ -55,7 +55,7 @@ test("explicit registration still masks a public credential value", async () => 
   const service = makeRedactionService();
   const redactor = await Effect.runPromise(
     service.forProfile("secrets", {
-      sourceEnv: { MYSQL_USER: "magento", MYSQL_PASSWORD: "magento" },
+      hostEnv: { MYSQL_USER: "magento", MYSQL_PASSWORD: "magento" },
     }),
   );
   await Effect.runPromise(service.registerValues(["magento"]));
@@ -64,7 +64,7 @@ test("explicit registration still masks a public credential value", async () => 
 
 test("excludes only exact published defaults when collecting secret environment values", () => {
   // Given
-  const sourceEnv = {
+  const hostEnv = {
     DB_PASSWORD: "lando",
     MINIO_SECRET: "landolando",
     MSSQL_SA_PASSWORD: "Landolando1",
@@ -75,14 +75,14 @@ test("excludes only exact published defaults when collecting secret environment 
     CUSTOM_PASSWORD: "private-password",
   };
   // When
-  const values = collectSecretEnvValues(sourceEnv);
+  const values = collectSecretEnvValues(hostEnv);
   // Then
   expect(values).toEqual(["LANDO", " lando ", "lando-custom", "mylando", "private-password"]);
 });
 
 test("keeps ordinary Lando output visible when source environment uses published defaults", () => {
   // Given
-  const redactor = createStandaloneRedactor("secrets", { sourceEnv: { DB_PASSWORD: "lando" } });
+  const redactor = createStandaloneRedactor("secrets", { hostEnv: { DB_PASSWORD: "lando" } });
   const output =
     "hello lando world; provider-lando failed; Run `lando doctor`; /home/aaron/.cache/lando/logs";
   // When
@@ -125,7 +125,7 @@ test("masks explicitly resolved published defaults", async () => {
 
 test("shows an authored published default while other pattern classes still mask", () => {
   // Given
-  const redactor = createStandaloneRedactor("secrets", { sourceEnv: { DB_PASSWORD: "lando" } });
+  const redactor = createStandaloneRedactor("secrets", { hostEnv: { DB_PASSWORD: "lando" } });
   // When
   const output = redactor.redactValue({ password: "lando", output: "password=lando http://user:lando@host" });
   // Then

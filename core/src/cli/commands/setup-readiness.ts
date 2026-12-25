@@ -61,10 +61,10 @@ export const writeSetupReadiness = Effect.fnUntraced(function* (
   if (userDataRoot === undefined) return;
   const { status, steps, runtimeService } = snapshot;
   const service = yield* Effect.serviceOption(RedactionService);
-  const sourceEnv = (yield* CliInvocation).env;
+  const hostEnv = (yield* CliInvocation).env;
   const redactor = Option.isSome(service)
-    ? yield* service.value.forProfile("secrets", { sourceEnv })
-    : createStandaloneRedactor("secrets", { sourceEnv });
+    ? yield* service.value.forProfile("secrets", { hostEnv })
+    : createStandaloneRedactor("secrets", { hostEnv });
   const existing = yield* readSetupReadinessRaw(userDataRoot);
   const runtimeServiceBlock =
     runtimeService === undefined
@@ -99,10 +99,10 @@ export const readSetupReadiness = (
       Effect.gen(function* () {
         if (summary === undefined) return undefined;
         const service = yield* Effect.serviceOption(RedactionService);
-        const sourceEnv = (yield* CliInvocation).env;
+        const hostEnv = (yield* CliInvocation).env;
         const redactor = Option.isSome(service)
-          ? yield* service.value.forProfile("secrets", { sourceEnv })
-          : createStandaloneRedactor("secrets", { sourceEnv });
+          ? yield* service.value.forProfile("secrets", { hostEnv })
+          : createStandaloneRedactor("secrets", { hostEnv });
         return redactSetupReadinessSummary(summary, redactor);
       }),
     ),

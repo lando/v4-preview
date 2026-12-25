@@ -37,7 +37,7 @@ export interface ContainerBuildOptions {
   readonly engine?: EngineDialect;
   readonly api: ContainerBuildHttpApi;
   /** Explicit host env snapshot for heuristic secret collection. Never process.env. */
-  readonly sourceEnv: Readonly<Record<string, string | undefined>>;
+  readonly hostEnv: Readonly<Record<string, string | undefined>>;
   /** Whether this engine's build API reads secrets; an engine that ignores them would leave the files in the context. */
   readonly buildSecrets?: boolean;
 }
@@ -75,13 +75,13 @@ const redactBuildQuery = (value: string): string =>
 /** Build once per request; never construct a redactor per log/error line. */
 const buildSecretsRedactor = Effect.fnUntraced(function* (
   input: Pick<BuildRequestInput, "secretValues" | "wholeTokenValues" | "proxyUrls">,
-  sourceEnv: Readonly<Record<string, string | undefined>>,
+  hostEnv: Readonly<Record<string, string | undefined>>,
 ) {
   const redactionOptions = {
-    sourceEnv,
+    hostEnv,
     authoritativeTokens: input.secretValues.flatMap((secret) => [secret, encodeURIComponent(secret)]),
     wholeTokenValues: input.wholeTokenValues ?? [],
-    proxyUrls: [...collectProxyUrls(sourceEnv), ...(input.proxyUrls ?? [])],
+    proxyUrls: [...collectProxyUrls(hostEnv), ...(input.proxyUrls ?? [])],
   };
   const service = yield* Effect.serviceOption(RedactionService);
   return Option.isSome(service)
@@ -289,7 +289,7 @@ export const requestContainerBuild = (
   input: BuildRequestInput,
 ): Effect.Effect<{ readonly id?: string; readonly digest?: string }, BuildRequestError> =>
   Effect.gen(function* () {
-    const redactor = yield* buildSecretsRedactor(input, input.options.sourceEnv);
+    const redactor = yield* buildSecretsRedactor(input, input.options.hostEnv);
     const state: BuildFrameState = {
       error: undefined,
       id: undefined,

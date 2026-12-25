@@ -89,7 +89,7 @@ export const runStorageLifecycle = async (
   await Effect.runPromise(
     requestContainerBuild({
       request: api.request,
-      options: { providerId: ctx.providerId, api, sourceEnv: {} },
+      options: { providerId: ctx.providerId, api, hostEnv: {} },
       tag: image,
       path: `/build?t=${encodeURIComponent(image)}&dockerfile=Dockerfile&rm=true&forcerm=true`,
       stdin: tarStream([

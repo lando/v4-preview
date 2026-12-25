@@ -272,7 +272,7 @@ Lando redacts build output before it saves it. The live lines and the error go t
 Lando masks:
 
 - values resolved from a [secret store](../config/secret-stores.mdx)
-- values of environment variables with secret-looking names
+- values of environment variables with secret-looking names. For a variable that exists only in your host shell, the value must also [look like a credential](../config/secret-stores.mdx#what-gets-masked-and-where)
 - the username and password inside proxy URLs: `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, and `FTP_PROXY` in service environment and build args, and your host's own proxy variables
 - values of build args with secret-looking names, such as `NPM_TOKEN`
 - the text of [build secrets](../config/build-secrets.mdx) and of the service's secret files

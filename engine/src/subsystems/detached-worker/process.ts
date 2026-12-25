@@ -141,8 +141,8 @@ export const spawnDetachedWorker = async <Ready, Encoded>(
   spec: DetachedWorkerSpawnSpec,
   options: DetachedWorkerOptions<Ready, Encoded>,
 ): Promise<DetachedWorkerProcess<Ready>> => {
-  const sourceEnv = { ...(spec.env ?? process.env) };
-  const redactor = spec.redactor ?? createStandaloneRedactor("secrets", { sourceEnv });
+  const hostEnv = { ...(spec.env ?? process.env) };
+  const redactor = spec.redactor ?? createStandaloneRedactor("secrets", { hostEnv });
   // File-backed stderr: detached workers outlive the parent, so a pipe SIGPIPEs
   // after start. Keep writing to logsDir for the worker lifetime.
   const logsDir = spec.logsDir || join(tmpdir(), `lando-${options.logLabel}-worker-logs`);
@@ -155,7 +155,7 @@ export const spawnDetachedWorker = async <Ready, Encoded>(
         stdout: "pipe",
         stderr: stderrFd,
         detached: true,
-        env: sourceEnv,
+        env: hostEnv,
       });
     } finally {
       closeSync(stderrFd);

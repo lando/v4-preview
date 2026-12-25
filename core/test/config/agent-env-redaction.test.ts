@@ -15,9 +15,9 @@ const emptySecretStore = Layer.succeed(
   }),
 );
 
-const redactorForForwardedEnv = (sourceEnv: Record<string, string>) =>
+const redactorForForwardedEnv = (hostEnv: Record<string, string>) =>
   Effect.runPromise(
-    Effect.flatMap(RedactionService, (service) => service.forProfile("secrets", { sourceEnv })).pipe(
+    Effect.flatMap(RedactionService, (service) => service.forProfile("secrets", { hostEnv })).pipe(
       Effect.provide(RedactionService.layer),
       Effect.provide(emptySecretStore),
     ),
