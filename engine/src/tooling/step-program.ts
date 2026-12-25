@@ -11,6 +11,8 @@ interface ToolingStepLeafBase {
   readonly silent: boolean;
   readonly ignoreError: boolean;
   readonly invocationSites?: InvocationProgram;
+  /** The step's `for` reads the event, so its `item` and `key` are event data. */
+  readonly loopReadsEvent?: true;
 }
 
 export interface ToolingCmdStepLeaf extends ToolingStepLeafBase {

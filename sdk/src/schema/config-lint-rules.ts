@@ -441,6 +441,11 @@ export const CONFIG_LINT_RULES = {
           "A `lando` step names a command that exists but that Lando refuses here: one no event step can run, such as `db:creds:apply`, or one that would start the event it runs in again, such as `app:start` or `app:restart` in `post-start`.",
       },
       {
+        id: "host-choice",
+        summary:
+          'A step that runs on your computer uses `event.*` where only text belongs, and so could run something you never approved. It may use `event.*` in `if`, in `for`, and in `env` variables whose names start with `LANDO_EVENT_`, and `event.plan` only in `if`. The same goes for every part of a task the step runs, if any part of it runs on your computer, for a `task` or `lando` name that the `for` items don\'t settle, and for a `for` item that is `":host"`. Lando does not start or trust the app until you fix it.',
+      },
+      {
         id: "container-step-unavailable",
         summary:
           'A `pre-start`, `post-stop`, or `post-destroy` step runs in a service container, but Lando runs those events while the service is not running and event steps never start a service. In `pre-start` or `post-stop`, set `ephemeral: true` to run it in a one-off container of the service. Otherwise move the command to `services.<name>.build.app`, `post-start`, `pre-stop`, or `pre-destroy`, or set `service: ":host"`.',

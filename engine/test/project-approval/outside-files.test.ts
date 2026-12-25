@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink, unlink, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HostFileScope } from "@lando/data-mover/host-file";
+import { sitesUnder } from "@lando/landofile/compiled-sites";
 import { loadLandofileFile } from "@lando/landofile/service";
 import { HostApprovalRequiredError } from "@lando/sdk/errors";
 import { StateStore } from "@lando/sdk/services";
@@ -11,10 +12,12 @@ import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect, Result } from "effect";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
 import { withHostStepApproval } from "../../src/operations/event-host-admission.ts";
+import { invocationAuthorityForPlan } from "../../src/planner/invocation-authority.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import { projectEventApprovalLayer, requireProjectEvent } from "../../src/project-approval/events.ts";
 import { admitProjectHostCode } from "../../src/project-approval/host-code.ts";
 import { HostApprovals } from "../../src/project-approval/store.ts";
+import type { ResolvedToolingCommandStepLeaf } from "../../src/tooling/step-runner.ts";
 import { planApp } from "../plan-app.ts";
 
 let temp = "";
@@ -45,8 +48,71 @@ tooling:
 const importStep = (file: string, command = "db:import") =>
   `    - lando: ${command}\n      args:\n        file: ${JSON.stringify(file)}\n`;
 
+/** The input of a looped step, as its first item fills it in. */
+const withFirstItem = <V>(step: object, input: Readonly<Record<string, V>>) =>
+  Object.fromEntries(
+    Object.entries(input).map(([name, value]) => [
+      name,
+      typeof value === "string" && "for" in step && Array.isArray(step.for)
+        ? value.replace("{{ item }}", String(step.for[0]))
+        : value,
+    ]),
+  );
+
 const approvals = () => {
   const store = makeTestStateStore().service;
+  const startWith = <A>(run: (leaf: ResolvedToolingCommandStepLeaf) => Effect.Effect<A>) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const loaded = yield* loadLandofileFile(landofile);
+        const plan = yield* planApp(
+          {
+            purpose: "create",
+            landofile: loaded,
+            providerCapabilities: TestRuntimeProvider.capabilities,
+          },
+          PluginRegistryLayer.layer,
+        );
+        const authorize = yield* requireProjectEvent;
+        const step = plan.events?.["post-start"]?.[0]?.step;
+        if (authorize === undefined || step === undefined || typeof step === "string" || !("lando" in step))
+          return yield* Effect.die("missing event step");
+        return yield* withHostStepApproval(
+          plan,
+          "post-start",
+          {
+            authoredIndex: 0,
+            source: "project",
+            silent: false,
+            ignoreError: false,
+            kind: "command",
+            command: String(withFirstItem(step, { lando: step.lando }).lando),
+            flags: "flags" in step ? withFirstItem(step, step.flags ?? {}) : {},
+            args: "args" in step ? (step.args ?? {}) : {},
+            raw: [],
+          },
+          (index, reached) =>
+            authorize({
+              appRoot: project,
+              file: landofile,
+              event: "post-start",
+              index,
+              step,
+              sites: sitesUnder(invocationAuthorityForPlan(plan)?.sites ?? [], [
+                "events",
+                "post-start",
+                index,
+              ]),
+              ...(reached === undefined ? {} : { reached }),
+            }),
+          run,
+        ).pipe(Effect.result);
+      }).pipe(
+        Effect.provide(projectEventApprovalLayer()),
+        Effect.provide(PluginRegistryLayer.layer),
+        Effect.provideService(StateStore, store),
+      ),
+    );
   return {
     scopes: () =>
       Effect.runPromise(
@@ -64,53 +130,9 @@ const approvals = () => {
         ),
       ),
     /** What a start does with the first post-start step: the refusal, or the read scope it runs with. */
-    start: () =>
-      Effect.runPromise(
-        Effect.gen(function* () {
-          const loaded = yield* loadLandofileFile(landofile);
-          const plan = yield* planApp(
-            {
-              purpose: "create",
-              landofile: loaded,
-              providerCapabilities: TestRuntimeProvider.capabilities,
-            },
-            PluginRegistryLayer.layer,
-          );
-          const authorize = yield* requireProjectEvent;
-          const step = plan.events?.["post-start"]?.[0]?.step;
-          if (authorize === undefined || step === undefined || typeof step === "string" || !("lando" in step))
-            return yield* Effect.die("missing event step");
-          return yield* withHostStepApproval(
-            plan,
-            "post-start",
-            {
-              authoredIndex: 0,
-              source: "project",
-              silent: false,
-              ignoreError: false,
-              kind: "command",
-              command: String(step.lando),
-              flags: {},
-              args: "args" in step ? (step.args ?? {}) : {},
-              raw: [],
-            },
-            (index, reached) =>
-              authorize({
-                appRoot: project,
-                file: landofile,
-                event: "post-start",
-                index,
-                step,
-                ...(reached === undefined ? {} : { reached }),
-              }),
-            Effect.service(HostFileScope),
-          ).pipe(Effect.result);
-        }).pipe(
-          Effect.provide(projectEventApprovalLayer()),
-          Effect.provide(PluginRegistryLayer.layer),
-          Effect.provideService(StateStore, store),
-        ),
-      ),
+    start: () => startWith(() => Effect.service(HostFileScope)),
+    /** The flags that the command of the first post-start step gets. */
+    flags: () => startWith(({ flags }) => Effect.succeed(flags)),
   };
 };
 
@@ -166,6 +188,22 @@ describe("event steps that name a file", () => {
       expect(refusal(await start())).toEqual([expect.objectContaining({ detail: detail("two.sql") })]);
     },
   );
+
+  test("an outside path counts when an item names the command, and asks again when the link moves", async () => {
+    await link();
+    const looped = importStep("dumps/shop.sql", '"{{ item }}"\n      for: ["db:import"]');
+    await writeFile(landofile, `${base}events:\n  post-start:\n${looped}`);
+    const { trust, start } = approvals();
+    expect(refusal(await start())).toHaveLength(1);
+    expect(await listed()).toHaveLength(1);
+    const target = join(temp, "elsewhere/one.sql");
+    expect(await trust()).toMatchObject({ outsideFiles: [{ leadsTo: { kind: "file", target } }] });
+    expect(await start()).toEqual(Result.succeed({ root: project, approved: target }));
+
+    await unlink(join(project, "dumps/shop.sql"));
+    await symlink(join(temp, "elsewhere/two.sql"), join(project, "dumps/shop.sql"));
+    expect(refusal(await start())).toHaveLength(1);
+  });
 
   test("a hook reached through a tooling command is refused and approved with its link", async () => {
     await link();
@@ -261,6 +299,95 @@ ${importStep("dumps/dangling.sql", "db:export")}${importStep("dumps/loop.sql")}`
   });
 });
 
+describe("event steps that name an app folder", () => {
+  const folderStep = (command: string, flag: string, path: string, loop = "") =>
+    `${base}events:\n  post-start:\n    - lando: ${command}\n${loop}      flags:\n        ${flag}: ${JSON.stringify(path)}\n`;
+  const steps = [
+    ["db:seed", "from-path"],
+    ["db:snapshots:prune", "from-path"],
+    ["app:destroy", "root"],
+  ] as const;
+  const relink = async (name: string, target: string) => {
+    await unlink(join(project, name)).catch(() => undefined);
+    await symlink(target, join(project, name));
+  };
+
+  test.each(steps)(
+    "%s --%s gets the approved folder, and asks again when the link moves",
+    async (command, flag) => {
+      const [one, two] = [join(temp, "elsewhere/one"), join(temp, "elsewhere/two")];
+      await relink("source", one);
+      await writeFile(landofile, folderStep(command, flag, "source"));
+      const { trust, start, flags } = approvals();
+      const detail = `source is a link to ${one}, which does not exist`;
+      expect(refusal(await start())).toEqual([expect.objectContaining({ detail })]);
+      expect(await listed()).toEqual([expect.objectContaining({ message: expect.stringContaining(detail) })]);
+      expect(await trust()).toMatchObject({
+        outsideFiles: [{ path: "source", leadsTo: { kind: "dangling", target: one } }],
+      });
+      expect(await flags()).toEqual(Result.succeed({ [flag]: one }));
+      await relink("source", two);
+      expect(refusal(await flags())).toEqual([
+        expect.objectContaining({ detail: expect.stringContaining(two) }),
+      ]);
+    },
+  );
+
+  test("a folder inside the project is covered too, though the result lists only outside ones", async () => {
+    await relink("source", join(project, "dumps"));
+    await writeFile(landofile, folderStep("db:seed", "from-path", "source"));
+    const { trust, flags } = approvals();
+    expect(await trust()).toMatchObject({ outsideFiles: [] });
+    expect(await flags()).toEqual(Result.succeed({ "from-path": join(project, "dumps") }));
+    await relink("source", project);
+    expect(refusal(await flags())).toHaveLength(1);
+  });
+
+  test("a folder that an item names can't go through a link in the project", async () => {
+    const loop = "      for: [elsewhere]\n";
+    await writeFile(landofile, folderStep("db:seed", "from-path", join(temp, "{{ item }}"), loop));
+    const direct = approvals();
+    expect(await direct.trust()).toMatchObject({ outsideFiles: [{ leadsTo: { kind: "decided-at-run" } }] });
+    expect(await direct.flags()).toEqual(Result.succeed({ "from-path": join(temp, "elsewhere") }));
+
+    await relink("elsewhere", join(temp, "elsewhere"));
+    await writeFile(landofile, folderStep("db:seed", "from-path", "{{ item }}", loop));
+    const linked = approvals();
+    await linked.trust();
+    expect(await linked.flags()).toMatchObject({
+      failure: {
+        _tag: "ToolingCompileError",
+        message: expect.stringContaining("does not cover that folder"),
+      },
+    });
+  });
+
+  test.each([
+    ["an item that is text", "[dumps]", "db:seed", "from-path", "{{ item }}"],
+    ["text, for a command that an item names", '["db:seed"]', "{{ item }}", "from-path", "dumps"],
+    ["text, for a destroy that an item names", '["app:destroy"]', "{{ item }}", "root", "dumps"],
+  ])("a folder inside the project may come from %s", async (_name, items, command, flag, path) => {
+    await writeFile(landofile, folderStep(JSON.stringify(command), flag, path, `      for: ${items}\n`));
+    const { trust, flags } = approvals();
+    expect(refusal(await flags())).toHaveLength(1);
+    await trust();
+    expect(await flags()).toEqual(Result.succeed({ [flag]: join(project, "dumps") }));
+  });
+
+  test("a folder Lando can't follow is refused even when approved", async () => {
+    await relink("loop", "loop");
+    await writeFile(landofile, folderStep("app:destroy", "root", "loop"));
+    const { trust, flags } = approvals();
+    expect(await trust()).toMatchObject({ outsideFiles: [{ leadsTo: { kind: "unreadable" } }] });
+    expect(await flags()).toMatchObject({
+      failure: {
+        _tag: "ToolingCompileError",
+        message: expect.stringContaining("cannot tell where loop leads"),
+      },
+    });
+  });
+});
+
 describe("lint lists what app:trust approves", () => {
   test("templated targets, plugin commands and host tasks are listed", async () => {
     await writeFile(
@@ -276,7 +403,8 @@ describe("lint lists what app:trust approves", () => {
         default: web
 events:
   post-start:
-    - task: "{{ event.name }}"
+    - for: [deploy]
+      task: "{{ item }}"
     - task: deploy
     - lando: app:from-a-plugin
     - task: load
@@ -323,14 +451,19 @@ events:
       landofile,
       `${base}    env:
       USER: "{{ services.nope.creds.user }}"
+  deploy:
+    service: ":host"
+    cmd: echo deploy
 events:
   post-start:
-    - task: "{{ event.name }}"
+    - for: [deploy]
+      task: "{{ item }}"
 ${importStep("../elsewhere/one.sql")}`,
     );
     const { violations } = await lint();
     expect(violations).toContainEqual(expect.objectContaining({ rule: "landofile.expression" }));
     expect((await listed()).map(({ path }) => path)).toEqual([
+      ["tooling", "deploy", "cmd"],
       ["events", "post-start", 0],
       ["events", "post-start", 1],
     ]);

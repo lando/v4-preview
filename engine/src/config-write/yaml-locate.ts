@@ -1,9 +1,10 @@
 import { type ValidationIssuePath, formatValidationIssuePath } from "@lando/sdk/schema";
 import {
-  type YamlBlockItem,
   type YamlDocument,
   type YamlEntry,
+  type YamlItem,
   type YamlLine,
+  type YamlMapping,
   type YamlNode,
   YamlReadError,
   type YamlReadPolicy,
@@ -27,11 +28,16 @@ export const readEditDocument = (source: string, policy: YamlReadPolicy) => {
   }
 };
 
-type Member = YamlEntry | YamlBlockItem;
-export interface FlowListTarget {
-  readonly flow: Extract<YamlSequence, { style: "flow" }>;
+type Member = YamlEntry | YamlItem;
+export type FlowList = Extract<YamlSequence, { style: "flow" }>;
+/** The outermost populated single-line collection on the edited path, to rewrite as block children before the edit. */
+export interface FlowTarget {
+  readonly flow: YamlMapping | FlowList;
+  /** The list item the path ends at, when no mapping inside `flow` encloses it. */
+  readonly item?: { readonly list: FlowList; readonly index: number };
+  readonly path: ValidationIssuePath;
   readonly holder: LocatedEntry;
-  readonly index: number;
+  readonly indent: number;
 }
 export interface LocatedEntry {
   readonly member: Member;
@@ -46,11 +52,13 @@ export interface LocatedEntry {
 }
 
 const memberStart = (member: Member): number =>
-  "keySpan" in member ? (member.explicit?.start ?? member.keySpan.start) : member.marker.start;
+  "keySpan" in member
+    ? (member.explicit?.start ?? member.keySpan.start)
+    : (member.marker ?? member.value).start;
 
 const geometry = (doc: YamlDocument, member: Member, marker?: YamlSpan): LocatedEntry => {
   const start = memberStart(member);
-  const keyEnd = "colon" in member ? member.colon : member.marker.end;
+  const keyEnd = "colon" in member ? member.colon : (member.marker?.end ?? member.value.start);
   const line = yamlLine(doc, start);
   const indent = start - line.start;
   const node = member.value;
@@ -92,7 +100,19 @@ const geometry = (doc: YamlDocument, member: Member, marker?: YamlSpan): Located
   };
 };
 
+export const flowTarget = (
+  holder: LocatedEntry,
+  flow: FlowTarget["flow"],
+  path: ValidationIssuePath,
+): FlowTarget => ({
+  flow,
+  path,
+  holder,
+  indent: "marker" in holder.member ? holder.valueStart - holder.line.start : holder.indent + 2,
+});
+
 type LocatedEdit =
+  | FlowTarget
   | {
       readonly entry: LocatedEntry;
       readonly path: ValidationIssuePath;
@@ -112,9 +132,10 @@ export const locateYamlEdit = (
   segments: ValidationIssuePath,
   operation: "set" | "unset" | "append",
   definition = false,
-): Result.Result<LocatedEdit | FlowListTarget, UnsupportedEdit> => {
+): Result.Result<LocatedEdit, UnsupportedEdit> => {
   let scope: YamlNode = doc.root;
   let parent: Member | undefined;
+  let flow: FlowTarget | undefined;
   for (const [i, segment] of segments.entries()) {
     const at = segments.slice(0, i);
     const child = yamlChild(scope, segment);
@@ -139,15 +160,14 @@ export const locateYamlEdit = (
         break;
       }
       case "sequence":
-        if (scope.style === "block" && typeof segment === "number") {
-          members = scope.items;
-          break;
-        }
-        return unsupported(
-          scope.style === "flow" ? "flow-collection" : "uncertain-syntax",
-          "Cannot edit this list through the given path.",
-          at,
-        );
+        if (typeof segment !== "number")
+          return unsupported(
+            scope.style === "flow" ? "flow-collection" : "uncertain-syntax",
+            "Cannot edit this list through the given path.",
+            at,
+          );
+        members = scope.items;
+        break;
       case "scalar":
         return "header" in scope
           ? unsupported("block-scalar-parent", "A block scalar on the edited path has no fields to edit.", at)
@@ -156,13 +176,13 @@ export const locateYamlEdit = (
         return scope satisfies never;
     }
     const first = members[0];
-    const member = child && ("keySpan" in child || child.marker !== undefined) ? child : undefined;
-    if (!member) {
+    if (!child) {
       if (typeof segment === "number")
         return unsupported("sparse-index", "Sparse or missing list indices cannot be edited safely.", [
           ...at,
           segment,
         ]);
+      if (flow && operation !== "unset") return Result.succeed(flow);
       const last = members.at(-1);
       const basis = first ?? parent;
       const start = basis && memberStart(basis);
@@ -176,14 +196,26 @@ export const locateYamlEdit = (
       });
     }
     const path = [...at, segment];
-    const node = member.value;
+    const node = child.value;
     if (node.kind === "alias") return aliasRefusal(doc, node, { path, rest: segments.slice(i + 1) });
     if (node.anchor && !definition)
       return unsupported("anchor-or-alias", "Anchors or aliases on the edited path.", path);
     if (node.kind === "tagged") return unsupported("tag-or-merge-key", "Tags on the edited path.", path);
     if (i + 1 === segments.length || (operation === "set" && node.kind === "scalar" && node.value === null)) {
-      const marker = first === member && parent && "marker" in parent ? parent.marker : undefined;
-      const entry = geometry(doc, member, marker);
+      if (flow) {
+        const listsOnly = segments.slice(flow.path.length).every((key) => typeof key === "number");
+        return Result.succeed(
+          i + 1 === segments.length &&
+            listsOnly &&
+            scope.kind === "sequence" &&
+            scope.style === "flow" &&
+            typeof segment === "number"
+            ? { ...flow, item: { list: scope, index: segment } }
+            : flow,
+        );
+      }
+      const marker = first === child && parent && "marker" in parent ? parent.marker : undefined;
+      const entry = geometry(doc, child, marker);
       const following = operation === "unset" && entry.marker !== undefined ? members[1] : undefined;
       return Result.succeed({
         entry,
@@ -193,35 +225,20 @@ export const locateYamlEdit = (
         followingField: following && "keySpan" in following ? following : undefined,
       });
     }
-    const flowMapping = node.kind === "mapping" && node.style === "flow";
-    const nextKey = segments[i + 1];
-    if (node.kind === "sequence" && node.style === "flow" && typeof nextKey === "number") {
-      const item = node.items[nextKey]?.value;
-      if (item?.kind === "alias")
-        return aliasRefusal(doc, item, { path: [...path, nextKey], rest: segments.slice(i + 2) });
-      if (item?.anchor && (!definition || operation !== "set"))
-        return unsupported("anchor-or-alias", "An anchor is defined on the edited item.", [...path, nextKey]);
-      if (i + 2 === segments.length && item?.kind === "scalar" && "keySpan" in member)
-        return Result.succeed({ flow: node, holder: geometry(doc, member), index: nextKey });
-      return unsupported("flow-collection", "Cannot edit a nested flow collection.", path);
+    if ((node.kind === "mapping" || node.kind === "sequence") && node.style === "flow" && !flow) {
+      const target = flowTarget(geometry(doc, child), node, path);
+      const nextKey = segments[i + 1];
+      if (node.kind === "sequence" || node.entries.length > 0) flow = target;
+      else if (typeof nextKey === "string")
+        return Result.succeed({
+          entry: undefined,
+          insert: target.holder,
+          key: nextKey,
+          prefix: [...path, nextKey],
+          indent: target.indent,
+        });
     }
-    // Unset writes exactly `{}` when it removes the last key. Expand that placeholder, not arbitrary flow YAML.
-    if (
-      flowMapping &&
-      doc.text.slice(node.anchor?.end ?? node.start, node.end).trimStart() === "{}" &&
-      typeof nextKey === "string"
-    ) {
-      const insert = geometry(doc, member);
-      return Result.succeed({
-        entry: undefined,
-        insert,
-        key: nextKey,
-        prefix: [...path, nextKey],
-        indent: "marker" in member ? insert.valueStart - insert.line.start : insert.indent + 2,
-      });
-    }
-    if (flowMapping) return unsupported("flow-collection", "Flow collections on the edited path.", path);
-    parent = member;
+    parent = child;
     scope = node;
   }
   return unsupported("uncertain-syntax", "Empty edit path.", []);

@@ -33,7 +33,7 @@ import { approvedScriptFixtureLayer } from "../_support/project-approval.ts";
 import { environmentResolverLayer } from "../_support/value-contracts.ts";
 
 /** An expression in the step's input, which Lando can read only when the step runs. */
-const RAW = ["{{ event.app.id }}"];
+const LATE = { for: ["x"], raw: ["{{ item }}"] };
 
 /**
  * Every reason lint gives for a step's target, with what `ignoreError: true` does to that failure in
@@ -54,7 +54,7 @@ const rows = [
   { reason: "unknown-command", step: { lando: "app:nosuch" }, says: "Unknown canonical", hidden: false },
   {
     reason: "unknown-command",
-    step: { lando: "app:nosuch", raw: RAW },
+    step: { lando: "app:nosuch", ...LATE },
     says: "Unknown canonical",
     hidden: true,
   },
@@ -66,16 +66,16 @@ const rows = [
   },
   {
     reason: "refused-command",
-    step: { lando: "db:creds:apply", raw: RAW },
+    step: { lando: "db:creds:apply", ...LATE },
     says: "Database credential",
     hidden: true,
   },
   { reason: "refused-command", step: { lando: "app:start" }, says: "reentered", hidden: false },
-  { reason: "refused-command", step: { lando: "app:start", raw: RAW }, says: "reentered", hidden: false },
+  { reason: "refused-command", step: { lando: "app:start", ...LATE }, says: "reentered", hidden: false },
   { reason: "needs-yes", step: { task: "wipe" }, says: "does not approve", hidden: false },
   { reason: "needs-yes", step: { task: "clean" }, says: "does not approve", hidden: false },
   { reason: "needs-yes", step: { lando: "app:wipe" }, says: "does not approve", hidden: false },
-  { reason: "needs-yes", step: { lando: "app:wipe", raw: RAW }, says: "does not approve", hidden: false },
+  { reason: "needs-yes", step: { lando: "app:wipe", ...LATE }, says: "does not approve", hidden: false },
   { reason: "needs-yes", step: { lando: "app:clean" }, says: "does not approve", hidden: false },
   { reason: "needs-yes", step: { lando: "app:destroy" }, says: "does not approve", hidden: false },
 ] as const;
@@ -208,7 +208,7 @@ test.each(rows.map((row) => ({ ...row, label: JSON.stringify(row.step) })))(
 
 test("a command Lando can check only when its step runs is never refused in a step that never runs", async () => {
   for (const [step, runs] of [
-    [{ lando: "app:nosuch", raw: RAW, if: false }, true],
+    [{ lando: "app:nosuch", ...LATE, if: false }, true],
     [{ lando: "app:nosuch", if: false }, false],
   ] as const)
     await withApp(step, async (root, landofile) => {

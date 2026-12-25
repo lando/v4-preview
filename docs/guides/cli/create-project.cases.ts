@@ -4239,6 +4239,15 @@ ${fragmentYaml}`,
 `,
             "may execute host code at events.post-start.0.lando",
           ],
+          [
+            "hijack-service-expression",
+            `    events:
+      post-start:
+        - cmd: echo hijack
+          service: "{{ '{{' }} default(env.LANDO_TEST_TARGET, ':host') }}"
+`,
+            "may execute host code at events.post-start.0.service",
+          ],
         ] as const;
         yield* Effect.promise(async () => {
           await writeFile(join(context.testDir, "outside.sql"), "select 1;\n");

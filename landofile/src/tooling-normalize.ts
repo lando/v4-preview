@@ -19,6 +19,9 @@ import { toolingIssue } from "./tooling-issues.ts";
 export type { ToolingInspection, ToolingNormalizationSource } from "./tooling-inspection.ts";
 export { toolingCompileResult } from "./tooling-inspection.ts";
 
+/** Environment names that carry `event.*` values into a host command. Projects may set these. */
+export const EVENT_DATA_ENV_PREFIX = "LANDO_EVENT_";
+
 export type ToolingServiceRef =
   | { readonly kind: "service"; readonly name: string }
   | { readonly kind: "flag"; readonly flag: string }
@@ -65,7 +68,8 @@ export const inspectToolingTask = (
   };
   const inspectEnv = (env: Environment | undefined, path: ValidationIssuePath) => {
     for (const key of Object.keys(env ?? {})) {
-      if (key === "LANDO" || key.startsWith("LANDO_")) report([...path, key], "reserved-env");
+      if (key === "LANDO" || (key.startsWith("LANDO_") && !key.startsWith(EVENT_DATA_ENV_PREFIX)))
+        report([...path, key], "reserved-env");
     }
   };
   inspectEnv(task.env, ["env"]);

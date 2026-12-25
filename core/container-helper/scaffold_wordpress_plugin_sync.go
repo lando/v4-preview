@@ -248,7 +248,7 @@ func replaceDirectory(src, dst, backupDir string) error {
 
 func (o wordpressPluginOptions) composerInstall(s *scaffold) error {
 	mount := o.mountPath()
-	if err := s.runCommand(mount, "composer", "--working-dir="+mount, "install", "--no-interaction"); err != nil {
+	if err := s.composerDownload(mount, "--working-dir="+mount, "install", "--no-interaction"); err != nil {
 		return fmt.Errorf("WordPress plugin sync: Composer install failed; fix the Composer error, then rerun lando wordpress-plugin-sync: %w", err)
 	}
 	return nil
