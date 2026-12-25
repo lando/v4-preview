@@ -123,7 +123,7 @@ Keep `upload_max_filesize` below `post_max_size`, and `post_max_size` below `mem
 
 `lando app:config:lint` warns when `post_max_size` is below `upload_max_filesize`, or `memory_limit` is below `post_max_size`. It counts the values you didn't set, too. If you only raise `upload_max_filesize` to 256M, lint warns because the baseline's `post_max_size` is still 128M. The warning names both values and the one to change, and it doesn't stop `lando start`.
 
-`post_max_size: 0` and `memory_limit: -1` mean no limit, so they don't warn. Lint skips `via: cli` services, which don't receive uploads, and it doesn't read your `configFiles.php` or ini files you mount yourself.
+`post_max_size: 0` and `memory_limit: -1` mean no limit, so they don't warn. Lint skips `via: cli` services, which don't receive uploads. It doesn't read your `configFiles.php`, so when you use one, lint compares only the limits you set under `ini:`. It doesn't read ini files you mount yourself either.
 
 ## Change Xdebug settings
 
