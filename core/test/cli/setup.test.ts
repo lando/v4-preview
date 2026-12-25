@@ -2849,11 +2849,15 @@ describe("meta:setup command", () => {
       ),
     );
 
-    expect(calls).toEqual(["network", "provider"]);
-    expect(fetchInits[0]).toMatchObject({
-      method: "HEAD",
-      proxy: { url: "http://proxy.example:8080", respectNoProxy: false },
-    });
+    // One request with this computer's roots, then one with only the public roots.
+    expect(calls).toEqual(["network", "network", "provider"]);
+    expect(fetchInits).toHaveLength(2);
+    for (const init of fetchInits) {
+      expect(init).toMatchObject({
+        method: "HEAD",
+        proxy: { url: "http://proxy.example:8080", respectNoProxy: false },
+      });
+    }
   });
 
   test("default network trust probe classifies blocked registry failures before setup downloads", async () => {

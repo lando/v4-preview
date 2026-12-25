@@ -52,6 +52,7 @@ import {
   planLandoRootsPrivacy,
   planLandoRootsRepair,
 } from "./setup-lando-roots";
+import { offerNetworkToContainers } from "./setup-network-offer";
 import { makeRunPrivilege } from "./setup-privilege";
 import {
   SYSTEM_RUNTIME_PROVIDERS,
@@ -177,7 +178,7 @@ export const runSetupOperation: (
   const withRunPrivilege = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     privilege === undefined ? effect : Effect.provideService(effect, PrivilegeService, privilege);
 
-  const network = yield* validateSetupNetworkTrust(globalConfig, inputNetworkProbe(input)).pipe(
+  const hostNetwork = yield* validateSetupNetworkTrust(globalConfig, inputNetworkProbe(input)).pipe(
     Effect.tapError((cause) => recorder.recordFailure("network", cause)),
   );
 
@@ -186,6 +187,13 @@ export const runSetupOperation: (
   const checkedSwitch = yield* preflightGlobalProviderSwitch(selectedProvider).pipe(
     Effect.tapError((cause) => recorder.recordFailure("provider", cause)),
   );
+
+  const { network, save: saveNetworkAnswers } = yield* offerNetworkToContainers({
+    input,
+    globalConfig,
+    network: hostNetwork,
+    interaction,
+  }).pipe(Effect.tapError((cause) => recorder.recordFailure("network", cause)));
 
   const plan = yield* planSetupHostChanges({
     input,
@@ -205,6 +213,8 @@ export const runSetupOperation: (
   if (rootPrivacy !== undefined) {
     yield* applyLandoRootsPrivacy(hostChanges.applier, rootPrivacy, recorder);
   }
+
+  yield* saveNetworkAnswers.pipe(Effect.tapError((cause) => recorder.recordFailure("network", cause)));
 
   yield* runProviderSetupStep({
     input,

@@ -1,11 +1,15 @@
 /** A proxy variable may hold just `host:port`, which clients read as an HTTP proxy. */
 export const parseProxyUrl = (
   value: string,
-): { readonly host: string; readonly hostname: string } | undefined => {
+): { readonly host: string; readonly hostname: string; readonly hasCredentials: boolean } | undefined => {
   const url = value.includes("://") ? value : `http://${value}`;
   if (!URL.canParse(url)) return undefined;
-  const { host, hostname } = new URL(url);
-  return { host, hostname: hostname.replace(/^\[|\]$/gu, "") };
+  const { host, hostname, username, password } = new URL(url);
+  return {
+    host,
+    hostname: hostname.replace(/^\[|\]$/gu, ""),
+    hasCredentials: username !== "" || password !== "",
+  };
 };
 
 /** Edits the text instead of serializing a URL, which drops a default port that curl then replaces with 1080. */
