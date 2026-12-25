@@ -129,8 +129,9 @@ The value is a major such as `"11"` or `"12"`, or a major and minor such as
 `"11.4"`. Quote it so YAML keeps it a string: unquoted, `11.10` is the number
 11.1.
 
-Drupal 12 needs PHP 8.5 or newer, so moving to it changes both options. Keep
-the rest of the `recipe:` block:
+Drupal 12 needs PHP 8.5 or newer, which is the default for new apps. If your
+Landofile pins an older PHP version, raise `php` beside `drupal`. Keep the rest
+of the `recipe:` block:
 
 ```yaml
 recipe:
@@ -148,7 +149,7 @@ lando drush status --field=drupal-version
 lando composer show drush/drush
 ```
 
-The restart moves the appserver to PHP 8.5. The sync then moves
+The restart applies any PHP change, and the sync moves
 `drupal/core-recommended` and `drupal/core-dev` to Drupal 12 and updates the
 rest of the site with them, because Drush and the test tools share Drupal's
 Symfony packages. This changes packages, not the database schema of an
@@ -161,7 +162,7 @@ patch releases of 11.4 and nothing newer.
 
 ### Check what Drupal 12 needs
 
-If you set `drupal: "12"` and leave PHP at 8.4, the sync stops before it runs
+If your app pins PHP 8.4 or older and you set `drupal: "12"`, the sync stops before it runs
 Composer and tells you to set `recipe.options.php` to 8.5 or newer. Fix the
 option and run `lando restart`.
 
@@ -283,14 +284,14 @@ service, site sync, and tooling. They do not download Drupal:
   <Scenario id="contrib-theme-postgres" render>
     <Step name="init">
       <Variable name="appName" value="drupal-contrib-theme" display="hello" />
-      <Run command="lando init --recipe drupal-contrib --name={{appName}} --yes --answer=project=hello --answer=type=theme --answer=php=8.5 --answer=webserver=nginx --answer=database=postgres:18 --answer=drupal=12" />
+      <Run command="lando init --recipe drupal-contrib --name={{appName}} --yes --answer=project=hello --answer=type=theme --answer=php=8.6 --answer=webserver=nginx --answer=database=postgres:18 --answer=drupal=12" />
     </Step>
     <Step name="inspect">
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "/app/web/themes/custom/hello" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"via\":\\s*\"fpm\"" } }} />
       <Verify command="lando app:config --format=json --jq '.result.landofile.services.edge.type'" expect={{ stdout: "nginx\n" }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.5\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.6\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"postgres:18\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"lando-drupal-contrib-sync\",\\s*\"theme\",\\s*\"hello\",\\s*\"12\"" } }} />
     </Step>

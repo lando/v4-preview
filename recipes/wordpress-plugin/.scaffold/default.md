@@ -83,7 +83,7 @@ that matches your app. For example, use `--answer=database=mysql:8.4`.
 lando init . --recipe wordpress-plugin --name=example --yes \
   --answer=slug=hello \
   --answer=type=theme \
-  --answer=php=8.5 \
+  --answer=php=8.4 \
   --answer=webserver=nginx \
   --answer=database=mysql:8.0 \
   --answer=wordpress=6.6.2

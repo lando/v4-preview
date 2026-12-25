@@ -32,7 +32,7 @@ default one above. Run it from the parent directory, not inside the app:
 
 ```sh
 lando init --recipe symfony --name=my-symfony-app --yes \
-  --answer=php=8.5 \
+  --answer=php=8.6 \
   --answer=database=mariadb:11.4 \
   --answer=composer=2 \
   --answer=webroot=public \
@@ -99,11 +99,11 @@ Pass a version or constraint as the second argument, and `--no-scripts` to skip 
   <Scenario id="non-default-options" render>
     <Step name="init">
       <Variable name="appName" value="symfony-mariadb" display="my-symfony-mariadb" />
-      <Run command="lando init --recipe symfony --name={{appName}} --yes --answer=php=8.5 --answer=database=mariadb:11.4 --answer=composer=2 --answer=webroot=public --answer=redis=true" />
+      <Run command="lando init --recipe symfony --name={{appName}} --yes --answer=php=8.6 --answer=database=mariadb:11.4 --answer=composer=2 --answer=webroot=public --answer=redis=true" />
     </Step>
     <Step name="inspect">
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.5\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.6\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"mariadb:11\\.4\"" } }} />
       <Verify command={`lando app:config --jq '.result.landofile.services | [.cache.type, .appserver.extensions[0], .appserver.environment.REDIS_URL] | join(",")'`} expect={{ stdout: "redis,redis,{{ services.cache.connectionUrl }}\n" }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"composer\":\\s*\"2\"" } }} />

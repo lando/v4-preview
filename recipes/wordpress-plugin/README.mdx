@@ -90,7 +90,7 @@ that matches your app. For example, use `--answer=database=mysql:8.4`.
 lando init . --recipe wordpress-plugin --name=example --yes \
   --answer=slug=hello \
   --answer=type=theme \
-  --answer=php=8.5 \
+  --answer=php=8.4 \
   --answer=webserver=nginx \
   --answer=database=mysql:8.0 \
   --answer=wordpress=6.6.2
@@ -137,11 +137,11 @@ volumes, including the WordPress site at `/app`.
 
   <Scenario id="non-default-options" render={false} reason="Test provider validates the non-default plan; the prose above shows it as an alternative init">
     <Step name="init">
-      <Run command="lando init . --recipe wordpress-plugin --name=wordpress-plugin-nginx --yes --answer=slug=hello --answer=type=theme --answer=php=8.5 --answer=webserver=nginx --answer=database=mysql:8.0 --answer=wordpress=6.6.2" />
+      <Run command="lando init . --recipe wordpress-plugin --name=wordpress-plugin-nginx --yes --answer=slug=hello --answer=type=theme --answer=php=8.4 --answer=webserver=nginx --answer=database=mysql:8.0 --answer=wordpress=6.6.2" />
     </Step>
     <Step name="inspect">
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.5\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.4\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"via\":\\s*\"fpm\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "/app/wp-content/themes/hello" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"mysql:8\\.0\"" } }} />

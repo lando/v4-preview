@@ -70,7 +70,7 @@ This example keeps Drupal 11 on its 11.4 minor:
 lando init . --recipe drupal-contrib --name=example --yes \
   --answer=project=example \
   --answer=type=module \
-  --answer=php=8.5 \
+  --answer=php=8.4 \
   --answer=webserver=nginx \
   --answer=database=postgres:16 \
   --answer=drupal=11.4
@@ -98,7 +98,7 @@ lando app:config --format=json
 ## 3. init
 
 ```bash
-lando init --recipe drupal-contrib --name=example-theme --yes --answer=project=hello --answer=type=theme --answer=php=8.5 --answer=webserver=nginx --answer=database=postgres:16 --answer=drupal=11.4
+lando init --recipe drupal-contrib --name=example-theme --yes --answer=project=hello --answer=type=theme --answer=php=8.4 --answer=webserver=nginx --answer=database=postgres:16 --answer=drupal=11.4
 ```
 
 ## 4. inspect

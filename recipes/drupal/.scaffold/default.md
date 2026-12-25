@@ -38,7 +38,7 @@ default one above. Run it from the parent directory, not inside the app:
 
 ```sh
 lando init --recipe drupal --name=my-drupal-app --yes \
-  --answer=php=8.5 \
+  --answer=php=8.6 \
   --answer=webserver=nginx \
   --answer=database=postgres:18 \
   --answer=composer=2 \
@@ -72,7 +72,7 @@ lando drush --version
 ## 4. init
 
 ```bash
-lando init --recipe drupal --name=my-drupal-nginx --yes --answer=php=8.5 --answer=webserver=nginx --answer=database=postgres:18 --answer=composer=2 --answer=drupal=12
+lando init --recipe drupal --name=my-drupal-nginx --yes --answer=php=8.6 --answer=webserver=nginx --answer=database=postgres:18 --answer=composer=2 --answer=drupal=12
 ```
 
 ## 5. inspect

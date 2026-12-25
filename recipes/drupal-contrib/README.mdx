@@ -77,7 +77,7 @@ This example keeps Drupal 11 on its 11.4 minor:
 lando init . --recipe drupal-contrib --name=example --yes \
   --answer=project=example \
   --answer=type=module \
-  --answer=php=8.5 \
+  --answer=php=8.4 \
   --answer=webserver=nginx \
   --answer=database=postgres:16 \
   --answer=drupal=11.4
@@ -114,11 +114,11 @@ For dependency changes, switching Drupal core, and fixing a failed sync, see
   <Scenario id="non-default-options" render>
     <Step name="init">
       <Variable name="appName" value="drupal-contrib-nginx" display="example-theme" />
-      <Run command="lando init --recipe drupal-contrib --name={{appName}} --yes --answer=project=hello --answer=type=theme --answer=php=8.5 --answer=webserver=nginx --answer=database=postgres:16 --answer=drupal=11.4" />
+      <Run command="lando init --recipe drupal-contrib --name={{appName}} --yes --answer=project=hello --answer=type=theme --answer=php=8.4 --answer=webserver=nginx --answer=database=postgres:16 --answer=drupal=11.4" />
     </Step>
     <Step name="inspect">
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.5\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.4\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"via\":\\s*\"fpm\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "/app/web/themes/custom/hello" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"postgres:16\"" } }} />

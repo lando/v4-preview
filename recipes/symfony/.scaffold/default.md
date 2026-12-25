@@ -26,7 +26,7 @@ default one above. Run it from the parent directory, not inside the app:
 
 ```sh
 lando init --recipe symfony --name=my-symfony-app --yes \
-  --answer=php=8.5 \
+  --answer=php=8.6 \
   --answer=database=mariadb:11.4 \
   --answer=composer=2 \
   --answer=webroot=public \
@@ -71,7 +71,7 @@ lando info
 ## 4. init
 
 ```bash
-lando init --recipe symfony --name=my-symfony-mariadb --yes --answer=php=8.5 --answer=database=mariadb:11.4 --answer=composer=2 --answer=webroot=public --answer=redis=true
+lando init --recipe symfony --name=my-symfony-mariadb --yes --answer=php=8.6 --answer=database=mariadb:11.4 --answer=composer=2 --answer=webroot=public --answer=redis=true
 ```
 
 ## 5. inspect

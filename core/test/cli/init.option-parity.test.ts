@@ -126,7 +126,7 @@ describe("recipe option parity", () => {
         nonInteractive: true,
         answers: {
           name: "drupal-edge",
-          php: "8.5",
+          php: "8.6",
           webserver: "nginx",
           database: "postgres:18",
           composer: "2",
@@ -140,7 +140,7 @@ describe("recipe option parity", () => {
 
       const landofile = await discoverFrom(result.directory);
       const appserver = landofile.services?.[ServiceName.make("appserver")];
-      expect(appserver).toMatchObject({ type: "php:8.5", composer: "2", via: "fpm", webroot: "web" });
+      expect(appserver).toMatchObject({ type: "php:8.6", composer: "2", via: "fpm", webroot: "web" });
       expect(appserver?.allowOverride).toBeUndefined();
       const appserverBuild = appserver?.build;
       expect(appserverBuild?.app).toStrictEqual([
@@ -325,6 +325,23 @@ describe("recipe option parity", () => {
       expect(
         result.messages.flatMap((message) => message.match(/recipe\.options\.\w+|issues\/3596/g) ?? []),
       ).toEqual([...notices]);
+    });
+  });
+
+  test("drupal-contrib init with Drupal 12 and default PHP omits the PHP notice", async () => {
+    await withTempCwd(async (dir) => {
+      const result = await initApp({
+        cwd: dir,
+        recipe: "drupal-contrib",
+        nonInteractive: true,
+        yes: true,
+        answers: { name: "contrib-drupal12-default-php", drupal: "12" },
+      });
+      expect(
+        result.messages.flatMap((message) => message.match(/recipe\.options\.\w+|issues\/3596/g) ?? []),
+      ).toEqual(["issues/3596"]);
+      const landofile = await discoverFrom(result.directory);
+      expect(landofile.services?.[ServiceName.make("appserver")]?.type).toBe("php:8.5");
     });
   });
 
