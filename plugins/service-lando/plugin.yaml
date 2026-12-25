@@ -7,6 +7,11 @@ updateable: true
 entry: ./src/index.ts
 
 contributes:
+  commands:
+    - id: "profile:list"
+      summary: "List the PHP requests and scripts XHProf profiled, newest first."
+    - id: "profile:show"
+      summary: "Show which functions took the time in a PHP profile, and what called them."
   serviceTypes:
     - "apache"
     - "compose"

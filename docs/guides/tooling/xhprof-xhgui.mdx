@@ -6,7 +6,7 @@ tags: [docs, php, tooling, profiling, xhprof, xhgui]
 
 # Profile PHP requests with XHProf and XHGui
 
-Set `xhprof: true` on your PHP service and add a service of `type: xhgui`. Lando then profiles every web request and stores the result in XHGui, where you read which functions took the time. You can also profile [only the requests you choose](#profile-only-the-requests-you-choose), and [scripts](#profile-a-script) such as `drush` or `artisan`.
+Set `xhprof: true` on your PHP service and add a service of `type: xhgui`. Lando then profiles every web request and stores the result in XHGui. Read which functions took the time there, or [from the terminal](#find-the-slow-function-from-the-terminal). You can also profile [only the requests you choose](#profile-only-the-requests-you-choose), and [scripts](#profile-a-script) such as `drush` or `artisan`.
 
 You need Lando 4 with a ready provider. The default provider is `lando` (managed Podman). Run the commands below from your app directory on your host.
 
@@ -65,6 +65,123 @@ Then open the `profiler` URL from `lando info`. The run list has a run for `/`. 
 
 Lando's own check of your app's URLs, during `lando start` and `lando check`, is not profiled.
 
+## Find the slow function from the terminal
+
+You can read the same profiles without a browser. List the stored runs, newest first:
+
+```sh
+lando profile:list
+```
+
+```text
+Profiles
+
+ID                        AGE     WALL      CPU       PEAK  REQUEST OR SCRIPT
+6b2d73907675b6ffeaed3649   2s  90.3 ms  95.3 ms  19.23 KiB  GET /
+
+Next:
+  lando profile:show <id>
+
+1 of 1 run, newest first
+```
+
+Your ids and times differ. `REQUEST OR SCRIPT` shows the name of each query parameter, without its value. `PEAK` is how far the run raised PHP's peak memory use, so a small script can show `0 B`.
+
+Then see where the newest run spent its time:
+
+```sh
+lando profile:show --limit 5
+```
+
+```text
+Profile 6b2d73907675b6ffeaed3649
+
+Request: GET /
+Started: 2026-12-24T19:33:36.474Z (3s ago)
+Wall time: 90.3 ms
+CPU time: 95.3 ms
+Peak memory: 19.23 KiB
+Calls: 242786 to 2 functions
+
+   SELF     WALL  SELF CPU   SELF MEM   CALLS  FUNCTION
+90.1 ms  90.1 ms   95.3 ms  15.25 KiB  242785  fib
+ 189 µs  90.3 ms      0 µs   3.98 KiB       1  main()
+
+Next:
+  lando profile:show 6b2d73907675b6ffeaed3649 --function '<name>'
+
+2 of 2 functions, by self wall time
+```
+
+`SELF` is the time spent in the function itself. `WALL` also counts everything it called. A recursive function such as `fib` is one row, and its nested calls are not counted twice. `main()` is the script itself, outside any function.
+
+Most slow pages wait for something else, and then a PHP function comes out on top. Save this as `orders.php` and open `/orders.php` on your `app` URL:
+
+```php fixture="xhprof-demo/orders.php"
+<?php
+function fetch_orders(): array
+{
+    usleep(100_000); // Stands in for a slow API.
+    return ['A-1', 'A-2'];
+}
+
+function render_page(): void
+{
+    echo implode(', ', fetch_orders()) . "\n";
+}
+
+render_page();
+```
+
+`lando profile:show` now lists `usleep` first. Ask who calls it:
+
+```sh
+lando profile:show --function usleep
+```
+
+```text
+Profile 6b2d73953f55ff52ba98a2d3
+
+Request: GET /orders.php
+Started: 2026-12-24T19:33:41.060Z (4s ago)
+Wall time: 101 ms
+CPU time: 1.83 ms
+Peak memory: 68.2 KiB
+Calls: 6 to 6 functions
+
+  SELF    WALL  SELF CPU  SELF MEM  CALLS  FUNCTION
+100 ms  100 ms    333 µs     520 B      1  usleep
+
+Called by:
+    WALL  CALLS  FUNCTION
+  100 ms      1  fetch_orders
+
+Calls to:
+  No other function.
+
+1 of 1 callers and 0 of 0 called functions, by wall time
+```
+
+`fetch_orders` is the function to fix. In a real app the first row is more often `PDOStatement::execute` or `curl_exec`, and `Called by` names your code that runs the query or the request. Put a name with a namespace in quotes, as in `--function 'App\Repository\Orders::find'`.
+
+`lando profile:show` shows the newest run unless you pass an id from the list, as in `lando profile:show <id>`. `--limit` changes how many rows either command prints, and `--sort` changes the order of the functions:
+
+| `--sort` | Largest first |
+| --- | --- |
+| `self` (default) | Time in the function itself |
+| `wall` | Time in the function and everything it called |
+| `cpu` | CPU time in the function itself. A function that waits for a database or an API has little. |
+| `memory` | Memory the function itself kept. Negative means it freed more than it allocated. |
+| `calls` | Number of calls |
+
+A coding agent that can run commands, or a script, adds `--format=json`: times are in microseconds, memory is in bytes, and each field name says which. An agent connected through [`lando mcp`](../agent-native/mcp.mdx) needs both commands allowed, so make this the command that your MCP client starts, for example in a client configuration file you commit with the project:
+
+```sh
+lando mcp --allow profile:list --allow profile:show
+```
+
+If XHGui is stopped, both commands print the `lando start` command that brings it back. They read XHGui's default SQLite storage only.
+
 ## Profile only the requests you choose
 
 Profiling adds work to every request. On Apache, the browser also waits while PHP sends the profile to XHGui, usually tens of milliseconds. With `via: fpm`, PHP finishes the response first, unless your app leaves an output buffer with its own callback open. To leave the other requests alone, set `xhprof: trigger` and run `lando start`:
@@ -119,6 +236,8 @@ lando exec app -- env XHPROF_TRIGGER=1 php index.php
 On a Drupal site, that is `lando exec app -- env XHPROF_TRIGGER=1 vendor/bin/drush cache:rebuild`.
 
 The script's output and exit code stay the same. In XHGui the run has the method `CLI` and the script's name in place of a URL, such as `index.php`. A first argument made only of lowercase letters, `:`, `-`, and `_`, such as `cache:rebuild`, is taken for a command name and shown too: `drush cache:rebuild`. Don't put a secret there. Other arguments are never sent.
+
+When the script has ended, `lando profile:show` shows where it spent its time, and `lando profile:list` lists it by the same name.
 
 The profile is sent when the script ends, so a worker that runs forever sends nothing. Profile one job instead, as with Laravel's queue:
 
@@ -230,6 +349,24 @@ expect(JSON.parse(lastRun.stdout).result.target.runs.targets).toEqual([{ kind: "
       <Verify command={`lando exec profiler -- sh -c 'wget -qO- "http://127.0.0.1/$(wget -qO- http://127.0.0.1/ | grep -o "run/view?id=[0-9a-f]*" | head -n 1)"'`} expect={{ stdout: { regex: "\\bfib\\b" } }} />
       <Verify command={`lando exec profiler -- sh -c 'wget -qO- "http://127.0.0.1/$(wget -qO- http://127.0.0.1/ | grep -o "run/view?id=[0-9a-f]*" | head -n 1)"'`} expect={{ stdout: { not: { regex: "s3cret-value" } } }} />
     </Step>
+    <Step name="terminal">
+      <Verify command="lando profile:list" expect={{ stdout: { regex: "GET /[?]token=" } }} />
+      <Verify command="lando profile:list --format=json" expect={{ stdout: { regex: "\"method\":\\s*\"GET\",\\s*\"url\":\\s*\"/[?]token=" } }} />
+      <Verify command="lando profile:list --format=json" expect={{ stdout: { not: { regex: "s3cret-value" } } }} />
+      <Verify command="lando profile:show --limit 5" expect={{ stdout: { regex: "FUNCTION\\r?\\n[^\\n]* 242785  fib\\r?\\n" } }} />
+      <Verify command="lando profile:show --format=json" expect={{ stdout: { not: { regex: "fib@" } } }} />
+      <Fetch url="{{route:app}}/orders.php" expect={{ status: 200, body: { regex: "^A-1, A-2\\n$" } }} />
+      <Verify command="lando profile:show" expect={{ stdout: { regex: "FUNCTION\\r?\\n[^\\n]*  usleep\\r?\\n" } }} />
+      <Verify command="lando profile:show --function usleep" expect={{ stdout: { regex: "Called by[\\s\\S]*  fetch_orders\\r?\\n[\\s\\S]*Calls to" } }} />
+      <Verify command="lando profile:show --function FETCH_ORDERS --format=json" expect={{ stdout: { regex: "\"callers\":\\s*\\[\\s*[{]\\s*\"name\":\\s*\"render_page\"[\\s\\S]*\"callees\":\\s*\\[\\s*[{]\\s*\"name\":\\s*\"usleep\"" } }} />
+      <Verify command="lando profile:show --function orders --format=json" expectExit={1} expect={{ stdout: { regex: "ProfileFunctionNotFoundError[\\s\\S]*fetch_orders" } }} />
+      <Verify command="lando profile:show --function usleep --sort wall --format=json" expectExit={2} expect={{ stdout: { regex: "CommandInputValidationError" } }} />
+      <Verify command="lando profile:show no-such-run --format=json" expectExit={1} expect={{ stdout: { regex: "ProfileNotFoundError[\\s\\S]*lando profile:list" } }} />
+      <Run command="lando stop -s profiler" />
+      <Verify command="lando profile:list --format=json" expectExit={1} expect={{ stdout: { regex: "ProfilerNotRunningError[\\s\\S]*lando start -s profiler" } }} />
+      <Run command="lando start -s profiler" />
+      <Verify command="lando profile:list --format=json" expect={{ stdout: { regex: "/orders[.]php" } }} />
+    </Step>
     <Step name="switch">
       <Verify command="lando xhprof off" expect={{ stdout: { regex: "XHProf [0-9.]+ is off: only web requests with XHPROF_TRIGGER are profiled\\.\\r?\\nService: app[\\s\\S]*Profile every web request with lando xhprof on\\.\\r?\\nXHProf is on again after Lando recreates this container\\." } }} />
       <Verify command="lando xhprof status" expect={{ stdout: { regex: "XHProf [0-9.]+ is off" } }} />
@@ -240,6 +377,9 @@ expect(JSON.parse(lastRun.stdout).result.target.runs.targets).toEqual([{ kind: "
       <Verify command="lando exec profiler -- wget -qO- http://127.0.0.1/" expect={{ stdout: { not: { regex: "XHPROF_TRIGGER" } } }} />
       <Verify command="lando exec app -- env XHPROF_TRIGGER=1 php index.php" expect={{ stdout: { regex: "^fib[(]25[)] = 75025\\r?\\n$" } }} />
       <Verify command="lando exec profiler -- wget -qO- http://127.0.0.1/" expect={{ stdout: { regex: "CLI[\\s\\S]*index[.]php" } }} />
+      <Verify command="lando profile:list" expect={{ stdout: { regex: "SCRIPT\\r?\\n[^\\n]* B  index[.]php\\r?\\n" } }} />
+      <Verify command="lando profile:show" expect={{ stdout: { regex: "Script: index[.]php\\r?\\n[\\s\\S]* 242785  fib\\r?\\n" } }} />
+      <Verify command="lando profile:list --format=json" expect={{ stdout: { regex: "\"method\":\\s*\"CLI\",\\s*\"url\":\\s*\"index[.]php\"" } }} />
       <Verify command="lando xhprof on" expect={{ stdout: { regex: "XHProf [0-9.]+ is on" } }} />
       <Fetch url="{{route:app}}/?resumed=1" expect={{ status: 200, body: { regex: "fib[(]25[)] = 75025" } }} />
       <Verify command="lando exec profiler -- wget -qO- http://127.0.0.1/" expect={{ stdout: { regex: "resumed=[*]" } }} />
@@ -268,6 +408,28 @@ expect(JSON.parse(lastRun.stdout).result.target.runs.targets).toEqual([{ kind: "
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="profiles-without-a-running-xhgui" render={false} reason="profile:list and profile:show name the next step when the app never started or has no XHGui service, and MCP offers them only when allowed">
+    <Step name="scaffold">
+      <UseFixture name="xhprof-demo" />
+    </Step>
+    <Step name="never-started">
+      <Verify command="lando profile:list --format=json" expectExit={1} expect={{ stdout: { regex: "AppNotRunningError[\\s\\S]*lando start" } }} />
+      <Verify command="lando profile:show --limit 0 --format=json" expectExit={2} expect={{ stdout: { regex: "whole number from 1 to 1000" } }} />
+      <Verify command="lando profile:show --format=json" expectExit={1} expect={{ stdout: { regex: "AppNotRunningError[\\s\\S]*lando start" } }} />
+    </Step>
+    <Step name="agents-need-both-allowed">
+      <Verify command="lando mcp --list --format=json" expect={{ stdout: { not: { regex: "\"profile:" } } }} />
+      <Verify command="lando mcp --list --allow profile:list --allow profile:show --format=json" expect={{ stdout: { regex: "\"id\":\"profile:list\"[^}]*\"source\":\"allow\"[\\s\\S]*\"id\":\"profile:show\"[^}]*\"source\":\"allow\"" } }} />
+    </Step>
+    <Step name="no-xhgui">
+      <Run command="lando app:config:unset services.profiler" />
+      <Verify command="lando profile:list --format=json" expectExit={1} expect={{ stdout: { regex: "ProfilerServiceError[\\s\\S]*type: xhgui" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
     </Step>
   </Scenario>
 

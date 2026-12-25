@@ -1874,6 +1874,38 @@ Arguments:
 | --- | --- |
 | `spec` | Package spec (e.g. prettier@latest, @astrojs/cli) |
 
+## `lando profile:list`
+
+List the PHP requests and scripts XHProf profiled, newest first.
+
+Provided by `@lando/service-lando`.
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--limit` | Number of runs to show, 1 to 1000. |
+
+## `lando profile:show`
+
+Show which functions took the time in a PHP profile, and what called them.
+
+Provided by `@lando/service-lando`.
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `id` | Run id from `lando profile:list`. The newest run when omitted. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--function` | Show only this function, with the functions that call it and the functions it calls. |
+| `--limit` | Number of functions, callers, or callees to show, 1 to 1000. |
+| `--sort` | Order of the functions: self wall time (the default), wall time including called functions, self cpu time, self memory, or calls. (one of `self`, `wall`, `cpu`, `memory`, `calls`) |
+
 ## `lando schedule:list`
 
 List scheduled jobs with their next run, last run, and scheduler state.
