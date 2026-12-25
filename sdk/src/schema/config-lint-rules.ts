@@ -124,12 +124,13 @@ export const CONFIG_LINT_RULES = {
       },
       {
         id: "settings.key",
-        summary: "A settings map such as `ini` has a key that is not a directive name of the target file.",
+        summary:
+          "A settings map (`ini`, `cnf`, or `conf`) has a key that is not a setting name of the target program.",
       },
       {
         id: "settings.nested-map",
         summary:
-          "A settings map such as `ini` nests a map under a key. Directive names are flat: write `date.timezone` as one key.",
+          "A settings map (`ini`, `cnf`, or `conf`) nests a map under a key. Names are flat: write `date.timezone` as one key, and write MySQL options directly under `cnf` without a `[mysqld]` section.",
       },
     ],
   },
@@ -156,7 +157,7 @@ export const CONFIG_LINT_RULES = {
     stages: ["resolve", "planning"],
     severities: ["error"],
     summary:
-      "Service configuration: an unknown app primary service, native port variables, reserved ports, unsupported versions, storage scopes, duplicate log source ids, `appMount`, `webroot` or `ini` on a type without support, settings a service type cannot render, and endpoint declarations.",
+      "Service configuration: an unknown app primary service, native port variables, reserved ports, unsupported versions, storage scopes, duplicate log source ids, `appMount`, `webroot`, `ini`, `cnf`, or `conf` on a type without support, settings a service type cannot render, and endpoint declarations.",
     examplePaths: [
       "services.db.environment.PGPORT",
       "services.web.endpoints",
@@ -185,7 +186,7 @@ export const CONFIG_LINT_RULES = {
       {
         id: "settings.not-repeatable",
         summary:
-          "A list for a directive that takes one value; for PHP only `extension` and `zend_extension` repeat.",
+          "A list for a directive that takes one value (for PHP only `extension` and `zend_extension` repeat), or one database setting under two spellings: a `cnf` option with `-` and with `_`, or a `conf` setting in two letter cases.",
       },
       {
         id: "settings.managed-key",
@@ -260,6 +261,11 @@ export const CONFIG_LINT_RULES = {
       {
         id: "settings.post-exceeds-memory",
         summary: "PHP `memory_limit` is below `post_max_size`, so a large request can exhaust memory.",
+      },
+      {
+        id: "settings.fixed-at-creation",
+        summary:
+          "A `cnf` option such as `lower_case_table_names` must keep the value the database was created with.",
       },
       {
         id: "upload-dirs.repeats-webroot",

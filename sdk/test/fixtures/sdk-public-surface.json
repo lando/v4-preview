@@ -2658,7 +2658,13 @@
       "physicalVolumeLockKey",
       "requireObservedExit"
     ],
-    "./settings": ["INI_KEY_PATTERN", "phpIniDialect", "renderSettings"],
+    "./settings": [
+      "INI_KEY_PATTERN",
+      "MYSQL_CNF_KEY_PATTERN",
+      "mysqlCnfDialect",
+      "phpIniDialect",
+      "renderSettings"
+    ],
     "./task-progress": [
       "CurrentTaskDetail",
       "makeTaskTree",

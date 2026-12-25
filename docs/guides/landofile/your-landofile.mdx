@@ -248,6 +248,8 @@ Compare individual layers with `lando app:config --source raw --format=json`, or
 - Scheduled jobs match by `name`. See [Change a job in a local layer](../services/schedule.mdx#change-a-job-in-a-local-layer).
 - Every other list replaces, including scalar arrays, tooling `cmds`, event step lists, and opaque extension arrays. A step's `service` is where it runs, not a merge identity.
 
+The settings maps `ini`, `cnf`, and `conf` are maps, not lists, so they merge key by key like `environment`: a local layer changes the options it names and keeps the rest.
+
 Route identities with template expressions match by their literal text, including case. Untouched `both` entries stay authored; matching one of their schemes splits only that entry.
 
 An explicitly empty array (`[]`) clears any inherited list. Omit a key to leave its inherited value alone. To replace a value whole or delete a key, use `!override` or `!reset` ([below](#replace-or-remove-a-value-with-override-and-reset)). See the generated [Landofile schema reference](../../reference/schemas/landofile-shape.mdx#layer-merge-rules) for per-field rules.
@@ -1899,6 +1901,17 @@ expect(yield* Effect.promise(() => file.text())).toBe(
       <Verify command="lando app:config --format=json" expect={{ stdout: { not: { regex: "composer install|seed" } } }} />
     </Step>
     <Step name="cleanup-schema-layers">
+      <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="settings-layers" render={false} reason="A local layer merges cnf by option name">
+    <Step name="write-layers">
+      <Run command={`lando bun -e 'await Bun.write(".lando.yml", "name: settings-layers\\nservices:\\n  db:\\n    type: mysql\\n    cnf:\\n      max_allowed_packet: 256M\\n      max_connections: 77\\n"); await Bun.write(".lando.local.yml", "services:\\n  db:\\n    cnf:\\n      max_allowed_packet: 64M\\n")'`} />
+    </Step>
+    <Step name="inspect-merged-settings">
+      <Verify command="lando app:config get services.db.cnf --format=json --jq '.result.value'" expect={{ stdout: { regex: "^\\{\"max_allowed_packet\":\"64M\",\"max_connections\":77\\}\\s*$" } }} />
+    </Step>
+    <Step name="cleanup-settings-layers">
       <Cleanup />
     </Step>
   </Scenario>

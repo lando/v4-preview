@@ -65,34 +65,45 @@ describe("MySQL PHP client selection", () => {
     expect(String(mysqlStep?.command)).toContain("mysql-9.7-lts");
   });
 
-  test("Given a custom MySQL image and PHP auto selection, when planning, then it requires explicit compatibility", async () => {
-    const customImage = `example/mysql-custom@sha256:${"deadbeef".repeat(8)}`;
-    const planned = planMysqlApp({
-      [ServiceName.make("app")]: { type: "php:8.3" },
-      [ServiceName.make("db")]: { type: "mysql", image: customImage, home: false },
-    });
+  test.each([
+    { type: "mysql", image: `example/mysql-custom@sha256:${"deadbeef".repeat(8)}` },
+    ...["mysql", "mysql:9", "mysql:lts", "docker.io/library/mysql:innovation"].map((image) => ({
+      type: "mysql:8.0",
+      image,
+    })),
+  ])(
+    "Given $type running $image and PHP auto selection, when planning, then it requires an explicit client",
+    async ({ type, image }) => {
+      const planned = planMysqlApp({
+        [ServiceName.make("app")]: { type: "php:8.3" },
+        [ServiceName.make("db")]: { type, image, home: false },
+      });
 
-    await expect(planned).rejects.toMatchObject({
-      _tag: "LandofileValidationError",
-      issues: [
-        {
-          path: ["services", "app", "dbClient"],
-          message:
-            "Automatic client selection on app failed because db runs a custom image and Lando can't tell its MySQL version.",
-          suggestion:
-            "Set services.app.dbClient to the version db runs (mysql:8.0, mysql:8.4, or mysql:9.7), or false to install no client.",
-        },
-      ],
-    });
-  });
+      await expect(planned).rejects.toMatchObject({
+        _tag: "LandofileValidationError",
+        issues: [
+          {
+            path: ["services", "app", "dbClient"],
+            message:
+              "Automatic client selection on app failed because Lando can't tell which MySQL version db's image runs.",
+            suggestion:
+              "Set services.app.dbClient to the version db runs (mysql:8.0, mysql:8.4, or mysql:9.7), or false to install no client.",
+          },
+        ],
+      });
+    },
+  );
 
   test.each([
-    ["mysql:8.0.36", "8.0"],
-    ["docker.io/library/mysql:8.4.3-oraclelinux9", "8.4"],
-  ])("Given the official image %s, when planning, then PHP gets the %s client", async (image, version) => {
+    ["mysql", "mysql:8.0.36", "8.0"],
+    ["mysql", "docker.io/library/mysql:8.4.3-oraclelinux9", "8.4"],
+    ["mysql:8.0", "mysql:8.4.3", "8.4"],
+    ["mysql:8.4", "example/mysql:latest", "8.4"],
+    ["mysql:8.4", `mysql@sha256:${"deadbeef".repeat(8)}`, "8.4"],
+  ])("Given %s running %s, when planning, then PHP gets the %s client", async (type, image, version) => {
     const plan = await planMysqlApp({
       [ServiceName.make("app")]: { type: "php:8.3" },
-      [ServiceName.make("db")]: { type: "mysql", image },
+      [ServiceName.make("db")]: { type, image, home: false },
     });
     const app = plan.services[ServiceName.make("app")];
     if (app === undefined) throw new Error("PHP app service missing");
