@@ -398,7 +398,7 @@ lando start
 lando psql -c 'SHOW server_version;'
 ```
 
-A newer PostgreSQL major can't open an older one's data directory, so Lando copies the data across before the new server starts. It doesn't ask, and there's no flag to pass. `lando restart`, `lando rebuild`, a start of only `db` with `--service`, and a tooling command that starts the app, such as `lando psql`, all do the same.
+A newer PostgreSQL major can't open an older one's data directory, so Lando copies the data across before the new server starts. That works from PostgreSQL 9.6 on, and you can skip majors. It doesn't ask, and there's no flag to pass. `lando restart`, `lando rebuild`, a start of only `db` with `--service`, and a tooling command that starts the app, such as `lando psql`, all do the same.
 
 Lando gets the old version's image while the database still runs. Then it stops the database and saves a restore point. The old image exports everything with `pg_dumpall`, the new image loads it into a fresh data directory, and Lando replaces the volume's contents once all of it has loaded. Until then the data is unchanged. If you press Ctrl-C or the move fails, the old container comes back up on the old data. If the command is killed, the next `lando start` finishes the move or undoes it.
 

@@ -66,6 +66,8 @@ export const PROVIDER_SUITE_IMAGES: ReadonlyMap<string, readonly string[]> = new
       "docker.io/library/mysql:8.0.36",
       "docker.io/library/mysql:8.4",
       "docker.io/library/mysql:9.7",
+      "docker.io/library/postgres:9.6",
+      "docker.io/library/postgres:10",
       "docker.io/library/postgres:13",
       "docker.io/library/postgres:14",
       "docker.io/library/postgres:15",

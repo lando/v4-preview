@@ -970,7 +970,7 @@ Reading a volume's records has one of four results:
 - A `verified` version equal to the desired series is current, and an older one is an upgrade from that version.
 - Everything else proves no version: `unavailable`, any other `floor`, and a version that cannot be compared. It is an upgrade from the applied series when that series is known and older and the policy is not `unsupported`, and otherwise unverified. The applied series never refuses anything.
 
-**PostgreSQL migration.** The `postgres` type moves data to a newer major with `pg_dumpall` run by the old image and `psql` run by the new one, both with `bash`. The new directory keeps the old one's bootstrap superuser, default encoding and locale, checksum setting, owner, `pg_hba.conf`, `pg_ident.conf`, and settings stored in the data directory. A file or directory in the data directory that PostgreSQL did not create is copied when it takes at most 256 KiB.
+**PostgreSQL migration.** The `postgres` type moves data from PostgreSQL 9.6 or newer to a newer major with `pg_dumpall` run by the old image and `psql` run by the new one, both with `bash`. The new directory keeps the old one's bootstrap superuser, default encoding and locale, checksum setting, owner, `pg_hba.conf`, `pg_ident.conf`, and settings stored in the data directory. A file or directory in the data directory that PostgreSQL did not create is copied when it takes at most 256 KiB.
 
 Both commands receive the settings the service gives its server as `name=value` arguments: from `conf` and `extraArgs`, or, when the service sets `command` or `entrypoint`, from the server arguments in those, written as an argv, a string, or a `sh -c` script. A word a shell would expand (one that contains `$`) is left out, because only the service's own shell knows its value. When they name a `config_file`, both commands mount that file. The new server runs with those settings. It also takes `shared_preload_libraries` and every setting whose name contains a dot from the data directory, as defaults that the arguments override, because some extensions load only into a server that preloads their library and has their settings. A setting the new server rejects fails with `new-server`; one it cannot check because a file is missing is left out.
 
@@ -1532,7 +1532,7 @@ Return `{ service, from, to, restorePoint? }` rows in optional `dataVersionChang
 - The provider declares `volumeSubpath`. This and the mount are checked before the database is stopped.
 - Every environment value and secret file of the services in that apply resolves.
 - The volume has the generation the lock is bound to, the applied container is stopped or absent, and no other container runs on the volume except generated companions. Each read of a container or volume for this has a 10-second limit and is tried up to three times when it runs out of time.
-- The free space, measured on the filesystem of the volume, is not known to be less than the space the data uses.
+- The free space, measured on the filesystem of the volume, is not known to be less than the space the data uses. A partial copy that a killed migration left in the volume counts as free space, because the next copy removes it first.
 
 If finishing an interrupted publication already brought in the new data, do nothing.
 

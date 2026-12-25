@@ -22,6 +22,7 @@ unset LC_ALL PGDATABASE PGUSER PGHOST PGPORT PGSERVICE PGPASSWORD PGCLIENTENCODI
 # A database or role can carry settings that would stop a dump, a load, or the queries here.
 export PGOPTIONS='-c default_transaction_read_only=off -c statement_timeout=0'
 data=$LANDO_DATA_DIR
+major=$(postgres --version | sed 's/^[^0-9]*\\([0-9]*\\).*/\\1/')
 work=$(mktemp -d /tmp/lando-migration.XXXXXX)
 fail() { printf '${DATA_MIGRATION_REASON_MARKER} %s\\n' "$(printf '%s ' "$@" | tr -s '[:space:]' ' ' | sed 's/ $//')" >&2; exit 1; }
 note() { printf '${DATA_MIGRATION_NOTE_MARKER} %s\\n' "$(printf '%s ' "$@" | tr -s '[:space:]' ' ' | sed 's/ $//')" >&2; }
@@ -48,8 +49,9 @@ printf 'local all all trust\\n' >"$work/hba"
 : >"$work/ident"
 # Jobs that extensions run on a schedule would change the data during the copy.
 private=(-c "data_directory=$data" -c listen_addresses= -c port=5432 -c "unix_socket_directories=$work" -c external_pid_file= -c logging_collector=off
-  -c log_destination=stderr -c lc_messages=C -c archive_mode=off -c max_logical_replication_workers=0
+  -c log_destination=stderr -c lc_messages=C -c archive_mode=off
   -c cron.launch_active_jobs=off -c timescaledb.max_background_workers=0)
+[ "$major" -lt 10 ] || private+=(-c max_logical_replication_workers=0)
 # Statements hold the app's data, so none of them are logged.
 server=("\${private[@]}" -c "hba_file=$work/hba" -c "ident_file=$work/ident" -c ssl=off -c autovacuum=off -c log_statement=none
   -c log_min_duration_statement=-1 -c log_min_error_statement=panic -c dynamic_shared_memory_type=mmap)
@@ -77,13 +79,13 @@ select md5(string_agg(k, chr(10) order by k collate \\"C\\")) from (
     rolbypassrls, rolconnlimit, rolpassword, to_json(rolvaliduntil at time zone 'UTC')) as k
   from pg_authid where rolname !~ '^pg_'
   union all select distinct concat_ws(' ', 'member', to_json(pg_get_userbyid(roleid)::text), to_json(pg_get_userbyid(member)::text))
-  from pg_auth_members) r"
+  from pg_auth_members where pg_get_userbyid(member) !~ '^pg_') r"
 # Settings in files of the data directory. The last one of a name wins.
 settings_sql="
 select concat_ws(':', 'setting', case when sourcefile ~ '/postgresql[.]auto[.]conf\\$' then 'auto' else 'conf' end,
   name, replace(encode(textsend(setting), 'base64'), chr(10), ''))
 from (select distinct on (lower(name)) * from pg_file_settings
-  where name is not null and starts_with(sourcefile, current_setting('data_directory') || '/')
+  where name is not null and strpos(sourcefile, current_setting('data_directory') || '/') = 1
   order by lower(name), seqno desc) s
 where lower(name) not in ('data_directory', 'config_file', 'hba_file', 'ident_file', 'external_pid_file')"
 `;
@@ -107,8 +109,9 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 143' TERM INT HUP
 
-[ ! -L "$data/pg_wal" ] || fail separate-wal
-[ ! -e "$data/standby.signal" ] || fail standby
+# PostgreSQL 10 renamed pg_xlog to pg_wal, and 12 replaced recovery.conf.
+[ ! -L "$data/pg_wal" ] && [ ! -L "$data/pg_xlog" ] || fail separate-wal
+[ ! -e "$data/standby.signal" ] && [ ! -e "$data/recovery.conf" ] || fail standby
 # Only the server itself knows the name of its first superuser. This also finishes crash recovery.
 first_superuser() {
   as postgres --single -D "$data" "$@" template1 >"$work/boot" 2>"$work/single" \\
@@ -129,7 +132,6 @@ boot=$(sed -n 's/^.*"lando-boot=\\([0-9a-f]*\\);".*$/\\1/p' "$work/boot")
 [ -n "$boot" ] || fail old-server "$(last_error "$work/single")"
 boot=$(unhex "$boot")
 
-major=$(sql template1 "select current_setting('server_version_num')::int / 10000")
 names() { sql template1 "select string_agg(distinct quote_ident($1), ', ') from $2"; }
 found=$(names spcname "pg_tablespace where spcname not in ('pg_default', 'pg_global')")
 [ -z "$found" ] || fail tablespaces "$found"
@@ -147,8 +149,10 @@ encoded() { printf "replace(encode(textsend((%s)::text), 'base64'), chr(10), '')
 
 found=$(names slot_name pg_replication_slots)
 [ -z "$found" ] || note slots "$found"
-found=$(names subname pg_subscription)
-[ -z "$found" ] || note subscriptions "$found"
+if [ "$major" -ge 10 ]; then
+  found=$(names subname pg_subscription)
+  [ -z "$found" ] || note subscriptions "$found"
+fi
 
 echo '${FORMAT}'
 echo "from:$major"
@@ -190,11 +194,11 @@ while read -r name <&3; do
   # pg_dumpall leaves out what is set on these two databases themselves, and for all roles.
   case $name in template1 | postgres)
     sql template1 "
-      with d as (select * from pg_database where datname = $this), g as (select d.datname, a.* from d, aclexplode(datacl) a)
+      with d as (select oid as id, * from pg_database where datname = $this), g as (select d.datname, a.* from d, aclexplode(datacl) a)
       select 'after:$key:' || $(encoded statement) from (
         select 0 as step, format('ALTER DATABASE %I OWNER TO %I', datname, pg_get_userbyid(datdba)) as statement from d
         union all select 1, format('ALTER DATABASE %I CONNECTION LIMIT %s IS_TEMPLATE %s', datname, datconnlimit, datistemplate::text) from d
-        union all select 1, format('COMMENT ON DATABASE %I IS %L', datname, shobj_description(oid, 'pg_database')) from d
+        union all select 1, format('COMMENT ON DATABASE %I IS %L', datname, shobj_description(id, 'pg_database')) from d
         union all select 2, format('%s SET %I TO %s',
             case when setdatabase = 0 then 'ALTER ROLE ALL' when setrole = 0 then format('ALTER DATABASE %I', datname)
               else format('ALTER ROLE %I IN DATABASE %I', pg_get_userbyid(setrole), datname) end, split_part(entry, '=', 1),
@@ -202,7 +206,7 @@ while read -r name <&3; do
               then coalesce((select string_agg(quote_literal(case when m[1] like '\\"%' then replace(substr(m[1], 2, length(m[1]) - 2), '\\"\\"', '\\"') else m[1] end), ', ' order by n)
                 from regexp_matches(substr(entry, strpos(entry, '=') + 1), '(\\"(?:[^\\"]|\\"\\")*\\"|[^, \\"]+)', 'g') with ordinality r(m, n)), quote_literal(''))
               else quote_literal(substr(entry, strpos(entry, '=') + 1)) end)
-          from d join pg_db_role_setting s on setdatabase = d.oid or (datname = 'template1' and setdatabase = 0 and setrole = 0),
+          from d join pg_db_role_setting s on setdatabase = d.id or (datname = 'template1' and setdatabase = 0 and setrole = 0),
             unnest(setconfig) entry
         union all select 3, format('REVOKE ALL ON DATABASE %I FROM PUBLIC', datname) from d where datacl is not null
         union all select 4, format('GRANT %s ON DATABASE %I TO %s%s', privilege_type, datname,
@@ -219,6 +223,7 @@ for entry in * .[!.]*; do
     base | global | PG_VERSION | postgresql.conf | postgresql.auto.conf | current_logfiles | log | lost+found | .lando*) ;;
     pg_commit_ts | pg_dynshmem | pg_logical | pg_multixact | pg_notify | pg_replslot | pg_serial | pg_snapshots) ;;
     pg_stat | pg_stat_tmp | pg_subtrans | pg_tblspc | pg_twophase | pg_wal | pg_xact | pg_hba.conf | pg_ident.conf) ;;
+    pg_xlog | pg_clog | pg_log) ;;
     postmaster.pid | postmaster.opts | .s.PGSQL.* | backup_label* | backup_manifest | tablespace_map* | core | core.[0-9]*) ;;
     *)
       [ -e "$entry" ] || continue
@@ -276,7 +281,6 @@ while IFS= read -r line; do
 done
 [ -n "$begun" ] || fail stream-incomplete
 
-major=$(postgres --version | sed 's/^[^0-9]*\\([0-9]*\\).*/\\1/')
 [ "$major" -gt "$from" ] || fail not-newer
 collate=$(unb64 "$collate") ctype=$(unb64 "$ctype") locale=$(unb64 "$locale") rules=$(unb64 "$rules")
 install -d -m 700 -o postgres -g postgres "$data"

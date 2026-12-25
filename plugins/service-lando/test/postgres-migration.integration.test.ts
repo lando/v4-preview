@@ -175,23 +175,28 @@ const RICH_CHECKS = {
 };
 
 describe("PostgreSQL migration", () => {
-  test.skipIf(live === undefined)(
-    "a newer major on another base image gets everything the old server held",
-    async () => {
-      const source = await seed("16", RICH, {
-        after: `echo "host all all 10.9.9.9/32 scram-sha-256" >>pg_hba.conf; printf kept >custom.txt`,
+  test.skipIf(live === undefined).each([
+    ["16", "17-alpine"],
+    // Servers from before subscriptions, pg_wal and the built-in monitoring roles, and before starts_with().
+    ["9.6", "18"],
+    ["10", "18"],
+  ])(
+    "%s to %s gets everything the old server held",
+    async (from, to) => {
+      const source = await seed(from, RICH, {
+        after: `echo "host all all 10.9.9.9/32 md5" >>pg_hba.conf; printf kept >custom.txt`,
       });
-      const dumped = await dumpOf("16", source);
+      const dumped = await dumpOf(from, source);
       expect({ exit: dumped.exit, err: dumped.err }).toEqual({ exit: 0, err: "" });
-      const loaded = await loadOf("17-alpine", dumped.out);
+      const loaded = await loadOf(to, dumped.out);
 
       expect(loaded.exit).toBe(0);
       // PostgreSQL 17 removed the setting.
       expect(loaded.err).toContain(`${DATA_MIGRATION_NOTE_MARKER} setting old_snapshot_threshold\n`);
       expect(notes).toHaveProperty("setting");
       const [before, after] = [
-        await query("16", source, RICH_CHECKS),
-        await query("17-alpine", loaded.out, {
+        await query(from, source, RICH_CHECKS),
+        await query(to, loaded.out, {
           ...RICH_CHECKS,
           files:
             "SELECT pg_read_file('custom.txt') || ' ' || (SELECT count(*) FROM pg_hba_file_rules WHERE address = '10.9.9.9')",
