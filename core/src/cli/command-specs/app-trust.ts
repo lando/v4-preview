@@ -10,7 +10,11 @@ import {
 import { admitProjectExposures } from "@lando/engine/project-approval/exposure";
 import { projectGitApprovalLayer } from "@lando/engine/project-approval/git";
 import { admitProjectHostCode } from "@lando/engine/project-approval/host-code";
-import { ApprovedOutsideFile, describeOutsideFile } from "@lando/engine/project-approval/outside-files";
+import {
+  ApprovedOutsideFile,
+  ApprovedOutsidePath,
+  describeOutsideFile,
+} from "@lando/engine/project-approval/outside-files";
 import { admitProjectScripts } from "@lando/engine/project-approval/scripts";
 import { admitProjectTypeScript, revokeProjectHostApproval } from "@lando/engine/project-approval/typescript";
 import { layerDefault as landofileLayer, loadLandofileLayers } from "@lando/engine/services/landofile-live";
@@ -32,8 +36,9 @@ const AppTrustResult = Schema.Struct({
   appRoot: Schema.String,
   action: Schema.Literals(["approved", "revoked"]),
   files: Schema.Array(Schema.String),
-  outsideFiles: Schema.Array(ApprovedOutsideFile).annotate({
-    description: "Files outside the project that the approved event steps read or write.",
+  outsideFiles: Schema.Array(Schema.Union([ApprovedOutsideFile, ApprovedOutsidePath])).annotate({
+    description:
+      "Files and folders outside the project that the approval covers: those event steps read or write (`step`), and those mounts and secrets give a container (`setting`).",
   }),
 });
 
@@ -95,8 +100,8 @@ const run = Effect.fn("AppTrustCommand.run")(function* (input: unknown) {
       return {
         appRoot: root,
         action: "approved" as const,
-        files: [...new Set([...files, ...scripts, ...gitFiles, ...hostCode.files, ...exposures])],
-        outsideFiles: hostCode.outsideFiles,
+        files: [...new Set([...files, ...scripts, ...gitFiles, ...hostCode.files, ...exposures.files])],
+        outsideFiles: [...hostCode.outsideFiles, ...exposures.outsideFiles],
       };
     }),
   ).pipe(Effect.provideService(ProjectApprovalRootPin, pin));
@@ -119,9 +124,11 @@ export const appTrustSpec = {
         `Revoked project host approvals for ${root}.`,
       );
     }
-    const outside = outsideFiles.map(({ step, path, leadsTo }) => ({
-      label: escapeDiagnosticText(formatValidationIssuePath(step.path)),
-      value: escapeDiagnosticText(describeOutsideFile(path, leadsTo)),
+    const outside = outsideFiles.map((entry) => ({
+      label: escapeDiagnosticText(
+        formatValidationIssuePath(("step" in entry ? entry.step : entry.setting).path),
+      ),
+      value: escapeDiagnosticText(describeOutsideFile(entry.path, entry.leadsTo)),
     }));
     return uiDocumentResult(
       uiVerdict({

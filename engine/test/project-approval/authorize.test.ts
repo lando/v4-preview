@@ -61,7 +61,11 @@ test("a changed native identity refuses before the decision and leaves no grant"
             }),
           ),
         );
-        expect(denied._tag).toBe("HostApprovalRequiredError");
+        expect(denied).toMatchObject({
+          _tag: "HostApprovalRequiredError",
+          message: expect.stringContaining("project directory was moved, replaced"),
+          remediation: expect.stringContaining("run the command again"),
+        });
         expect(decisions).toBe(0);
         expect(yield* store.has({ ...first, canonicalRoot })).toBe(false);
       }).pipe(Effect.provideService(ProjectApprovalRootPin, pin)),

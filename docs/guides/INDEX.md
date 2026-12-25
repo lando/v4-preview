@@ -350,7 +350,10 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | router enablement, endpoint-aware URL scans, scanner overrides, and `lando check` | `docs/guides/services/router-and-scanner.mdx` | Shipped |
 | - | - | unmatched proxy host diagnostic pages | `docs/guides/subsystems/proxy-traefik.mdx` | Shipped |
 | - | - | host SSH agent forwarding for 1Password and YubiKey keys | `docs/guides/subsystems/ssh-host-agent.mdx` | Shipped |
-| - | - | secret stores: env and 1Password `${secret:...}` references, secret files, and build secrets | `docs/guides/config/secret-stores.mdx` | Shipped |
+| - | - | secret stores: env and 1Password `${secret:...}` references, masking, and credentials in git | `docs/guides/config/secret-stores.mdx` | Shipped |
+| - | - | secret files: give a service a secret as a file | `docs/guides/config/secret-files.mdx` | Shipped |
+| - | - | build secrets: use a secret in an image build | `docs/guides/config/build-secrets.mdx` | Shipped |
+| - | - | secrets in tooling commands, event steps, and var commands | `docs/guides/config/secrets-in-commands.mdx` | Shipped |
 | n/a | n/a | sign commits with the host gpg-agent | `docs/guides/subsystems/gpg-agent.mdx` | Shipped |
 | - | - | Typesense via Compose passthrough | `docs/guides/services/typesense.mdx` | Shipped |
 | - | - | FrankenPHP via Compose passthrough | `docs/guides/services/frankenphp.mdx` | Shipped |

@@ -7,7 +7,7 @@ import { type AppPlan, PortablePath, ServiceName, type ServicePlan } from "@land
 import { StateStore } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { makeTestStateStore } from "@lando/state-store/testing";
-import { Effect, Result } from "effect";
+import { Effect, Layer, Result } from "effect";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import {
   admitProjectExposures,
@@ -16,6 +16,7 @@ import {
   recheckProjectExposure,
   rememberProjectExposure,
 } from "../../src/project-approval/exposure.ts";
+import * as BunFileSystem from "../../src/services/file-system.ts";
 import { planApp } from "../plan-app.ts";
 
 let temp = "";
@@ -62,7 +63,7 @@ const app = async (services: string, file = landofile, store = makeTestStateStor
           },
         },
       },
-      PluginRegistryLayer.layer,
+      Layer.merge(PluginRegistryLayer.layer, BunFileSystem.layer),
     ),
   );
   /** What a start of these services still asks to review. */
@@ -119,7 +120,7 @@ test.each([
 ])("approving a project covers %s", async (_label, derived, type, rest) => {
   const { plan, review, trust } = await app(WEB.replace("TYPE", type) + rest);
   expect(Object.keys(plan.services)).toContain(derived);
-  expect(await review(plan.services)).toEqual(["services.web.mounts"]);
+  expect(await review(plan.services)).toEqual(["services.web.mounts.0"]);
 
   await trust();
 
@@ -256,7 +257,7 @@ secrets:
   unused:
     file: ../outside/token
 `);
-  const finding = (reason: string, line: number, ...path: string[]) => ({
+  const finding = (reason: string, line: number, ...path: (string | number)[]) => ({
     severity: "info",
     rule: "landofile.host-access",
     reason,
@@ -268,14 +269,14 @@ secrets:
   const found = await findings();
   expect(found).toHaveLength(3);
   expect(found).toMatchObject([
-    finding("bind-mount", 7, "services", "web", "mounts"),
+    finding("bind-mount", 8, "services", "web", "mounts", 0),
     finding("secret-file", 17, "secrets", "runtime", "file"),
     finding("secret-file", 19, "secrets", "build_only", "file"),
   ]);
 
   const token = `${join(await realpath(temp), "outside/token")} for web`;
   expect(await asked(plan.services)).toEqual([
-    { setting: "services.web.mounts", detail: await realpath(join(temp, "outside")) },
+    { setting: "services.web.mounts.0", detail: await realpath(join(temp, "outside")) },
     { setting: "secrets.runtime.file", detail: token },
     { setting: "secrets.build_only.file", detail: token },
   ]);
@@ -333,6 +334,16 @@ secrets:
     expect(await changed.review(changed.plan.services)).toEqual(secret);
   }
 
+  // A secret-store reference of the same name reads no host file, so it asks nothing.
+  for (const extra of [
+    worker("    secrets:\n      - '${secret:token}'\n"),
+    worker("    secrets:\n      - source: '${secret:op://team/npm/key}'\n        target: /etc/app/token\n"),
+    worker("    build:\n      secrets: ['${secret:token}']\n      artifact:\n        - 'true'\n"),
+  ]) {
+    const reference = await load(extra);
+    expect(await reference.review(reference.plan.services)).toEqual([]);
+  }
+
   const again = await load(unchanged);
   expect(await again.review(again.plan.services)).toEqual([]);
 });
@@ -351,5 +362,90 @@ secrets:
   token:
     file: ./dangling
 `);
-  expect(await lint()).toEqual(["services.web.mounts"]);
+  expect(await lint()).toEqual(["services.web.mounts.0"]);
+});
+
+test("the prompt, app:trust, and lint name where a link outside the project leads", async () => {
+  const outside = join(temp, "outside");
+  await Bun.write(join(outside, "token"), "a token");
+  await Bun.write(join(outside, "app.conf"), "a setting");
+  await symlink(outside, join(temp, "project/data"));
+  await symlink(join(outside, "token"), join(temp, "project/token"));
+  await symlink(join(outside, "app.conf"), join(temp, "project/app.conf"));
+  const { plan, asked, findings, trust } = await app(`  web:
+    type: compose
+    image: alpine:3.22
+    command: sleep infinity
+    appMount:
+      target: /srv/app
+      includes: [./data/]
+    mounts:
+      - ./data:/data
+      - type: bind
+        source: OUTSIDE
+        target: /direct
+    configs:
+      - source: settings
+        target: /etc/app.conf
+    secrets: [token]
+configs:
+  settings:
+    file: ./app.conf
+secrets:
+  token:
+    file: ./token
+`);
+  const reached = [
+    { setting: "services.web.mounts.0", path: "data", target: outside },
+    { setting: "services.web.mounts.1", path: outside, target: outside },
+    { setting: "configs.settings.file", path: "app.conf", target: join(outside, "app.conf") },
+    { setting: "services.web.appMount.includes.0", path: "data", target: outside },
+    { setting: "secrets.token.file", path: "token", target: join(outside, "token") },
+  ];
+  const says = ({ path, target }: (typeof reached)[number]) =>
+    path === target ? target : `${path} leads to ${target}`;
+
+  const prompted = await asked(plan.services);
+  expect(prompted).toHaveLength(reached.length);
+  expect(prompted).toEqual(
+    expect.arrayContaining(
+      reached.map((item) => ({
+        setting: item.setting,
+        detail: item.path === "token" ? `${says(item)} for web` : says(item),
+      })),
+    ),
+  );
+
+  const linted = (await findings()).map(({ path, message }) => ({ setting: path.join("."), message }));
+  expect(linted).toHaveLength(reached.length);
+  for (const { setting, path, target } of reached)
+    expect(linted).toContainEqual({
+      setting,
+      message: `${path === target ? `${target} is outside the project` : `${path} leads to ${target}, outside the project`}. Project host access requires approval before it takes effect.`,
+    });
+
+  const { files, outsideFiles } = await trust();
+  expect(files).toEqual([landofile]);
+  expect(outsideFiles).toHaveLength(reached.length);
+  for (const { setting, path, target } of reached)
+    expect(outsideFiles).toContainEqual({
+      setting: {
+        file: landofile,
+        path: setting.split(".").map((part) => (/^\d+$/u.test(part) ? Number(part) : part)),
+      },
+      path,
+      leadsTo: { kind: "path", target },
+    });
+});
+
+test("app:trust reports no outside path for a project that stays inside", async () => {
+  await mkdir(join(temp, "project/data"));
+  const { trust, findings } = await app(`  web:
+    type: compose
+    image: alpine:3.22
+    privileged: true
+    mounts: ["./data:/data"]
+`);
+  expect(await findings()).toHaveLength(1);
+  expect(await trust()).toEqual({ files: [landofile], outsideFiles: [] });
 });

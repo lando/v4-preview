@@ -10,16 +10,17 @@ import { secretShellFreeTextPattern, shellFreeTextPattern } from "./authoring-te
 import { executionSiteSources } from "./execution-site-source.ts";
 import {
   type AuthoringExpressionExpectedType,
+  type SecretAdmission,
   isPlainAuthoringString,
 } from "./landofile-authoring-expression.ts";
 import { authoringJsonContainer } from "./landofile-authoring-wire.ts";
 import { SchemaExtensionValueAnnotationId, directiveMember } from "./landofile-directive-codec.ts";
 import { isInertLandofileValue } from "./landofile-inert-fields.ts";
-import { isSecretReferenceSite } from "./secret-site-annotation.ts";
+import { getSecretReferenceSite } from "./secret-site-annotation.ts";
 
 export interface DeriveAuthoringOptions {
   readonly partial: boolean;
-  readonly slotFor: (kind: AuthoringExpressionExpectedType, admitSecrets?: boolean) => AST.AST;
+  readonly slotFor: (kind: AuthoringExpressionExpectedType, admitSecrets?: SecretAdmission) => AST.AST;
   readonly rootExpression?: boolean;
   /** Read every value as data: each field keeps its own schema, with no expression arm or plain-text check. */
   readonly inert?: boolean;
@@ -159,7 +160,7 @@ const deriveTree = (
       ? Schema.optionalKey(schema).ast
       : schema.ast;
   };
-  const slot = (kind: AuthoringExpressionExpectedType, admitSecrets = false): AST.AST => {
+  const slot = (kind: AuthoringExpressionExpectedType, admitSecrets?: SecretAdmission): AST.AST => {
     const ast = options.slotFor(kind, admitSecrets);
     recordExpressionSlot(ast);
     return ast;
@@ -218,7 +219,9 @@ const deriveTree = (
     if (kind) {
       if (mode === "inert") return node;
       if (kind !== "string") return mode === "expression" ? union([node, slot(kind)]) : node;
-      const secretSite = isSecretReferenceSite(node);
+      const referenceSite = getSecretReferenceSite(node);
+      const admission =
+        referenceSite === undefined ? undefined : referenceSite === "grant" ? "whole" : "anywhere";
       const plainText = Schema.makeFilter(isPlainAuthoringString, {
         identifier: AST.resolveIdentifier(node),
         title: AST.resolveTitle(node),
@@ -229,14 +232,15 @@ const deriveTree = (
           ? {}
           : {
               toJsonSchema: () => ({
-                pattern: (secretSite ? secretShellFreeTextPattern : shellFreeTextPattern).source,
+                pattern: (admission === "anywhere" ? secretShellFreeTextPattern : shellFreeTextPattern)
+                  .source,
               }),
             }),
       });
       const leaf = Schema.make<Schema.Codec<string>>(node).check(plainText).ast;
       if (mode === "plain") return leaf;
       recordPlainTextAlternative(plainText);
-      return union([leaf, slot(kind, secretSite)]);
+      return union([leaf, slot(kind, admission)]);
     }
     switch (node._tag) {
       case "Declaration": {
