@@ -63,6 +63,7 @@ import {
   ensureWindowsPodmanMachine,
   recordRecreatedMachine,
 } from "./setup.ts";
+import { recordedMachineCreatedAt } from "./setup-machine-ownership.ts";
 
 const hostSecretsRedactor = () => standaloneSecretsRedactor({ ...process.env });
 
@@ -584,6 +585,18 @@ export const ensureRuntime = Effect.fn("ProviderLando.ensureRuntime")(function* 
     const runner = deps.machineRunner;
     if (runner === undefined) return yield* Effect.fail(missingMachineRunnerError(family));
     const ensureMachine = family === "darwin" ? ensureMacOSPodmanMachine : ensureWindowsPodmanMachine;
+    // Only a machine that does not answer gets here, so a socket whose activation was cut off is tried again.
+    const activateApiSocket = Effect.fnUntraced(function* (createdNow: boolean) {
+      if (runner.activateApiSocket === undefined) return;
+      const createdAt =
+        createdNow || deps.stateDir === undefined
+          ? undefined
+          : yield* recordedMachineCreatedAt(deps.stateDir);
+      // The name could belong to a machine someone made after removing Lando's.
+      const recorded =
+        createdAt !== undefined && runner.createdAt !== undefined && (yield* runner.createdAt) === createdAt;
+      if (createdNow || recorded) yield* runner.activateApiSocket;
+    });
     return yield* ensureMachineRuntime(
       deps,
       runner,
@@ -591,11 +604,7 @@ export const ensureRuntime = Effect.fn("ProviderLando.ensureRuntime")(function* 
         deps.prepareNativeInit === true ? runner : { ...runner, verifyNativeInit: Effect.void },
         undefined,
         deps.stateDir === undefined ? Effect.void : recordRecreatedMachine(deps.stateDir, runner),
-      ).pipe(
-        Effect.flatMap(({ createdByLando }) =>
-          createdByLando ? (runner.activateApiSocket ?? Effect.void) : Effect.void,
-        ),
-      ),
+      ).pipe(Effect.flatMap(({ createdByLando }) => activateApiSocket(createdByLando))),
     );
   }
 

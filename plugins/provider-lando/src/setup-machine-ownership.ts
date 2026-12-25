@@ -69,6 +69,16 @@ export const readExistingMachineOwnership = Effect.fnUntraced(function* (
     : { unverifiedPath: providerStatePath(stateDir) };
 });
 
+/** When the machine Lando recorded as its own was created, or undefined when it has none. */
+export const recordedMachineCreatedAt = Effect.fnUntraced(function* (
+  stateDir: string,
+): Effect.fn.Return<string | undefined, ProviderUnavailableError> {
+  const ownership = yield* readExistingMachineOwnership(stateDir);
+  return ownership !== undefined && "createdByLando" in ownership && ownership.createdByLando
+    ? ownership.createdAt
+    : undefined;
+});
+
 export const reportUnverifiedOwnership = (
   events: ProgressEmitter | undefined,
   path: string,
