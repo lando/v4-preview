@@ -965,6 +965,22 @@ describe("assignment grammar stays linear on adversarial input (R6)", () => {
         "github_pat_",
       ],
     ],
+    [
+      "terminal sequence",
+      ["", "\u001b[32mtoken: "],
+      [
+        "\u001b",
+        "\u001b[",
+        "\u001b]",
+        "\u001b]0;",
+        "\u001b(",
+        "\u009b",
+        "\u009b0;",
+        "\u009d",
+        "\u009da",
+        "\u009c",
+      ],
+    ],
   ] as const)(
     "reads a long run once: %s",
     (_name, heads, units) => {
@@ -974,6 +990,7 @@ describe("assignment grammar stays linear on adversarial input (R6)", () => {
             const input = `${head}${unit.repeat(Math.ceil((128 * 1024) / unit.length))}${tail}`;
             const started = performance.now();
             r.redactString(input);
+            r.redactPrefix(input);
             expect(performance.now() - started, JSON.stringify([head, unit, tail])).toBeLessThan(1_000);
           }
     },

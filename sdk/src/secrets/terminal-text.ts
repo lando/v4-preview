@@ -9,7 +9,7 @@ import { SourceMap } from "./source-map.ts";
 const ESC = "\\u001b";
 const CSI = `(?:${ESC}\\[|\\u009b)`;
 const OSC = `(?:${ESC}\\]|\\u009d)`;
-const OSC_BODY = `[^\\u0007${ESC}\\u009c\\r\\n]*`;
+const OSC_BODY = `[^\\u0007${ESC}\\u009c\\u009d\\r\\n]*`;
 const OSC_END = `(?:\\u0007|\\u009c|${ESC}\\\\)`;
 const INTRODUCER = new RegExp(`[${ESC}\\u009b\\u009d]`, "u");
 /** Complete CSI and OSC sequences, and the character set that `tput sgr0` selects. */
