@@ -40,9 +40,15 @@ A plain-string step runs inside the app's primary service, and a `cmd` step runs
 
 Host commands use Lando's embedded Bun Shell, not Bash, zsh, or the container's shell. They use the same language as [host tooling and project scripts](../tooling/bun-shell-scripts.mdx#use-bun-shell-and-your-host-tools). Write `$NAME` rather than `${NAME}`, and `1>&2` rather than `>&2`. `lando app:config:lint` flags the forms Bun Shell can't run as `landofile.host-shell`, and `lando start` refuses to run while one is in a lifecycle event's host step. [Write host commands in Bun Shell syntax](../tooling/bun-shell-scripts.mdx#write-host-commands-in-bun-shell-syntax) lists each form and what to write instead.
 
-Lando asks for your approval before a step reaches your host, including through a host task, a project script, a hook it fires, or a Lando command that runs your project's code, such as `meta:bun`. It also asks before a command uses another app's data, or copies data to or from a file outside the project. That includes a direct path, such as `db:import` with `file: ../dump.sql`, and a path in the project that leads out through a link. Approving a task to run by hand doesn't approve an event that runs it, so review a new or changed step, then run `lando app:trust`.
+Lando asks for your approval before a step reaches your host, including through a host task, a project script, a hook it fires, or a Lando command that runs your project's code, such as `meta:bun`. It also asks before a command uses another app's data, or copies data to or from a file outside the project. That includes a direct path, such as `db:import` with `file: ../dump.sql`, and a path in the project that leads out through a link. Approving a task to run by hand doesn't approve an event that runs it.
 
-The question shows each step as it will run: the command with your project's values filled in, its folder, and the environment variables it sets. A step that runs a host task shows the values it gives the task, then the task's own commands and defaults.
+`lando start` asks once, before it starts anything, about every step that is new or changed. That includes the steps that `lando stop` and `lando destroy` run later, and any folder or setting that needs approval too. If you answer no, nothing starts. Moving a step within its event, adding a comment, or switching back to a branch you approved earlier doesn't ask again.
+
+If you change a step after the app started, `lando stop` or `lando destroy` asks about it before it stops or removes anything. If you answer no, or there's no terminal to ask in, a `pre-` step that isn't approved stops the command, and your app keeps running. A `post-` step that isn't approved doesn't run, and the command reports the failure after your app has stopped or is gone.
+
+After the question, Lando only checks. If a file or link that you approved changes while the command runs, that step fails, and you run the command again to review it. To approve everything ahead of time, for example in a script, run `lando app:trust`.
+
+The question shows each step as it will run: the command with your project's values filled in, its folder, and the environment variables it sets. A step that runs a host task shows the values it gives the task, then the task's own commands and defaults. Approving that step also lets you run the task yourself without another question, and the question says so.
 
 ```yaml
 events:

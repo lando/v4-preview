@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runAppEvent } from "@lando/engine/operations/events";
 import { withProjectEvents } from "@lando/engine/planner/effective-events";
-import { requireProjectEvent } from "@lando/engine/project-approval/events";
+import { ProjectApprovals } from "@lando/engine/project-approval/authorize";
 import { EventCommandExecutor } from "@lando/engine/services/event-command-executor";
 import * as BunProcessRunner from "@lando/engine/services/process-runner";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
@@ -175,7 +175,7 @@ const runCanonical = async (
       ),
       Effect.provide(context),
       Effect.provideService(RedactionService, redaction),
-      Effect.provideService(requireProjectEvent, () => Effect.void),
+      Effect.provideService(ProjectApprovals, () => Effect.void),
       Effect.result,
     ),
   );

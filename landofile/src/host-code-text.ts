@@ -11,6 +11,7 @@ import { Result, Schema } from "effect";
 import type { ApprovalDetail, ApprovalText } from "./approval-text.ts";
 import {
   type EventHostTargets,
+  type EventStepPlace,
   type ToolingHostSite,
   eventStepHostSites,
   toolingHostSites,
@@ -192,9 +193,12 @@ const toolingSiteLines = (
   const read = consumedToolingInputs(task, sites);
   const isLast = !isVar && (task.cmds === undefined || site.path[1] === task.cmds.length - 1);
   const readsInputs = /\b(?:vars|flags|args)\b/u.test(JSON.stringify([command, dir, env, service]));
+  const byHand =
+    isVar && start === "app" && step.text("service") === undefined ? whole.text("dir") : undefined;
   return [
     ...text.lines(command),
     folderLine(text, dir, start),
+    ...(byHand === undefined ? [] : [`  or in ${text.quoted(byHand)} when you run the task yourself`]),
     ...environmentLines(text, env),
     ...(readsInputs ? inputLines(text, task, sites, read) : []),
     ...(isLast ? addedLines(text, task, sites, read) : []),
@@ -341,22 +345,46 @@ const stepHeadline = (text: ApprovalText, step: EventStep, sites: InvocationProg
       : when;
 };
 
+/** The task that the steps of a `pre-<task>` or `post-<task>` event belong to. */
+export const taskOfHook = (event: string): string => event.replace(/^(?:pre|post)-/u, "");
+
 /** Writes everything a `task:` or `lando:` step makes run on this computer, approved before or not. */
 export type ReachedText = (text: ApprovalText) => Lines;
 
 /**
- * Each task is described as if somebody runs it by hand: the step that runs it lists what it gives. `own`
- * are the sites of the step itself, relative to it.
+ * Each task is described as if somebody runs it by hand: the step that runs it lists what it gives. `at`
+ * is where the step is declared, and `outside` says where the paths of a hook lead. `hookOf` is the task
+ * whose `lando:` step makes this step run as its hook.
  */
 export const reachedHostCode = (
   step: Parameters<typeof eventStepHostSites>[0],
   targets: EventHostTargets,
-  sites: InvocationProgram,
-  own: InvocationProgram = [],
+  shownSites: InvocationProgram,
+  at: EventStepPlace,
+  outside: (text: ApprovalText, step: EventStep) => Lines,
+  hookOf?: string,
 ): ReachedText => {
-  const start = typeof step !== "string" && "lando" in step && step.lando !== undefined ? "app" : "caller";
-  return (text) =>
-    eventStepHostSites(step, targets, own).flatMap((site): Lines => {
+  const start =
+    hookOf !== undefined || (typeof step !== "string" && "lando" in step && step.lando !== undefined)
+      ? "app"
+      : "caller";
+  return (text) => {
+    const sites = eventStepHostSites(step, targets, at);
+    // Running a task yourself needs nothing more than its own approval and those of its hooks.
+    const commands = sites.flatMap((site) => {
+      switch (site.kind) {
+        case "task":
+          return [site.name];
+        case "script":
+          return [site.id.replace(/^app:/u, "")];
+        case "event":
+          return [taskOfHook(site.event)];
+        default:
+          return [];
+      }
+    });
+    const byHand = [...new Set(hookOf === undefined ? commands : [hookOf, ...commands])];
+    const lines = sites.flatMap((site): Lines => {
       switch (site.kind) {
         case "step":
         case "file":
@@ -368,21 +396,30 @@ export const reachedHostCode = (
           ];
         case "task": {
           const task = targets.tasks[site.name];
-          return task === undefined
-            ? []
-            : taskLines(text, site.name, task, sitesUnder(sites, ["tooling", site.name]), start);
+          if (task === undefined) return [];
+          return text.repeats?.(JSON.stringify([start, site.name])) === true
+            ? [`  The task ${text.quoted(site.name)} runs the same as above.`]
+            : taskLines(text, site.name, task, sitesUnder(shownSites, ["tooling", site.name]), start);
         }
         case "event": {
-          const hook = sitesUnder(sites, ["events", site.event, site.index]);
+          const hook = sitesUnder(shownSites, ["events", site.event, site.index]);
           return [
             `  A step runs ${stepHeadline(text, site.step, hook, phase(text, site.event))}:`,
             ...stepLines(text, site.step, hook, start),
+            ...outside(text, site.step),
           ];
         }
         default:
           return site satisfies never;
       }
     });
+    return byHand.length === 0
+      ? lines
+      : [
+          ...lines,
+          `  Approving this also lets you run ${byHand.map((name) => `\`lando ${text.quoted(name)}\``).join(" and ")} yourself, from any folder.`,
+        ];
+  };
 };
 
 export const eventStepDetail = (
@@ -391,12 +428,13 @@ export const eventStepDetail = (
   step: EventStep,
   sites: InvocationProgram,
   outside: Lines,
-  reached: ReachedText | undefined,
+  reached: ReachedText,
+  start: StartFolder,
 ): ApprovalDetail => [
   `Run ${stepHeadline(text, step, sites, phase(text, event))}`,
-  ...stepLines(text, step, sites, "caller"),
+  ...stepLines(text, step, sites, start),
   ...outside,
-  ...(reached?.(text) ?? []),
+  ...reached(text),
 ];
 
 /** An event step that is not a valid one, shown as it is written. */

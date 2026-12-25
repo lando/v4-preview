@@ -7,17 +7,13 @@ import { volumeReceiptsLayer } from "@lando/engine/lifecycle/volume-removal";
 import * as LandoLogger from "@lando/engine/logging/service";
 import * as PluginTrustStoreLayer from "@lando/engine/plugins/trust-store";
 import {
+  ProjectApprovalPrompt,
   ProjectApprovalRootPin,
-  ProjectApprovalWrites,
-  ReserveProjectApprovalPrompt,
+  projectApprovalLayer,
 } from "@lando/engine/project-approval/authorize";
-import { projectEventApprovalLayer } from "@lando/engine/project-approval/events";
-import { projectExposureApprovalLayer } from "@lando/engine/project-approval/exposure";
 import { projectGitApprovalLayer } from "@lando/engine/project-approval/git";
 import { itemsForDecision } from "@lando/engine/project-approval/masking";
 import { TrustScratchFork } from "@lando/engine/project-approval/scratch-fork";
-import { projectScriptApprovalLayer } from "@lando/engine/project-approval/scripts";
-import { projectToolingApprovalLayer } from "@lando/engine/project-approval/tooling";
 import { projectTypeScriptApprovalLayer } from "@lando/engine/project-approval/typescript";
 import {
   type BootstrapLayerInputs,
@@ -74,7 +70,7 @@ const makeMinimalBootstrapCoreLayer = (inputs: BootstrapLayerInputs) => {
   }).pipe(Layer.provide(Layer.mergeAll(configLayer, eventServiceLayer)));
 
   const minimalRuntimeLayer = Layer.mergeAll(
-    Layer.succeed(ReserveProjectApprovalPrompt, inputs.reserveProjectApprovalPrompt),
+    Layer.succeed(ProjectApprovalPrompt, inputs.projectApprovalPrompt),
     noneRuntimeLayer,
     LandoLogger.layer({
       mode: inputs.loggerMode,
@@ -129,13 +125,9 @@ const makeMinimalBootstrapCoreLayer = (inputs: BootstrapLayerInputs) => {
   const reviewedRuntimeLayer = Layer.mergeAll(
     Layer.succeed(ProjectApprovalRootPin, inputs.projectApprovalRootPin),
     Layer.succeed(TrustScratchFork, inputs.trustScratchFork === true),
-    Layer.succeed(ProjectApprovalWrites, inputs.observeProjectApprovalWrite),
     projectTypeScriptApprovalLayer(decide),
-    projectScriptApprovalLayer(decide),
-    projectEventApprovalLayer(explicitRoot, decide),
     projectGitApprovalLayer(explicitRoot, decide),
-    projectExposureApprovalLayer(explicitRoot, decide),
-    projectToolingApprovalLayer(explicitRoot, decide),
+    projectApprovalLayer(explicitRoot, decide),
   ).pipe(Layer.provideMerge(minimalRuntimeLayer));
   return reviewedRuntimeLayer.pipe(
     Layer.tap((context) => inputs.lifecycle.complete("minimal", Context.get(context, EventService))),
