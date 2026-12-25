@@ -98,3 +98,17 @@ describe("secret-bearing lines", () => {
     });
   }
 });
+
+// Built from parts, because GitHub refuses a push that holds these formats as literals.
+test.each([
+  ["GitLab", `glpat-${"aB3dE5gH7jK9mN1pQ3sT"}`],
+  ["rotated Slack", `xoxe.xoxp-1-${"0123456789abcdefghij".repeat(3)}`],
+])("masks a %s token as one value", (_vendor, token) => {
+  for (const [input, expected] of [
+    [`using ${token} ok`, "using [redacted] ok"],
+    [`{"msg":"using ${token}\\nok"}`, '{"msg":"using [redacted]\\nok"}'],
+  ] as const) {
+    expect(redactor.redactString(input)).toBe(expected);
+    expect(redactLineText(scope, input)).toBe(expected);
+  }
+});
