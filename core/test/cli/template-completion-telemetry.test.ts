@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { chmod, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createBufferedRendererIO } from "@lando/renderer/io";
@@ -194,35 +194,6 @@ test("native create sends only coarse completion data through the opted-in trans
     ]);
   });
 });
-
-test.skipIf(process.platform === "win32")(
-  "export-checkpoint create records confirmed files stepKind",
-  async () => {
-    await withCliTelemetryFixture(async ({ root, records, run }) => {
-      const existing = join(root, "checkpoint-site");
-      await mkdir(existing);
-      const existingReadme = join(existing, "README.md");
-      await writeFile(existingReadme, "# existing\n", { mode: 0o644 });
-      await chmod(existingReadme, 0o644);
-      await run(
-        true,
-        "create",
-        "./fixture",
-        "./checkpoint-site",
-        "--checkpoint-for-export",
-        "--approve-export-file",
-        "README.md",
-      );
-      expect(await readFile(join(existing, "private-seed.txt"), "utf8")).toBe("synthetic fixture content");
-      expect(records).toEqual([
-        {
-          event: "template-completion",
-          data: { sourceKind: "local", stepKinds: ["files"], outcome: "success" },
-        },
-      ]);
-    });
-  },
-);
 
 test("disabled telemetry writes files without recording completion events", async () => {
   await withCliTelemetryFixture(async ({ root, records, transport, run }) => {

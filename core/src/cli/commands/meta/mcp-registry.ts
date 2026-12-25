@@ -61,7 +61,7 @@ const mcpDoctorCommand = (spec: McpCommandSpec): McpCommandSpec => {
     ...spec,
     flags: {
       ...spec.flags,
-      section: { ...section, options: section.options.filter((id) => id !== "template-runs") },
+      section: { ...section, options: section.options.filter((id) => id !== "template-consents") },
     },
   };
 };

@@ -397,9 +397,9 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
-    feature: "doctor-template-runs",
+    feature: "doctor-template-consents",
     guide: "docs/guides/subsystems/doctor-walkthrough.mdx",
-    sources: ["core/src/cli/commands/doctor-template-runs.ts"],
+    sources: ["core/src/cli/commands/doctor-template-consents.ts"],
   },
   {
     feature: "doctor-unused-volumes",
@@ -907,6 +907,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "scratch-fork",
     guide: "docs/guides/scratch/fork-existing-app.mdx",
     sources: [
+      "engine/src/project-approval/scratch-fork.ts",
       "engine/src/scratch-app/fork-author-dependencies.ts",
       "engine/src/scratch-app/fork-author-layout.ts",
       "engine/src/scratch-app/fork-copy.ts",

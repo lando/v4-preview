@@ -79,7 +79,11 @@ import {
 import { dockerEndpointCheck } from "./docker-endpoint-check.ts";
 import { makeIptablesForwardCheck } from "./iptables-forward-check.ts";
 import { plaintextEndpointWarning } from "./plaintext-endpoint.ts";
-import { dockerRuntimeForEndpoint, unreachableDockerRemediation } from "./runtime-hint.ts";
+import {
+  dockerRuntimeForEndpoint,
+  dockerSocketAccessRemediation,
+  unreachableDockerRemediation,
+} from "./runtime-hint.ts";
 
 export type {
   DockerApiClient,
@@ -390,6 +394,9 @@ const makeRuntimeProviderWithContext = (
   const DOCKER_CTX: ProviderErrorContext = {
     ...diagnosticCtx,
     unreachableRemediation: unreachableDockerRemediation(resolvedDockerHost, platform),
+    ...(endpoint.success.transport.kind === "socket"
+      ? { socketAccessRemediation: dockerSocketAccessRemediation(resolvedDockerHost, platform) }
+      : {}),
   };
   const dockerApi =
     options.dockerApi ??

@@ -6,7 +6,6 @@ const stepMetadata = {
   when: Schema.optionalKey(
     Schema.String.annotate({ description: "Optional authored condition expression." }),
   ),
-  group: Schema.optionalKey(Schema.String.annotate({ description: "Optional step group." })),
 };
 
 export const templateFileStepFields = {
