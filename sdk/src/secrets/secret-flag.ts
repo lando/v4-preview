@@ -36,10 +36,17 @@ const DASH = 45;
 const BACKTICK = 96;
 /** A shell word, or the end of the Markdown code around the command. */
 const isFlagStop: StopCode = (code) => isAssignmentStop(code) || code === BACKTICK;
-/** Brackets and sentence punctuation around a word: `(see`, `<token>`, `flag.` */
-const PUNCTUATION = /^[([<{]+|[)\]>}.,:;!?]+$/gu;
 /** `docker build --secret id=npm,src=.npmrc` names a secret, it does not hold one. */
 const SECRET_MOUNT = /^(?:id|type)=/u;
+
+/** A word without the brackets and sentence punctuation around it: `(see`, `<token>`, `flag.` */
+const bareWord = (raw: string): string => {
+  let start = 0;
+  let end = raw.length;
+  while (start < end && "([<{".includes(raw.charAt(start))) start += 1;
+  while (end > start && ")]>}.,:;!?".includes(raw.charAt(end - 1))) end -= 1;
+  return raw.slice(start, end);
+};
 
 export const matchFlag = (
   text: string,
@@ -67,7 +74,7 @@ export const matchFlag = (
   )
     return keptSpan(runStart, value.end);
   if (!isQuoted) {
-    const word = raw.replace(PUNCTUATION, "");
+    const word = bareWord(raw);
     if (text.charCodeAt(valueStart) === DASH || !/[\p{L}\p{N}]/u.test(word)) return undefined;
     if (!looksLikeCredential(word) || SECRET_MOUNT.test(raw) || isTokenCount(name, raw)) return undefined;
   }

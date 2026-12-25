@@ -917,6 +917,69 @@ describe("redaction idempotence and bounded equivalence (R7)", () => {
 describe("assignment grammar stays linear on adversarial input (R6)", () => {
   const r = createRedactor("secrets");
 
+  // Every head puts the scanner in front of one pattern or loop; the units are what it accepts, the tail what it rejects.
+  test.each([
+    [
+      "call path",
+      ["token = ", "token = f(x)"],
+      ["a", ".a", "a.", "->a", "::a", "?.a", "$", "_", "(", ")", "(x)", "[0]", "{", "a="],
+    ],
+    [
+      "call arguments",
+      ["token = f(", "token = f(x)["],
+      ["a", "1", ".", "-", " ", "\t", ", ", "a ", "a =", "()", "[", "$"],
+    ],
+    [
+      "code after an operator",
+      ["token =", "token ==", "token == 1", "tokens = "],
+      ["=", "~", ">", "1", ".1", " ", "[", "{", "(", ")", "[]"],
+    ],
+    [
+      "flag value",
+      ["x --token ", "x --token Bearer "],
+      [".", ")", "(", "<", ">", "]", "[", "}", ",", ":", "!", "?", " ", "a", "Bearer ", "Token ", "Basic\t"],
+    ],
+    [
+      "type and count",
+      ["token: ", "tokens: ", "token: string"],
+      ["string", "string|", " | string", "|", " ", "[]", "1", "1.", ")", "null "],
+    ],
+    [
+      "vendor token",
+      ["", "x "],
+      [
+        "ghp_",
+        "ghp_-",
+        "ghs_a.",
+        "glpat-",
+        "glpat-a.",
+        "xoxb-1",
+        "sk_live_",
+        "sk-ant-a1-",
+        "sk-proj-",
+        "SG.",
+        "AIza",
+        "pypi-AgE",
+        "npm_",
+        "shpat_",
+        "github_pat_",
+      ],
+    ],
+  ] as const)(
+    "reads a long run once: %s",
+    (_name, heads, units) => {
+      for (const head of heads)
+        for (const unit of units)
+          for (const tail of ["", "a", "a(", "!", "\n"]) {
+            const input = `${head}${unit.repeat(Math.ceil((128 * 1024) / unit.length))}${tail}`;
+            const started = performance.now();
+            r.redactString(input);
+            expect(performance.now() - started, JSON.stringify([head, unit, tail])).toBeLessThan(1_000);
+          }
+    },
+    60_000,
+  );
+
   test("scans a repeated secret-word run once", () => {
     // Given a long run of secret words with no separator, the old name pattern
     // backtracked through every start position.

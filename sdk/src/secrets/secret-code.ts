@@ -33,14 +33,14 @@ const MEMBERS = /(?:(?:\??\.|->|::)[A-Za-z_$][\w$]*)*/uy;
 const NOT_ARGUMENTS = /["'`@#%^~\\]|--|(?<![\w$])\d+[A-Za-z_]/u;
 /** What may follow the call, or the bracket it leaves open at the end of the line. */
 const CALL_FOLLOWERS = /^(?:[\s;,()[\]}]|$)/u;
-const ASSIGNED_NAME = /[\w.-]+(?=\s*=)/gu;
-/** Longer calls stay masked, which keeps one line's cost linear. */
+const ASSIGNED_NAME = /(?<![\w.-])[\w.-]+(?=\s*=)/gu;
+/** Longer calls stay masked, so no pattern here reads past this and one line's cost stays linear. */
 const MAX_CALL = 256;
 
 /** The end of the brackets opened at `at`, or -1 when they do not close on this line. */
-const bracketsEnd = (text: string, at: number, limit: number): number => {
+const bracketsEnd = (text: string, at: number): number => {
   const closers: string[] = [];
-  for (let index = at; index < limit; index += 1) {
+  for (let index = at; index < text.length; index += 1) {
     const char = text.charAt(index);
     if (char === "(") closers.push(")");
     else if (char === "[") closers.push("]");
@@ -54,22 +54,22 @@ const bracketsEnd = (text: string, at: number, limit: number): number => {
 };
 
 /** `path(…)` or `path[…]`, chained, closed on this line or with nothing after an opening bracket. */
-const isCall = (text: string, at: number): boolean => {
-  if (!matchesAt(PATH, text, at)) return false;
-  const limit = Math.min(text.length, at + MAX_CALL);
+const isCall = (text: string): boolean => {
+  if (!matchesAt(PATH, text, 0)) return false;
   let end = PATH.lastIndex;
   while (text.charAt(end) === "(" || text.charAt(end) === "[") {
     if (isLineEnd(text.charCodeAt(end + 1))) break;
-    end = bracketsEnd(text, end, limit);
+    end = bracketsEnd(text, end);
     if (end === -1) return false;
     matchesAt(MEMBERS, text, end);
     end = MEMBERS.lastIndex;
   }
-  if (!CALL_FOLLOWERS.test(text.slice(end, end + 1))) return false;
-  const source = text.slice(at, end);
+  // At the cut, what follows is unknown.
+  if (end + 1 >= MAX_CALL || !CALL_FOLLOWERS.test(text.slice(end, end + 1))) return false;
+  const call = text.slice(0, end);
   return (
-    !NOT_ARGUMENTS.test(source) &&
-    !Array.from(source.matchAll(ASSIGNED_NAME), ([name]) => name).some(isSignedQueryName)
+    !NOT_ARGUMENTS.test(call) &&
+    !Array.from(call.matchAll(ASSIGNED_NAME), ([name]) => name).some(isSignedQueryName)
   );
 };
 
@@ -82,7 +82,7 @@ export const isCodeValue = (text: string, start: number, end: number): boolean =
   const next = text.charCodeAt(end);
   if (OPENING_BRACKETS.test(value)) return matchesAt(BRACKET_FOLLOWERS, text, end);
   if (KEYWORD.test(value)) return isBlank(next) && !isLineEnd(text.charCodeAt(end + 1));
-  return isCall(text, start);
+  return isCall(text.slice(start, start + MAX_CALL));
 };
 
 const NULL_LIKE = /^(?:null|undefined|None|nil|true|false|NaN)\)*$/u;
