@@ -109,9 +109,11 @@ export const withHostStepApproval = Effect.fnUntraced(function* <
     step,
     ...Object.values(events).flatMap((steps) => steps.map((declared) => declared.step)),
   ]);
+  const program = invocationAuthorityForPlan(plan)?.sites ?? [];
   const sites = eventStepHostSites(step, {
     tasks,
     events,
+    sites: program,
     outsideFiles,
     isScript: (id) => scripts.has(id),
     // Without the plugin list, a command nobody else claims may be one of theirs.
@@ -142,7 +144,6 @@ export const withHostStepApproval = Effect.fnUntraced(function* <
       )
     : approvedRun;
   if (sites.length === 0) return yield* scopedRun;
-  const program = invocationAuthorityForPlan(plan)?.sites ?? [];
   const grants = new Map(
     sites.flatMap((site) => {
       const grant = siteGrant(plan, { tasks, outsideFiles, program }, site);

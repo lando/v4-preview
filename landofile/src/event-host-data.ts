@@ -152,7 +152,11 @@ const stepChoices = (
       return inStep([{ path: ["service"], message: HOST_BY_EXPRESSION, suggestion: HOST_AS_TEXT }]);
 
   // A hook is judged where it is declared, so the events a command fires are left out here.
-  const reached = eventStepHostSites(step, { tasks, events: {}, isScript: claims, outsideFiles: new Map() });
+  const reached = eventStepHostSites(
+    step,
+    { tasks, events: {}, isScript: claims, outsideFiles: new Map() },
+    own,
+  );
   if (reached.length === 0) return [];
   const field = step.task !== undefined ? "task" : step.command !== undefined ? "command" : undefined;
   if (field !== undefined && reached.some(({ kind, reach }) => kind === "step" && reach === "unresolved"))

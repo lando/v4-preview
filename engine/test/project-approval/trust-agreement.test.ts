@@ -196,7 +196,7 @@ const machine = (broken?: "data identity" | "plugin list") => {
       projectToolingApprovalLayer().pipe(Layer.provide(base)),
     );
     const executor = EventCommandExecutor.of({
-      run: ({ command }) => {
+      run: ({ command, flags, args }) => {
         const name = command.slice("app:".length);
         const task = effectiveToolingForPlan(plan)?.[name];
         // A command that is not a task is Lando's own: reaching it is all this test needs.
@@ -206,7 +206,7 @@ const machine = (broken?: "data identity" | "plugin list") => {
               plan,
               name,
               task,
-              input: { _tag: "NamedMaps", flags: {}, args: {} },
+              input: { _tag: "NamedMaps", flags, args },
             }).pipe(Effect.provide(services), Effect.provideService(EventCommandExecutor, executor));
       },
     });
@@ -241,6 +241,7 @@ const machine = (broken?: "data identity" | "plugin list") => {
                 picks: ["one", "two"],
                 boxes: ["web", "db"],
                 place: ":host",
+                pair: { first: "one", second: "two" },
               },
             ),
           );
@@ -803,6 +804,12 @@ describe("event.* reaches a host step only in if, for, and LANDO_EVENT_ variable
     cmds:
       - echo first
       - "echo {{ event.app.root }}"
+  placed:
+    vars:
+      where: web
+      said: text
+    service: " {{- vars.where }}"
+    cmd: "echo {{ vars.said }}"
   carries:
     service: ":host"
     env:
@@ -928,6 +935,45 @@ describe("event.* reaches a host step only in if, for, and LANDO_EVENT_ variable
       "Write the name as text",
     ],
     [
+      "a task name that a project value may replace",
+      "task",
+      step(
+        "for: [boxed]",
+        'task: "{{ default(event.missing, services.db.creds.user) }}"',
+        "vars:",
+        `  said: "${root}"`,
+      ),
+      "Write the name as text",
+    ],
+    [
+      "a task that a project value picks over the item",
+      "vars.said",
+      step(
+        "for: [boxed]",
+        "task: \"{{ default(app.name == 'trust-probe' ? 'hosty' : '', item) }}\"",
+        "vars:",
+        `  said: "${root}"`,
+      ),
+      "cmd",
+    ],
+    [
+      "a task picked by an item that is an expression",
+      "task",
+      step(
+        'for: ["{{ event.place }}"]',
+        "task: \"{{ item == ':host' ? 'hosty' : 'boxed' }}\"",
+        "vars:",
+        `  said: "${root}"`,
+      ),
+      "Write the name as text",
+    ],
+    [
+      "the service of a task behind a tag that trims",
+      "vars.where",
+      step("task: placed", "vars:", '  where: "{{ event.place }}"'),
+      "cmd",
+    ],
+    [
       ":host in a list",
       "service",
       step("cmd: echo hi", 'for: [web, ":host"]', 'service: "{{ item }}"'),
@@ -1047,6 +1093,36 @@ ${step("task: listed")}${step("task: short")}`,
     const { choices, start } = machine();
     expect(await choices()).toEqual([]);
     expect(await start()).toMatchObject({ containers: ["web", "web", "web"], asked: [] });
+  });
+
+  test("a name made of project values and items is settled before the run", async () => {
+    await write({
+      ".lando.yml": `name: trust-probe
+${services}tooling:
+  shopper-hosty:
+    service: ":host"
+    cmd: echo hosty
+  shopper-boxed:
+    service: web
+    vars:
+      said: text
+    cmd: "echo {{ vars.said }}"
+events:
+  post-start:
+${step("for: [boxed]", 'task: "{{ services.db.creds.user }}-{{ item }}"', "vars:", `  said: "${root}"`)}${step(
+  "for: [hosty]",
+  'task: "{{ services.db.creds.user }}-{{ item }}"',
+)}`,
+    });
+    const { choices, start, trust } = machine();
+    expect(await choices()).toEqual([]);
+    expect(await start()).toMatchObject({
+      host: [],
+      containers: ["web"],
+      asked: ["events.post-start.1", "tooling.shopper-hosty.cmd"],
+    });
+    await trust();
+    expect(await start()).toMatchObject({ host: ["echo hosty"], containers: ["web"], refused: [] });
   });
 
   test("a step that can't run, and the hooks of a disabled task, are left alone", async () => {

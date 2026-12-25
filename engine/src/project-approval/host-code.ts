@@ -176,6 +176,7 @@ export const projectHostCodeGrants = (input: {
   };
   const { tooling, events, targets } = projectHostCode(value, input.scripts, input.outsideFiles, {
     isPluginCommand: (id) => input.pluginCommands?.has(id) ?? true,
+    sites,
   });
   return [
     ...tooling.map(({ name, entry, task }) =>
@@ -187,9 +188,10 @@ export const projectHostCodeGrants = (input: {
         : toolingGrant({ name, task, sites: sitesUnder(sites, ["tooling", name]), locate }, false),
     ),
     ...events.map(({ event, index, entry, step }): HostCodeGrant | undefined => {
+      const own = sitesUnder(sites, ["events", event, index]);
       if (
         step !== undefined &&
-        (isInactiveEventStep(step) || eventStepHostReach(step, targets) === undefined)
+        (isInactiveEventStep(step) || eventStepHostReach(step, targets, own) === undefined)
       )
         return undefined;
       const declared = step ?? entry;
@@ -197,7 +199,7 @@ export const projectHostCodeGrants = (input: {
       const outside = approvedOutsideFiles(declared, location, input.outsideFiles);
       return {
         ...eventGrant(
-          { event, index, step: declared, sites: sitesUnder(sites, ["events", event, index]) },
+          { event, index, step: declared, sites: own },
           location,
           literalTargets(declared, input.outsideFiles),
         ),

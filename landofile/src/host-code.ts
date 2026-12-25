@@ -1,5 +1,6 @@
 import { isAbsolute, win32 } from "node:path";
 import {
+  expressionScopeMemberPaths,
   expressionScopeRoots,
   expressionTouchesOnlyScopes,
   parseLandofileValueEither,
@@ -15,7 +16,12 @@ import {
 import { Result, Schema } from "effect";
 import { canonicalIdFromRelativePath } from "./bun-sh-identity.ts";
 import { type CommandApproval, EVENT_COMMAND_APPROVAL } from "./event-commands.ts";
-import { type InvocationSite, authoredInvocationSites, evaluateInvocationSite } from "./invocation-sites.ts";
+import {
+  type InvocationProgram,
+  type InvocationSite,
+  evaluateInvocationSite,
+  sitesUnder,
+} from "./invocation-sites.ts";
 import { matrixItems } from "./matrix-items.ts";
 import { applyToolingDefaults } from "./tooling-defaults.ts";
 
@@ -55,6 +61,8 @@ export type OutsideFiles = ReadonlyMap<string, OutsideFile>;
 export interface EventHostTargets {
   readonly tasks: Readonly<Record<string, ToolingTaskShape>>;
   readonly events: Readonly<Record<string, readonly { readonly index: number; readonly step: EventStep }[]>>;
+  /** The document's compiled expressions. Without them, a name written as an expression is `unresolved`. */
+  readonly sites?: InvocationProgram | undefined;
   /** Whether a script under `.lando/scripts/` has this id (`app:<name>`). Asked only when no task claims it. */
   readonly isScript: (id: string) => boolean;
   /** From the disk, since the text of a path cannot show a link that leaves the project. */
@@ -92,8 +100,9 @@ export const isTemplated = (value: string) => value.includes("{{") || value.incl
 const targetReach = (service: string | undefined): HostReach => {
   if (service === undefined) return undefined;
   if (service === ":host") return "host";
-  // `web-{{ flags.id }}` is a template too, but nothing it can produce is `:host`.
-  const literal = service.split(/\{\{|\$\{/u, 1)[0] ?? "";
+  // `web-{{ flags.id }}` is a template too, but nothing it can produce is `:host`. A `{{-` tag drops the
+  // space before it.
+  const literal = service.split(/\{\{|\$\{/u, 1)[0]?.trimEnd() ?? "";
   return isTemplated(service) && ":host".startsWith(literal) ? "unresolved" : undefined;
 };
 
@@ -231,14 +240,27 @@ const loopItems = (step: EventStep | ResolvedEventStep): readonly unknown[] | un
   return Array.isArray(step.for) ? step.for : undefined;
 };
 
+/** Whether an expression reads only the item and the values that planning stored with it. */
+const readsOnlyItem = ({ template }: InvocationSite): boolean => {
+  const { paths, analyzable } = expressionScopeMemberPaths(template, "services");
+  return (
+    expressionTouchesOnlyScopes(template, ["item", "key", "services"]) &&
+    analyzable &&
+    paths.every(([member]) => member === "__invocationCaptures")
+  );
+};
+
 /**
- * What a field written as an expression says, one text for each item of the step's own loop. Undefined
- * when those items don't settle it, so only planning or a run can.
+ * What a field written as an expression says, one text for each item of the step's own loop, computed as
+ * the run will. Undefined when only the run can tell, such as for an item that is an expression itself.
  */
 export const valuesOfItems = (
   step: EventStep | ResolvedEventStep,
-  site: InvocationSite,
+  site: InvocationSite | undefined,
 ): readonly string[] | undefined => {
+  if (site === undefined || !readsOnlyItem(site)) return undefined;
+  if (typeof step !== "string" && "for" in step && isTemplated(JSON.stringify(step.for ?? null)))
+    return undefined;
   const names = loopItems(step)?.map((item, key) =>
     Result.try(() => evaluateInvocationSite(site, { item, key })).pipe(Result.getOrUndefined),
   );
@@ -254,16 +276,27 @@ export const valuesOfItems = (
  *
  * `task:` runs only the task's own steps. `command: app:<task>` also fires `pre-<task>` and
  * `post-<task>`, including for a task a service type adds, which `targets` may not hold.
+ *
+ * `sites` are the step's own compiled expressions, relative to it.
  */
 export const eventStepHostSites = (
   step: EventStep | ResolvedEventStep,
   targets: EventHostTargets,
+  sites: InvocationProgram = [],
   visited: ReadonlySet<string> = new Set(),
 ): readonly EventHostSite[] => {
+  const named = (field: "task" | "command", resolve: (name: string) => ResolvedEventStep) => {
+    const site = sites.find(({ path }) => path[0] === field);
+    return (
+      valuesOfItems(step, site)?.flatMap((name) =>
+        eventStepHostSites(resolve(name), targets, [], visited),
+      ) ?? [{ kind: "step", reach: "unresolved" } as const]
+    );
+  };
   if (typeof step === "string") return [];
   if ("task" in step && step.task !== undefined) {
     const name = step.task;
-    if (isTemplated(name)) return sitesOfItems(step, name, (task) => ({ task }), targets, visited);
+    if (isTemplated(name)) return named("task", (task) => ({ task }));
     return Object.hasOwn(targets.tasks, name)
       ? taskSites(name, targets)
       : scriptSites(name.startsWith("app:") ? name : `app:${name}`, targets);
@@ -272,7 +305,7 @@ export const eventStepHostSites = (
     const id = step.command;
     if (isTemplated(id)) {
       const { flags, args, raw } = step;
-      return sitesOfItems(step, id, (command) => ({ command, flags, args, raw }), targets, visited);
+      return named("command", (command) => ({ command, flags, args, raw }));
     }
     const listed = commandApproval(id);
     if (listed !== undefined)
@@ -291,13 +324,14 @@ export const eventStepHostSites = (
     const hooks = (event: string) =>
       (Object.hasOwn(targets.events, event) ? (targets.events[event] ?? []) : []).flatMap(
         ({ index, step: hook }): readonly EventHostSite[] => {
-          const sites = isInactiveEventStep(hook) ? [] : eventStepHostSites(hook, targets, seen);
-          const reach = strongest(sites);
+          const own = sitesUnder(targets.sites ?? [], ["events", event, index]);
+          const reached = isInactiveEventStep(hook) ? [] : eventStepHostSites(hook, targets, own, seen);
+          const reach = strongest(reached);
           return reach === undefined
             ? []
             : [
                 { kind: "event", event, index, step: hook, reach },
-                ...sites.filter(({ kind }) => kind !== "step"),
+                ...reached.filter(({ kind }) => kind !== "step"),
               ];
         },
       );
@@ -307,26 +341,12 @@ export const eventStepHostSites = (
   return reach === undefined ? [] : [{ kind: "step", reach }];
 };
 
-const sitesOfItems = (
-  step: EventStep | ResolvedEventStep,
-  text: string,
-  named: (name: string) => ResolvedEventStep,
-  targets: EventHostTargets,
-  visited: ReadonlySet<string>,
-): readonly EventHostSite[] => {
-  const [site] = Result.getOrElse(
-    Result.try(() => authoredInvocationSites(text, "")),
-    () => [],
-  );
-  const names = site === undefined ? undefined : valuesOfItems(step, site);
-  return names === undefined
-    ? [{ kind: "step", reach: "unresolved" }]
-    : names.flatMap((name) => eventStepHostSites(named(name), targets, visited));
-};
-
 /** Whether an event step reaches the host at all. */
-export const eventStepHostReach = (step: EventStep, targets: EventHostTargets): HostReach =>
-  strongest(eventStepHostSites(step, targets));
+export const eventStepHostReach = (
+  step: EventStep,
+  targets: EventHostTargets,
+  sites?: InvocationProgram,
+): HostReach => strongest(eventStepHostSites(step, targets, sites));
 
 /** Lando refuses to run a disabled task from anywhere, so it reaches nothing. */
 const taskSites = (name: string, { tasks }: EventHostTargets): readonly EventHostSite[] => {
@@ -354,6 +374,7 @@ export const projectHostCode = (
   outsideFiles: OutsideFiles,
   known: {
     readonly isPluginCommand?: EventHostTargets["isPluginCommand"] | undefined;
+    readonly sites?: InvocationProgram | undefined;
   } = {},
 ) => {
   const defaults = decodeDefaults(document.toolingDefaults ?? {}, strict);
@@ -383,6 +404,7 @@ export const projectHostCode = (
     ),
     isScript: (id) => scriptIds.has(id),
     outsideFiles,
+    sites: known.sites,
     ...(known.isPluginCommand === undefined ? {} : { isPluginCommand: known.isPluginCommand }),
   };
   return { defaultsValid: Result.isSuccess(defaults), tooling, events, targets };
