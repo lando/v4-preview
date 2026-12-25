@@ -5,7 +5,7 @@
  * here names one shape a credential does not take; every other value after a secret name stays masked.
  */
 import { isAssignmentStop, isBlank, isQuoteCode } from "./secret-lexeme.ts";
-import { isSignedQueryName, nameSegments } from "./secret-names.ts";
+import { isSignedQueryName, isTokenCountName } from "./secret-names.ts";
 
 const isLineEnd = (code: number): boolean => Number.isNaN(code) || code === 10 || code === 13;
 
@@ -103,11 +103,10 @@ const TYPE_NAME =
 const TYPE = new RegExp(`^${TYPE_NAME}(?:\\s*\\|\\s*${TYPE_NAME})*[,;]?$`, "u");
 const YAML_TAG = /^(?:!reset(?: null)?|!override)$/u;
 const COUNT = /^(\\*["']?)\d+(?:\.\d+)?\1\)*$/u;
-const COUNT_NAME = /(?:^|\.)tokens$|(?:^|\.)tokens?\.(?:counts?|used|usage|limit|budget|total|remaining)$/u;
 
 /** True for a number of tokens, as language models and parsers print it: `prompt_tokens`, `tokenCount`. */
 export const isTokenCount = (name: string, value: string): boolean =>
-  COUNT.test(value) && COUNT_NAME.test(nameSegments(name).join("."));
+  COUNT.test(value) && isTokenCountName(name);
 
 /** The same rule for a structured or collected value, so text and data agree. */
 export const isTokenCountField = (name: string, value: unknown): boolean =>

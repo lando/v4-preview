@@ -56,4 +56,7 @@ test("collects no count of tokens unless its name declares it a secret", () => {
   expect(collectSecretEnvValues(env)).toEqual(["64000000", "12345678", "87654321"]);
   expect(collectHostSecretEnvValues(env)).toEqual(["64000000", "12345678", "87654321"]);
   expect(collectSecretStructuralValues({ maxTokens: "128000", apiToken: "128001" })).toEqual(["128001"]);
+  const declared = { LANDO_SECRET_J: '{"max_tokens":"44443333"}' };
+  expect(collectSecretEnvValues(declared)).toContain("44443333");
+  expect(collectHostSecretEnvValues(declared)).toContain("44443333");
 });

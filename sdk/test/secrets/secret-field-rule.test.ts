@@ -220,6 +220,13 @@ test("collects no count of tokens from an input unless the input is declared sen
   expect(collectSensitiveInputTokens(values, { seedTokens: { sensitive: true } })).toEqual(["4097", "4098"]);
 });
 
+test("masks a number under a name that declares a secret for the environment store", () => {
+  expect(secrets.redactValue({ LANDO_SECRET_MAX_TOKENS: 128000 })).toEqual({
+    LANDO_SECRET_MAX_TOKENS: REDACTED,
+  });
+  expect(secrets.redactString("LANDO_SECRET_MAX_TOKENS=128000")).toBe(`LANDO_SECRET_MAX_TOKENS=${REDACTED}`);
+});
+
 test("masks a registered value even where it is a count of tokens", () => {
   const redactor = createRedactor("secrets", { values: ["128000"] });
   expect(redactor.redactValue({ max_tokens: "128000", tokenCount: 128000, total_tokens: 7 })).toEqual({

@@ -686,8 +686,14 @@ describe("app config lint", () => {
 });
 
 test("does not call a count of tokens secret-named", () => {
-  const environment = { MAX_TOKENS: 128000, TOKEN_LIMIT: "4096", ACCESS_TOKEN: "128001" };
+  const environment = {
+    MAX_TOKENS: 128000,
+    TOKEN_LIMIT: "4096",
+    ACCESS_TOKEN: "128001",
+    LANDO_SECRET_TOKENS: 7654321,
+  };
   expect(warningsFor({ document: serviceEnv(environment) }).map(({ path }) => path.at(-1))).toEqual([
     "ACCESS_TOKEN",
+    "LANDO_SECRET_TOKENS",
   ]);
 });

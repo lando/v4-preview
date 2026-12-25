@@ -126,3 +126,12 @@ export const isSecretStructuralName = (name: string): boolean => {
   const qualifier = parts.at(-2);
   return (last === "key" || last === "keys") && qualifier !== undefined && KEY_QUALIFIERS.has(qualifier);
 };
+
+/** The built-in secret store reads variables with this prefix, so naming one declares its value a secret. */
+export const DEFAULT_SECRET_ENV_PREFIX = "LANDO_SECRET_";
+
+const COUNT_NAME = /(?:^|\.)tokens$|(?:^|\.)tokens?\.(?:counts?|used|usage|limit|budget|total|remaining)$/u;
+
+/** A name that reads as a number of tokens: `prompt_tokens`, `tokenCount`. */
+export const isTokenCountName = (name: string): boolean =>
+  COUNT_NAME.test(nameSegments(name).join(".")) && !name.includes(DEFAULT_SECRET_ENV_PREFIX);

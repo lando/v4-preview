@@ -208,12 +208,14 @@ test.each([
 test("a count of tokens is no sensitive occurrence, as a map or as a list", () => {
   const document = {
     services: {
-      web: { environment: { MAX_TOKENS: 128000, ACCESS_TOKEN: 128001 } },
-      worker: { environment: ["MAX_TOKENS=128000", "ACCESS_TOKEN=128002"] },
+      web: { environment: { MAX_TOKENS: 128000, ACCESS_TOKEN: 128001, LANDO_SECRET_TOKENS: 128003 } },
+      worker: { environment: ["MAX_TOKENS=128000", "ACCESS_TOKEN=128002", "LANDO_SECRET_TOKENS=128004"] },
     },
   };
   expect(Array.from(sensitiveLandofileOccurrences(document), ({ value }) => value)).toEqual([
     "128001",
+    "128003",
     "128002",
+    "128004",
   ]);
 });

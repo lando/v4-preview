@@ -31,6 +31,7 @@ export {
   startSecretContinuation,
 } from "./secret-continuation.ts";
 export {
+  DEFAULT_SECRET_ENV_PREFIX,
   isSecretEnvName,
   isSecretFieldName,
   isSecretStructuralName,
