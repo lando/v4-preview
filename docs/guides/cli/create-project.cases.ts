@@ -1195,6 +1195,47 @@ version: 1.0.0
       }),
   },
   {
+    id: "reserved-app-names",
+    reason: "A template refuses to write a Landofile whose app name Lando reserves.",
+    tags: ["create"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const root = context.testDir;
+        const starter = join(root, "starter");
+        const folder = join(root, "scratch-shop-a1b2c3");
+        yield* Effect.promise(async () => {
+          await mkdir(starter);
+          await mkdir(folder);
+          await writeFile(
+            join(starter, "template.yml"),
+            "id: starter\ntitle: Starter\ndescription: Add a service\nversion: 1.0.0\ntarget: either\nlando:\n  fragment:\n    services:\n      web:\n        type: node:22\n",
+          );
+        });
+        const run = runAddCaseCli(context);
+        for (const [name, reason] of [
+          ["Scratch-Old-Facade", "used by scratch apps"],
+          ["global", "reserved for the global Lando app"],
+        ] as const) {
+          const refused = yield* run(1, ["create", starter, "site", "--name", name, "--yes"], root);
+          expect(refused.error).toMatchObject({
+            _tag: "AppIdReservedError",
+            message: expect.stringContaining(reason),
+            remediation: expect.stringContaining("--name"),
+          });
+        }
+        yield* expectMissing(join(root, "site"));
+        const added = yield* run(1, ["create", starter, "--add", "--yes"], folder);
+        expect(added.error).toMatchObject({
+          _tag: "AppIdReservedError",
+          remediation: expect.stringContaining("Rename the project folder (such as shop-a1b2c3)"),
+        });
+        expect(yield* Effect.promise(() => readdir(folder))).toEqual([]);
+        const allowed = yield* run(0, ["create", starter, "site", "--name", "old-facade", "--yes"], root);
+        expect(allowed.ok).toBe(true);
+      }),
+  },
+  {
     id: "template-questions-keep-declared-choices",
     reason: "A template question accepts every declared choice, whatever earlier questions answered.",
     tags: ["cli", "template"],
