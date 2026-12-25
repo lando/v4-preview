@@ -1,25 +1,21 @@
-import { lstat, readdir, realpath } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
 import { canonicalMissingAppRoot } from "@lando/engine/operations/app-mutation-lock";
 import { discoverForOperation } from "@lando/landofile/operation-discovery";
+import { inspectNewDestination } from "@lando/managed-file/staged-create";
 import { isPathWithin } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
-import { TemplateConflictError, TemplateTargetError } from "@lando/sdk/errors";
+import { TemplateTargetError } from "@lando/sdk/errors";
 import { InteractionService } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { inspectInitOutputPath, observeInitDestinationAnchor } from "../../recipes/init-pipeline/files";
-import {
-  type TemplateDirectoryIdentity,
-  observeDestination,
-  sameDestination,
-  templateBatches,
-} from "./files";
-import { hasPendingPluginPublication } from "./plugin";
+import { type TemplateDirectoryIdentity, observeDestination, sameDestination } from "./files";
 
 export interface DestinationTarget {
   readonly policy: "canonical" | "strict";
   readonly requested: string;
   readonly root: string;
+  /** A folder that holds only what a killed create left behind is `empty`. */
   readonly occupancy: "missing" | "empty" | "occupied";
   readonly identity: TemplateDirectoryIdentity | undefined;
   readonly anchor: { readonly path: string; readonly dev: number; readonly ino: number };
@@ -57,8 +53,8 @@ const admitStrict = Effect.fnUntraced(function* (
       let occupancy: DestinationTarget["occupancy"] = "missing";
       let identity: TemplateDirectoryIdentity | undefined;
       if (anchor.path === requested) {
-        const entries = await readdir(requested);
-        occupancy = entries.length > 0 ? "occupied" : "empty";
+        const { occupant } = await inspectNewDestination(requested);
+        occupancy = occupant === undefined ? "empty" : "occupied";
         const info = await lstat(requested, { bigint: true });
         identity = { dev: info.dev, ino: info.ino, birthtimeNs: info.birthtimeNs };
       }
@@ -123,40 +119,21 @@ export const verifyDestination = Effect.fnUntraced(function* (target: Destinatio
     !sameIdentity(admitted.identity, target.identity) ||
     !Bun.deepEquals(admitted.anchor, target.anchor)
   )
-    return yield* targetError(target.requested);
+    // A create that waited for another one in the same folder finds its project there.
+    return yield* targetError(
+      target.requested,
+      admitted.occupancy === "occupied" && target.occupancy !== "occupied",
+    );
 });
-
-interface ResolvedDestination {
-  readonly target: DestinationTarget;
-  readonly recovering: boolean;
-}
 
 type DestinationAttempt =
-  | ({ readonly ok: true } & ResolvedDestination)
-  | {
-      readonly ok: false;
-      readonly retry: boolean;
-      readonly occupied: boolean;
-      readonly error: TemplateTargetError;
-    };
-
-const accepted = (target: DestinationTarget, recovering: boolean): DestinationAttempt => ({
-  ok: true,
-  target,
-  recovering,
-});
-
-const refused = (
-  error: TemplateTargetError,
-  { retry, occupied }: { readonly retry: boolean; readonly occupied: boolean },
-): DestinationAttempt => ({ ok: false, retry, occupied, error });
+  | { readonly ok: true; readonly target: DestinationTarget }
+  | { readonly ok: false; readonly occupied: boolean; readonly error: TemplateTargetError };
 
 interface ResolveDestinationOptions {
   readonly fallback: string;
   readonly picking: boolean;
   readonly policy: DestinationTarget["policy"];
-  /** Accept a folder that holds an interrupted bundled `plugin` publication. */
-  readonly resumeBundledPlugin: boolean;
 }
 
 export const requireMcpDestination = Effect.fnUntraced(function* (
@@ -187,38 +164,21 @@ export const requireMcpDestination = Effect.fnUntraced(function* (
 export const resolveDestination = Effect.fnUntraced(function* (
   cwd: string,
   supplied: string | undefined,
-  { fallback, picking, policy, resumeBundledPlugin }: ResolveDestinationOptions,
+  { fallback, picking, policy }: ResolveDestinationOptions,
 ) {
-  const attempt = Effect.fnUntraced(function* (input: string) {
+  const attempt = Effect.fnUntraced(function* (input: string): Effect.fn.Return<DestinationAttempt> {
     const requested = resolve(cwd, input);
     const admitted = yield* Effect.result(admitDestination(requested, policy));
-    if (admitted._tag === "Failure") return refused(admitted.failure, { retry: true, occupied: false });
+    if (admitted._tag === "Failure") return { ok: false, occupied: false, error: admitted.failure };
     const target = admitted.success;
-    if (target.occupancy !== "occupied") return accepted(target, false);
-    // Private state decides first: a folder Lando is still writing must never be offered for retry.
-    const batches = yield* templateBatches();
-    const journalResult = yield* Effect.result(batches.readJournal(target.root));
-    if (journalResult._tag === "Failure")
-      return refused(targetError(requested, true), { retry: false, occupied: true });
-    const journal = journalResult.success;
-    if (journal?.state === "committing" && journal.root === target.root) {
-      if (resumeBundledPlugin && (yield* hasPendingPluginPublication(target.root)))
-        return accepted({ ...target, identity: undefined }, true);
-      return yield* Effect.fail(
-        new TemplateConflictError({
-          path: target.requested,
-          message: "Lando recorded a pending file update for this path. The update may have written files.",
-          remediation:
-            "Leave the destination and Lando's private state in place. To continue now, choose another empty directory.",
-        }),
-      );
-    }
-    return refused(targetError(requested, true), { retry: true, occupied: true });
+    if (target.occupancy === "occupied")
+      return { ok: false, occupied: true, error: targetError(requested, true) };
+    return { ok: true, target };
   });
 
   if (supplied !== undefined || !picking) {
     const result = yield* attempt(supplied ?? fallback);
-    if (result.ok) return { target: result.target, recovering: result.recovering };
+    if (result.ok) return result.target;
     return yield* Effect.fail(result.error);
   }
 
@@ -239,8 +199,7 @@ export const resolveDestination = Effect.fnUntraced(function* (
         }),
       );
     const result = yield* attempt(answer);
-    if (result.ok) return { target: result.target, recovering: result.recovering };
-    if (!result.retry) return yield* Effect.fail(result.error);
+    if (result.ok) return result.target;
     message = result.occupied
       ? "That folder is not empty. Enter a new or empty folder."
       : `${result.error.message} Enter a new or empty folder.`;

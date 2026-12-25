@@ -126,6 +126,11 @@ export const TEST_SELECTIONS = [
     jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
   },
   {
+    id: "staged-create-portable",
+    paths: ["managed-file/test/staged-create.test.ts"],
+    jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
+  },
+  {
     id: "guide-fixtures",
     noOrphans: true,
     paths: [

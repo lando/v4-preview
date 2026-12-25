@@ -91,6 +91,10 @@ jobs:
         if: runner.os != 'Linux'
         run: bun run test:selection host-tree-copy-portable
 
+      - name: Portable staged create tests
+        if: runner.os != 'Linux'
+        run: bun run test:selection staged-create-portable
+
       - name: Native advisory lock (two-process)
         run: bun run test:selection native-lock
 

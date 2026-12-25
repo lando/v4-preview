@@ -35,8 +35,7 @@ import {
 } from "./destination";
 import { emptyExistingFileReader } from "./existing-file";
 import { type AddProjectContext, resolveAddProjectRoot } from "./existing-project";
-import { type LoadedTemplate, checkOutputPath, publish, publishAdd } from "./files";
-import { TEMPLATE_LANDOFILE } from "./lando-part";
+import { type LoadedTemplate, TEMPLATE_LANDOFILE, checkOutputPath, publish, publishAdd } from "./files";
 import { observeTemplateAcquire, observeTemplatePublication } from "./lifecycle";
 import { planFiles } from "./plan";
 import { type PlanDigestFile, templatePlanDigest } from "./plan-digest";
@@ -290,7 +289,7 @@ const addToFolder = Effect.fnUntraced(function* (
   );
   if (typeof parent !== "string") return yield* invalidManifest("addTo must produce a path.");
   const path = [...parent.split("/").filter((segment) => segment !== "."), name].join("/");
-  yield* checkOutputPath(projectRoot, path);
+  yield* checkOutputPath(path);
   return join(projectRoot, path);
 });
 
@@ -333,7 +332,6 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
   let addProject: AddProjectContext | undefined;
   let projectTarget: DestinationTarget;
   let destinationTarget: DestinationTarget;
-  let recovering = false;
   if (mode === "add") {
     addProject = yield* resolveAddProjectRoot({ cwd, policy: capabilities.destination, dryRun });
     projectTarget = addProject.projectTarget;
@@ -361,15 +359,12 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
       projectTarget,
     });
   } else {
-    const resolved = yield* resolveDestination(cwd, input.destination ?? input.name, {
+    projectTarget = yield* resolveDestination(cwd, input.destination ?? input.name, {
       fallback: id,
       picking: input.picked,
       policy: capabilities.destination,
-      resumeBundledPlugin: isPluginTemplate && !dryRun,
     });
-    destinationTarget = resolved.target;
-    projectTarget = resolved.target;
-    recovering = resolved.recovering;
+    destinationTarget = projectTarget;
     project = yield* projectScopes(projectTarget);
   }
 
@@ -412,18 +407,16 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
       project,
     },
   );
-  const verifyOutput = recovering ? checkOutputPath : undefined;
   const ordinary = yield* planFiles(root, children, {
     projectRoot,
     appName,
-    ...(verifyOutput === undefined ? {} : { verifyOutput }),
     existingFiles: addProject?.trackedFiles.read ?? emptyExistingFileReader,
     existingLayers: addProject?.layers ?? [],
     ...(addProject === undefined ? {} : { loadedConfigPaths: addProject.loadedConfigPaths }),
     preview: dryRun,
   });
   const pluginPlan = isPluginTemplate
-    ? yield* planPluginFiles(root.scopes, ordinary.outputs, input.pluginAuthoringKit, verifyOutput)
+    ? yield* planPluginFiles(root.scopes, ordinary.outputs, input.pluginAuthoringKit)
     : undefined;
   const { steps, fragments } = ordinary;
   const messages = (applied: boolean): readonly string[] =>
@@ -543,10 +536,6 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
     approval: plannedApproval,
   };
   const publishAll = Effect.gen(function* () {
-    if (pluginPlan !== undefined) {
-      const { recovered } = yield* publishPluginFiles(destination, pluginPlan);
-      return recovered ? ([] as const) : (["files"] as const);
-    }
     if (addProject !== undefined) {
       const writtenPaths = new Set(outputs.map(({ path }) => path));
       const readConditions = addProject.trackedFiles.readConditions(writtenPaths);
@@ -556,7 +545,10 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
           : verifyDestination(projectTarget).pipe(Effect.andThen(verifyDestination(destinationTarget)));
       yield* publishAdd(projectRoot, outputs, verifyTarget, readConditions);
     } else {
-      yield* publish(destination, outputs, verifyDestination(destinationTarget));
+      const options = { verifyDestination: verifyDestination(destinationTarget) };
+      yield* pluginPlan === undefined
+        ? publish(destination, outputs, options)
+        : publishPluginFiles(destination, pluginPlan, options);
     }
     return [
       ...(ordinary.hasFileOutputs ? (["files"] as const) : []),

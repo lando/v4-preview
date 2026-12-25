@@ -31,7 +31,7 @@ test("authoring evidence is opt-in and leaves the result unchanged", async () =>
 test("an interrupted phase emits a start but never a misleading elapsed measurement", async () => {
   const evidence: AuthoringEvidence[] = [];
   const exit = await Effect.runPromiseExit(
-    measureAuthoring("kit-readback", Effect.never).pipe(
+    measureAuthoring("kit-materialization", Effect.never).pipe(
       Effect.timeout("20 millis"),
       Effect.provideService(CliInvocation, {
         ...processInvocationContext(),
@@ -40,7 +40,7 @@ test("an interrupted phase emits a start but never a misleading elapsed measurem
     ),
   );
   expect(Exit.isFailure(exit)).toBe(true);
-  expect(evidence).toEqual([{ phase: "kit-readback", kind: "start" }]);
+  expect(evidence).toEqual([{ phase: "kit-materialization", kind: "start" }]);
 });
 
 test("payload evidence carries only kind and package count", async () => {
