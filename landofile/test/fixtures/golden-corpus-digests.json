@@ -1098,6 +1098,10 @@
       "digest": "f6d5f16cf3e6b65f43e5cc0452cb61550a9e14aebd0d1ff644d23fe9cbe6cbf4"
     },
     {
+      "fixture": "docs/guides/flags-and-args/fixtures/block-input",
+      "digest": "6f77b0cf39e71c8c602e68980884c1f3f2fd8e4179523cec02d133a1efae5d57"
+    },
+    {
       "fixture": "docs/guides/flags-and-args/fixtures/destructive-task",
       "digest": "1d63c16281c6e9fa13e17333ec30849dded04f098964d3728d06c57ae3a652db"
     },
