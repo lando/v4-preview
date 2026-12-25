@@ -8,6 +8,7 @@ import type {
   EngineHttpResponse,
   PodmanApiClient,
 } from "@lando/container-runtime/engine-api";
+import { installBuildSecretSteps } from "@lando/container-runtime/testing/build-secret-steps";
 import {
   installSupervisedExecFixture,
   profileSnapshotPutResponse,
@@ -18,6 +19,7 @@ import {
   createsUnavailableImage,
   settleContainerWait,
 } from "@lando/container-runtime/testing/park-holder";
+import { installSecretFileArchives } from "@lando/container-runtime/testing/secret-file-archives";
 import {
   type VolumeArchiveSnapshot,
   inspectNamedVolumeBinds,
@@ -422,6 +424,8 @@ const makeFakeApi = (
   };
 
   installSupervisedExecFixture(api);
+  installSecretFileArchives(api);
+  installBuildSecretSteps(api);
   return { api, calls, reclaimableVolumes };
 };
 
@@ -877,6 +881,7 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
   };
 
   installSupervisedExecFixture(api);
+  installSecretFileArchives(api);
   return { api, calls };
 };
 
@@ -939,7 +944,7 @@ describe("provider-lando RuntimeProvider contract", () => {
       ),
     );
     expect(fake.calls.some((call) => call.path === "/networks/create")).toBe(true);
-    expect(fake.calls.some((call) => call.path === "/networks/lando-myapp")).toBe(true);
+    expect(fake.calls.some((call) => /^\/networks\/lando-contract-[0-9a-f]{8}$/u.test(call.path))).toBe(true);
   });
 
   test("passes the SDK provider contract on a verified managed Linux socket", async () => {

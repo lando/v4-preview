@@ -1,12 +1,11 @@
+import { isRouteText, lowerRouteText } from "@lando/container-runtime/recorded-route-urls";
 import { RouteUrlBindingError } from "@lando/sdk/errors";
-import {
-  type AppPlanBase,
-  type EnvironmentValue,
-  type ProxyAuthority,
-  type RoutePlan,
-  type ServicePlan,
-  encodeUriComponent,
-  routeUrlPartFact,
+import type {
+  AppPlanBase,
+  EnvironmentValue,
+  ProxyAuthority,
+  RoutePlan,
+  ServicePlan,
 } from "@lando/sdk/schema";
 import type { RouterServiceShape } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
@@ -125,21 +124,13 @@ export const lowerRouteUrls = <P extends AppPlanBase>(
   for (const [name, service] of Object.entries(plan.services)) {
     const environment: Record<string, EnvironmentValue> = {};
     for (const [key, value] of Object.entries(service.environment)) {
-      if (typeof value === "string" || value._tag !== "RouteText") {
+      if (!isRouteText(value)) {
         environment[key] = value;
         continue;
       }
-      const parts: string[] = [];
-      for (const part of value.parts) {
-        if (typeof part === "string") parts.push(part);
-        else {
-          const facts = proof.facts.get(part.service);
-          if (facts === undefined) return Result.fail(unsupported(part.service));
-          const text = facts[routeUrlPartFact(part)];
-          parts.push(part.encoding === "raw" ? text : encodeUriComponent(text));
-        }
-      }
-      environment[key] = parts.join("");
+      const text = lowerRouteText(value, (target) => proof.facts.get(target));
+      if (Result.isFailure(text)) return Result.fail(unsupported(text.failure));
+      environment[key] = text.success;
     }
     services[name] = { ...service, environment };
   }

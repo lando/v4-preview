@@ -243,17 +243,20 @@ describe("workflow job-level env contexts", () => {
     expect(
       publishSteps.filter((step) => JSON.stringify(step).includes(token)).map((step) => step.run),
     ).toEqual([publish?.run]);
-    expect(JSON.stringify(jobs.publish)).not.toMatch(/inputs\.(?:prepare|check-and-report|test-selection)/u);
+    expect(JSON.stringify(jobs.publish)).not.toMatch(
+      /inputs\.(?:prepare|check-and-report|test-selection|verify)/u,
+    );
     expect(publishSteps.find((step) => step.uses === "./.github/actions/setup-ci")?.with).toEqual({
       install: "false",
     });
-    expect(JSON.stringify(jobs.bump)).not.toContain("LANDO_AUTOMATION_APP");
-    for (const job of [jobs.bump, jobs.publish]) {
+    expect(JSON.stringify([jobs.bump, jobs.verify])).not.toContain("LANDO_AUTOMATION_APP");
+    for (const job of [jobs.bump, jobs.verify, jobs.publish]) {
       const checkout = job?.steps?.find((step) => step.uses?.startsWith("actions/checkout@"));
       expect(checkout?.with?.token).toBeUndefined();
       expect(checkout?.with?.["persist-credentials"]).toBe(false);
     }
     expect(jobs.bump?.permissions).toEqual({ actions: "read", contents: "read", "pull-requests": "read" });
+    expect(jobs.verify?.permissions).toEqual({ contents: "read" });
     expect(jobs.publish?.permissions).toEqual({ contents: "read" });
 
     // A called workflow can't raise the caller's permissions, so every caller grants what its jobs request.

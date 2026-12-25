@@ -1,10 +1,12 @@
 import type { ServiceBuildStepIntent } from "@lando/sdk/services";
 import { Predicate } from "effect";
 import { ServiceConfigIssue } from "./_feature-helpers.ts";
+import type { SupportedPhpVersion } from "./default-images.ts";
 import {
+  PHP_COMPOSER_CACHE_TARGET,
   PHP_COMPOSER_LAUNCHER,
-  PHP_COMPOSER_LAUNCHER_SOURCE,
   PHP_COMPOSER_PHAR,
+  phpComposerLauncherSource,
 } from "./php-composer-cache.ts";
 import { phpPinnedFileAcquisition } from "./php-file-acquisition.ts";
 
@@ -31,15 +33,15 @@ export type PhpComposerMajor = keyof typeof PHP_COMPOSER_MAJORS;
 
 export const PHP_COMPOSER: PhpComposerRelease = PHP_COMPOSER_RELEASES["2.10.2"];
 
-export const PHP_APT_PACKAGE_PINS = {
-  unzip: "6.0-28+deb12u1",
-  "libfreetype6-dev": "2.12.1+dfsg-5+deb12u4",
-  "libicu-dev": "72.1-3+deb12u1",
-  "libjpeg62-turbo-dev": "1:2.1.5-2",
-  "libpng-dev": "1.6.39-2+deb12u6",
-  "libpq-dev": "15.20-0+deb12u1",
-  "libzip-dev": "1.7.3-1+b1",
-} as const;
+const PHP_APT_PACKAGES = [
+  "libfreetype6-dev",
+  "libicu-dev",
+  "libjpeg62-turbo-dev",
+  "libpng-dev",
+  "libpq-dev",
+  "libzip-dev",
+  "unzip",
+] as const;
 
 export const PHP_COMMON_EXTENSIONS = [
   "bcmath",
@@ -67,22 +69,50 @@ const PHP_EXTENSIONS_TO_BUILD = [
 ] as const;
 const PHP_APT_MANIFEST_PATH = "/usr/local/share/lando/php-apt-manifest.txt";
 
-const aptPackageArguments = Object.entries(PHP_APT_PACKAGE_PINS).map(
-  ([name, version]) => `${name}=${version}`,
-);
+/** Versions whose official images are compiled without mbstring; PHP 8.5 and older carry it. */
+const VERSIONS_WITHOUT_MBSTRING: ReadonlyArray<SupportedPhpVersion> = ["8.6"];
 
-// Exact direct-package pins and the resolved dpkg manifest bound cold builds within Debian's
-// retention window. The upstream php image and transitive apt closure remain mutable.
-export const PHP_PREREQUISITES_COMMAND = [
-  "set -eux",
-  "apt-get update",
-  `apt-get install -y --no-install-recommends ${aptPackageArguments.join(" ")}`,
-  "docker-php-ext-configure gd --with-freetype --with-jpeg",
-  `docker-php-ext-install -j"$(nproc)" ${PHP_EXTENSIONS_TO_BUILD.join(" ")}`,
-  `mkdir -p ${PHP_APT_MANIFEST_PATH.slice(0, PHP_APT_MANIFEST_PATH.lastIndexOf("/"))}`,
-  `dpkg-query -W -f='\${Package}=\${Version}\\n' | LC_ALL=C sort > ${PHP_APT_MANIFEST_PATH}`,
-  "rm -rf /var/lib/apt/lists/*",
-].join(" && ");
+/** Debian packages and extensions Lando adds to the official image of one PHP version. */
+const prerequisitesFor = (version: SupportedPhpVersion) =>
+  VERSIONS_WITHOUT_MBSTRING.includes(version)
+    ? {
+        aptPackages: [...PHP_APT_PACKAGES, "libonig-dev"].sort(),
+        build: [...PHP_EXTENSIONS_TO_BUILD, "mbstring"],
+      }
+    : { aptPackages: PHP_APT_PACKAGES, build: PHP_EXTENSIONS_TO_BUILD };
+
+/**
+ * Builds every extension at once from one shared source tree. `docker-php-ext-install` deletes that
+ * tree when its marker file is present, so the marker goes first and the tree goes last. A failure
+ * waits for every build, then ends the output with what failed, because Lando shows the last lines.
+ */
+const buildExtensionsCommand = (extensions: ReadonlyArray<string>): string =>
+  [
+    "docker-php-source extract",
+    "docker-php-ext-configure gd --with-freetype --with-jpeg",
+    "rm -f /usr/src/php/.docker-delete-me",
+    'logs="$(mktemp -d)"',
+    "builds=",
+    `for ext in ${extensions.join(" ")}; do docker-php-ext-install -j"$(nproc)" "$ext" > "$logs/$ext" 2>&1 & builds="$builds $ext:$!"; done`,
+    "failed=",
+    'for build in $builds; do wait "${build#*:}" || failed="$failed ${build%%:*}"; done',
+    'if [ -n "$failed" ]; then set +x; for ext in $failed; do cat "$logs/$ext" >&2; echo "Lando could not build the PHP extension $ext. The output above shows why." >&2; done; exit 1; fi',
+    'rm -rf "$logs"',
+    "docker-php-source delete",
+  ].join(" && ");
+
+export const phpPrerequisitesCommand = (version: SupportedPhpVersion): string => {
+  const { aptPackages, build } = prerequisitesFor(version);
+  return [
+    "set -eux",
+    "apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update",
+    `apt-get -o Acquire::Retries=3 install -y --no-install-recommends ${aptPackages.join(" ")}`,
+    buildExtensionsCommand(build),
+    `mkdir -p ${PHP_APT_MANIFEST_PATH.slice(0, PHP_APT_MANIFEST_PATH.lastIndexOf("/"))}`,
+    `dpkg-query -W -f='\${Package}=\${Version}\\n' | LC_ALL=C sort > ${PHP_APT_MANIFEST_PATH}`,
+    "rm -rf /var/lib/apt/lists/*",
+  ].join(" && ");
+};
 
 const isComposerMajor = (value: string): value is PhpComposerMajor =>
   Object.hasOwn(PHP_COMPOSER_MAJORS, value);
@@ -98,21 +128,21 @@ const composerRemediation = `Set ${Object.keys(PHP_COMPOSER_MAJORS)
     ", ",
   )}, composer: false, or the object form composer: { version: "2", packages: { "vendor/tool": "^1.0" } }.`;
 
-export const PHP_COMPOSER_COMMAND = [
+export const phpComposerCommand = (version: SupportedPhpVersion): ReadonlyArray<string> => [
   "sh",
   "-ec",
   `printf "%s" "$1" > "$2"; chmod 0755 "$2"; COMPOSER_ALLOW_SUPERUSER=1 "$2" --version`,
   "install-composer",
-  PHP_COMPOSER_LAUNCHER_SOURCE,
+  phpComposerLauncherSource(version, PHP_COMPOSER_CACHE_TARGET, PHP_COMPOSER_PHAR),
   PHP_COMPOSER_LAUNCHER,
-] as const;
+];
 
 export const PHP_PREREQUISITES_STEP_ID = "service-lando.php:prerequisites" as const;
 
 export const PHP_COMPOSER_STEP_ID = "service-lando.php:composer" as const;
 
-export const phpPrerequisitesBuildKeyInputs = () => ({
-  aptPackages: PHP_APT_PACKAGE_PINS,
+export const phpPrerequisitesBuildKeyInputs = (version: SupportedPhpVersion) => ({
+  aptPackages: prerequisitesFor(version).aptPackages,
   extensions: PHP_COMMON_EXTENSIONS,
 });
 
@@ -180,14 +210,15 @@ export const assertPhpComposerCompatible = (phpVersion: string, composerValue: u
 };
 
 export const phpPrerequisiteBuildSteps = (
+  version: SupportedPhpVersion,
   composer: unknown = undefined,
 ): ReadonlyArray<ServiceBuildStepIntent> => {
   const prerequisites: ServiceBuildStepIntent = {
     id: PHP_PREREQUISITES_STEP_ID,
     phase: "build",
-    command: PHP_PREREQUISITES_COMMAND,
+    command: phpPrerequisitesCommand(version),
     user: "root",
-    buildKeyInputs: phpPrerequisitesBuildKeyInputs(),
+    buildKeyInputs: phpPrerequisitesBuildKeyInputs(version),
   };
   const release = resolvePhpComposer(composer);
   if (release === false) return [prerequisites];
@@ -196,7 +227,7 @@ export const phpPrerequisiteBuildSteps = (
     {
       id: PHP_COMPOSER_STEP_ID,
       phase: "build",
-      command: PHP_COMPOSER_COMMAND,
+      command: phpComposerCommand(version),
       user: "root",
       buildKeyInputs: { composer: { version: release.version, sha256: release.sha256 } },
       acquisitions: [

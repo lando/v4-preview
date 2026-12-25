@@ -45,14 +45,6 @@ export const volumeLockTierFor = (
   store: Pick<DataStorePlan, "scope" | "kind">,
 ): PhysicalVolumeLockTier | undefined => ownedVolumeLockTier(plan.id, isGlobalCache(store));
 
-export const coordinationFailure = (providerId: string, message: string) =>
-  new VolumeOperationError({
-    providerId,
-    operation: "coordinateVolume",
-    message,
-    remediation: "Retry after the concurrent volume operation completes, then inspect volume ownership.",
-  });
-
 type VolumeLocation = Pick<VolumeLocator, "coordinationKey" | "nativeName">;
 
 export const sameVolumeLocation = (left: VolumeLocation, right: VolumeLocation): boolean =>
@@ -66,6 +58,46 @@ const sameIdentity = (left: VolumeIdentity | undefined, right: VolumeIdentity | 
       left.generation === right.generation &&
       left.ownerRoot === right.ownerRoot &&
       left.origin === right.origin;
+
+const outsideCause =
+  "This command did not do that. Look for what did, such as a host event step or a `podman volume` or `docker volume` command.";
+
+/** Refuses a volume that something other than this operation changed, saying what happened to it. */
+export const volumeChanged = (
+  providerId: string,
+  expected: LocatedPlanVolume,
+  current: VolumeLocator,
+): VolumeOperationError => {
+  const { locator, store } = expected;
+  const volume = `Volume ${locator.nativeName}`;
+  const refuse = (message: string, remediation: string) =>
+    new VolumeOperationError({
+      providerId,
+      operation: "coordinateVolume",
+      store: store.name,
+      message: `${volume} ${message}`,
+      remediation: `${outsideCause} ${remediation}`,
+    });
+  if (!sameVolumeLocation(current, locator))
+    return refuse(
+      "is now on a different container engine, or has a different name there, than when this command started.",
+      "Check which engine your container tools and Lando use, then run the command again.",
+    );
+  if (current.presence === "absent")
+    return refuse(
+      "was removed while this command was running.",
+      "Then run the command again. Lando creates the volume again, empty, so restore its data if you need it.",
+    );
+  if (locator.identity === undefined && locator.presence !== "present")
+    return refuse(
+      "did not exist when this command started, and something else created it before Lando could.",
+      "Remove that volume if nothing needs it, then run the command again.",
+    );
+  return refuse(
+    "was removed and created again while this command was running.",
+    "Check that the volume now holds the data you expect, then run the command again.",
+  );
+};
 
 export const uniqueByCoordinationKey = (
   volumes: ReadonlyArray<LocatedPlanVolume>,
@@ -162,7 +194,7 @@ const dataRootScratchDir = (dataRoot: string): string =>
  */
 export const planAdoptionReceipts = Effect.fnUntraced(function* (
   plan: AppPlanBase,
-  store: Pick<DataStorePlan, "scope" | "kind">,
+  store: Pick<DataStorePlan, "name" | "scope" | "kind">,
   locator: VolumeLocator,
   providerId: string,
 ) {
@@ -175,10 +207,30 @@ export const planAdoptionReceipts = Effect.fnUntraced(function* (
     return [];
   const registry = yield* Effect.serviceOption(RuntimeProviderRegistry);
   if (Option.isNone(registry) || registry.value.resourceOwnership === undefined) return [];
-  const ownership = yield* registry.value
-    .resourceOwnership(plan.provider, plan.root)
-    .pipe(mapFailures((cause) => coordinationFailure(providerId, cause.message)));
+  const ownership = yield* registry.value.resourceOwnership(plan.provider, plan.root).pipe(
+    mapFailures(
+      (cause) =>
+        new VolumeOperationError({
+          providerId,
+          operation: "coordinateVolume",
+          store: store.name,
+          message: cause.message,
+          remediation: cause.remediation,
+        }),
+    ),
+  );
   return adoptionReceiptsFromSummary(ownership);
+});
+
+const refuseForeignVolume = Effect.fnUntraced(function* (
+  plan: AppPlanBase,
+  provider: Pick<RuntimeProviderShape, "id">,
+  store: DataStorePlan,
+  locator: VolumeLocator,
+) {
+  const receipts = yield* planAdoptionReceipts(plan, store, locator, provider.id);
+  const mismatch = ownerRootMismatch(plan, provider.id, store, { locator, receipts });
+  if (mismatch !== undefined) return yield* mismatch;
 });
 
 const locatePlanVolumes = (
@@ -194,13 +246,10 @@ const locatePlanVolumes = (
       return provider.locateVolume(ref).pipe(
         Effect.flatMap(
           Effect.fnUntraced(function* (locator) {
-            const receipts = yield* planAdoptionReceipts(plan, store, locator, provider.id);
             // The caller's own proof refuses a mismatched volume with a store-specific error, so
             // coordination binds it instead of failing first with a generic one.
-            if (!ownershipTolerantStores.has(store.name)) {
-              const mismatch = ownerRootMismatch(plan, provider.id, store, { locator, receipts });
-              if (mismatch !== undefined) return yield* mismatch;
-            }
+            if (!ownershipTolerantStores.has(store.name))
+              yield* refuseForeignVolume(plan, provider, store, locator);
             const tier = volumeLockTierFor(plan, store);
             return { ref, store, locator, ...(tier === undefined ? {} : { tier }) };
           }),
@@ -233,6 +282,47 @@ export const locateCoordinatedVolumes = (
     ),
   ).pipe(Effect.map((volumes) => volumes.flat()));
 
+/**
+ * Refuses the volumes a launch refuses, from what the engine lists about them. A launch can also run a
+ * container to read an unlabeled volume's owner, or first adopt a volume from before Lando recorded
+ * data roots; `unjudged` names the volumes that leaves open.
+ */
+export const judgeVolumeOwners = Effect.fnUntraced(function* (
+  plans: ReadonlyArray<AppPlanBase>,
+  provider: Pick<RuntimeProviderShape, "id" | "locateVolume">,
+  /** The app's record names no data root, so a launch adopts its volumes first. */
+  adopts: boolean,
+) {
+  const unjudged = new Set<string>();
+  const located = new Map<string, VolumeLocator>();
+  for (const plan of plans) {
+    for (const store of plan.stores) {
+      if (isGlobalCache(store)) continue;
+      const locator =
+        located.get(store.name) ??
+        (yield* provider.locateVolume(
+          { app: planDataId(plan), store: store.name, scope: store.scope },
+          { metadataOnly: true },
+        ));
+      located.set(store.name, locator);
+      if (locator.presence === "absent") continue;
+      const owner = locator.identity?.ownerRoot;
+      if (
+        adopts &&
+        plan.identity?.dataRoot !== undefined &&
+        locator.labels?.[LANDO_DATA_ROOT_LABEL] === undefined &&
+        (owner === undefined || owner === planAppIdentity(plan).appRoot)
+      ) {
+        unjudged.add(store.name);
+        continue;
+      }
+      yield* refuseForeignVolume(plan, provider, store, locator);
+      if (owner === undefined) unjudged.add(store.name);
+    }
+  }
+  return { located, unjudged: [...unjudged] };
+});
+
 export const verifyLocatedVolumes = (
   expected: ReadonlyArray<LocatedPlanVolume>,
   provider: Pick<RuntimeProviderShape, "id" | "locateVolume">,
@@ -249,12 +339,7 @@ export const verifyLocatedVolumes = (
             (sameIdentity(current.identity, volume.locator.identity) ||
               (current.presence === "absent" && allowedAbsent?.(volume) === true))
               ? Effect.void
-              : Effect.fail(
-                  coordinationFailure(
-                    provider.id,
-                    `Volume ${volume.locator.nativeName} changed during lifecycle coordination.`,
-                  ),
-                ),
+              : Effect.fail(volumeChanged(provider.id, volume, current)),
           ),
         ),
     { discard: true },

@@ -18,6 +18,7 @@ test/scenarios/generated/guides/**
 /docs/reference/service-listeners.mdx
 /docs/reference/config-lint-rules.mdx
 /docs/reference/warning-codes.mdx
+/docs/reference/php-extensions.mdx
 /mcp/src/generated/
 /container-runtime/src/generated/provider-images.ts
 /engine/src/deprecation/generated/

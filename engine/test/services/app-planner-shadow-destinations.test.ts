@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
@@ -224,11 +224,12 @@ test.each(["gitfile", "directory", "file", "directory-link", "file-link", "file-
 
 test("invalidates cached Git mounts when .git changes between directory and gitfile", async () => {
   // Given a cache-enabled planner and a normal checkout.
-  const appRoot = await mkdtemp(join(tmpdir(), "lando-shadow-cache-"));
+  const folder = await realpath(await mkdtemp(join(tmpdir(), "lando-shadow-cache-")));
+  const appRoot = join(folder, "app");
   const previousCacheRoot = process.env.LANDO_USER_CACHE_ROOT;
   process.env.LANDO_USER_CACHE_ROOT = join(appRoot, "cache");
   try {
-    await mkdir(join(appRoot, ".git"));
+    await mkdir(join(appRoot, ".git"), { recursive: true });
     const landofile = literalTestLandofile(
       Schema.decodeUnknownSync(LandofileShape)({
         name: "shadowapp",
@@ -267,10 +268,13 @@ test("invalidates cached Git mounts when .git changes between directory and gitf
     ).toBe(false);
     await runPlan();
     expect(writes).toBe(1);
-    const metadata = join(appRoot, "worktree-meta");
+    const metadata = join(folder, "repo", ".git");
+    const gitDir = join(metadata, "worktrees", "app");
     await Bun.write(join(metadata, "HEAD"), "ref: refs/heads/main\n");
+    await Bun.write(join(gitDir, "commondir"), "../..\n");
+    await Bun.write(join(gitDir, "gitdir"), `${join(appRoot, ".git")}\n`);
     await rm(join(appRoot, ".git"), { recursive: true });
-    await Bun.write(join(appRoot, ".git"), `gitdir: ${metadata}\n`);
+    await Bun.write(join(appRoot, ".git"), `gitdir: ${gitDir}\n`);
 
     // When the same app is planned after only the host entry changes.
     const second = await runPlan();
@@ -306,6 +310,6 @@ test("invalidates cached Git mounts when .git changes between directory and gitf
   } finally {
     if (previousCacheRoot === undefined) Reflect.deleteProperty(process.env, "LANDO_USER_CACHE_ROOT");
     else process.env.LANDO_USER_CACHE_ROOT = previousCacheRoot;
-    await rm(appRoot, { recursive: true, force: true });
+    await rm(folder, { recursive: true, force: true });
   }
 });

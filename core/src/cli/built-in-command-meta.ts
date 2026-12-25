@@ -208,6 +208,10 @@ const WEB_REPORT_FLAG = Flags.boolean({
   description: "Save a local HTML status report and open it in a browser when running in a desktop terminal.",
 });
 
+const PREVIEW_FLAG = Flags.boolean({
+  description: "Report what the command would change and which secrets it needs, without changing anything.",
+});
+
 const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "app:agent:skills:install",
@@ -676,10 +680,11 @@ const RAW_BUILT_IN_COMMAND_META = [
     bootstrap: "app",
     topLevelAlias: true,
     helpGroup: "common",
-    usage: "[--service SERVICE] [--no-snapshot] [--yes]",
+    usage: "[--service SERVICE] [--no-snapshot] [--dry-run] [--yes]",
     rendersNdjson: true,
     flags: {
       "no-snapshot": Flags.boolean({ description: "Skip restore points before in-place database upgrades." }),
+      "dry-run": PREVIEW_FLAG,
       yes: yesFlag("Skip the confirmation prompt."),
       service: Flags.string({
         char: "s",
@@ -767,9 +772,10 @@ const RAW_BUILT_IN_COMMAND_META = [
     topLevelAlias: true,
     mcpAllowed: true,
     helpGroup: "common",
-    usage: "[--service SERVICE]",
+    usage: "[--service SERVICE] [--dry-run]",
     flags: {
       "no-snapshot": Flags.boolean({ description: "Skip restore points before in-place database upgrades." }),
+      "dry-run": PREVIEW_FLAG,
       service: Flags.string({
         char: "s",
         description: "Restart a specific planned service without pulling in dependencies (repeatable).",
@@ -877,10 +883,11 @@ const RAW_BUILT_IN_COMMAND_META = [
     topLevelAlias: true,
     mcpAllowed: true,
     helpGroup: "common",
-    usage: "[--service SERVICE] [--park] [--web]",
+    usage: "[--service SERVICE] [--park] [--dry-run] [--web]",
     rendersNdjson: true,
     flags: {
       "no-snapshot": Flags.boolean({ description: "Skip restore points before in-place database upgrades." }),
+      "dry-run": PREVIEW_FLAG,
       service: Flags.string({
         char: "s",
         description: "Service to start, with its prerequisites (repeatable).",
@@ -1014,26 +1021,6 @@ const RAW_BUILT_IN_COMMAND_META = [
       destination: templateDestinationArg(),
     },
     flags: {
-      "export-checkpoint": Flags.string({
-        description: "Export the verified checkpoint under a new folder name in managed local storage.",
-      }),
-      "capture-export-checkpoint": Flags.boolean({
-        description: "Save approved documentation from an existing project without running a template.",
-      }),
-      "checkpoint-for-export": Flags.boolean({
-        description: "Save approved entries before applying a local template.",
-      }),
-      "approve-export-empty-directory": Flags.string({
-        description: "Approve one empty root directory and its mode.",
-        multiple: true,
-      }),
-      "approve-export-file": Flags.string({
-        description: "Approve one reviewed root documentation file for export.",
-        multiple: true,
-      }),
-      "inspect-checkpoint": Flags.boolean({
-        description: "Inspect the saved initial checkpoint for a destination without restoring files.",
-      }),
       describe: Flags.boolean({
         description: "Show the template's questions, steps, and required approval without planning files.",
       }),
@@ -1044,7 +1031,7 @@ const RAW_BUILT_IN_COMMAND_META = [
       ),
       approve: Flags.string({
         description:
-          "Apply the exact plan produced by --dry-run or templates:validate, identified by its approval.planDigest. Conflicts with --trust, --describe, --dry-run, and checkpoint flags.",
+          "Apply the exact plan produced by --dry-run or templates:validate, identified by its approval.planDigest. Conflicts with --trust, --describe, and --dry-run.",
       }),
       trust: Flags.boolean({
         description:
@@ -1453,7 +1440,7 @@ const RAW_BUILT_IN_COMMAND_META = [
           "accelerated-starts",
           "lando-roots",
           "state-compatibility",
-          "template-runs",
+          "template-consents",
           "missing-app-roots",
           "orphaned-volume-snapshots",
           "legacy-snapshot-catalogs",

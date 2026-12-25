@@ -28,6 +28,7 @@ import { landoErrorPageFiles } from "./http-errors.ts";
 import { phpBaselineBuildStep } from "./php-baseline.ts";
 import { PHP_COMPOSER_CACHE } from "./php-composer-cache.ts";
 import { phpComposerPackagesBuildStep, resolvePhpComposerPackages } from "./php-composer-packages.ts";
+import { phpExtensionsBuildStep, resolvePhpExtensions } from "./php-extensions.ts";
 import { PHP_COMPOSER_STEP_ID, phpPrerequisiteBuildSteps, resolvePhpComposer } from "./php-prerequisites.ts";
 import { PhpRuntimePolicy } from "./php-runtime-policy.ts";
 import { phpIniMount, phpIniWarnings } from "./php-settings.ts";
@@ -41,6 +42,7 @@ import {
 } from "./php-via.ts";
 import { PHP_WP_CLI_APACHE_CONFIG, PHP_WP_CLI_STEP } from "./php-wp-cli.ts";
 import { phpXdebugBuildStep, phpXdebugConfigEnv, resolvePhpXdebug } from "./php-xdebug.ts";
+import { phpXhprofMounts, phpXhprofStart, resolvePhpXhprof } from "./php-xhprof.ts";
 import { uploadDirWarnings } from "./upload-dirs.ts";
 
 export const PHP_FEATURE_ID = "service-lando.php";
@@ -80,7 +82,13 @@ const applyPhpFeature = (ctx: ServiceFeatureContext): void => {
   }
   if (stock) {
     ctx.addBuildStep(phpBaselineBuildStep());
-    for (const step of phpPrerequisiteBuildSteps(service.composer)) ctx.addBuildStep(step);
+    for (const step of phpPrerequisiteBuildSteps(version, service.composer)) ctx.addBuildStep(step);
+    // Ahead of Xdebug, Composer packages and authored steps, which can all rely on the extensions.
+    const extensions = phpExtensionsBuildStep(version, [
+      ...resolvePhpExtensions({ extensions: service.extensions, version, policy }),
+      ...resolvePhpXhprof(service, policy),
+    ]);
+    if (extensions !== undefined) ctx.addBuildStep(extensions);
     if (service.framework === "wordpress") {
       ctx.addBuildStep(PHP_WP_CLI_STEP);
       addEnvRecord(ctx, { WP_CLI_ALLOW_ROOT: "1" });
@@ -96,6 +104,10 @@ const applyPhpFeature = (ctx: ServiceFeatureContext): void => {
   if (packages !== undefined) ctx.addBuildStep(packages);
   const iniMount = phpIniMount(service.ini, ctx.authoredMounts);
   if (iniMount !== undefined) ctx.addMount(iniMount);
+  const xhprof = phpXhprofStart(service);
+  if (xhprof !== undefined) {
+    for (const mount of phpXhprofMounts(xhprof, ctx.authoredMounts)) ctx.addMount(mount);
+  }
   if (xdebug !== false) {
     addEnvRecord(ctx, phpXdebugConfigEnv());
     ctx.addHostAlias({ hostname: DEBUGGER_HOST_ALIAS, ip: HOST_GATEWAY_TARGET });
@@ -178,6 +190,8 @@ export const phpServiceFeature: ServiceFeatureDefinition = {
     return {
       handledServiceFields: [
         "ini",
+        "extensions",
+        "xhprof",
         "framework",
         ...(webroot.length > 0 ? ["webroot" as const] : []),
         ...(protectsUploads ? (["uploadDirs", "allowOverride"] as const) : []),

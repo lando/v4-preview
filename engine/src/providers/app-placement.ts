@@ -92,7 +92,7 @@ export const ensureAppPlacement = Effect.fn("AppPlacement.ensure")(function* (
 export class EngineMismatchError extends AppPlacementError {}
 
 export const requireOwningEngine = (
-  provider: RuntimeProviderShape,
+  provider: Pick<RuntimeProviderShape, "id" | "engineIdentity">,
   kind: AppRef["kind"],
   plans: readonly (Pick<AppliedAppPlan, "id" | "provider" | "root" | "engineIdentity"> | undefined)[],
 ): Effect.Effect<void, AppPlacementError> => {

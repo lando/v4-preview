@@ -2,7 +2,6 @@ import type { StartAppOptions } from "@lando/sdk/app";
 import { type BuildOptions, StateStore } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { StartAfterStop } from "../lifecycle/interrupted-restores.ts";
-import { prepareServiceCertificates } from "../lifecycle/service-certificates.ts";
 import { withLaunchVolumeCoordination } from "../lifecycle/volume-coordination.ts";
 import { prepareProvider } from "../providers/prepared.ts";
 import type { AdmittedApp } from "./app-activation.ts";
@@ -17,9 +16,10 @@ import { haltAppRuntime } from "./stop.ts";
  * The whole-app cycle restart and rebuild share: halt the admitted app, then launch it again.
  *
  * The halt stops containers and keeps them along with applied state, so admission still holds.
- * The relaunch repeats only what the halt and its `post-stop` hook can change: the runtime may have
- * gone away, file sync may need rotation, a volume may have changed owner, and the halt recorded a
- * drain. The relaunch's whole-app convergence removes services the Landofile no longer defines.
+ * The relaunch repeats only what the halt and its stop hooks can change: the runtime may have
+ * gone away, file sync may need rotation, a volume may have changed owner, the local CA may have
+ * changed, and the halt recorded a drain. The relaunch's whole-app convergence removes services the
+ * Landofile no longer defines.
  */
 export const haltAndRelaunchApp = Effect.fn("AppOperation.haltAndRelaunch")(function* (
   admitted: AdmittedApp,
@@ -35,8 +35,7 @@ export const haltAndRelaunchApp = Effect.fn("AppOperation.haltAndRelaunch")(func
   const plan = target.plan;
   const stateStore = yield* StateStore;
 
-  const certificates =
-    admitted.dataUpgrades.length === 0 ? undefined : (yield* prepareServiceCertificates(plan)).certificates;
+  const { unsettled } = yield* admitted.beforeStop;
   const { result: halted } = yield* haltAppRuntime(
     target,
     admitted.prepareUpgrade.pipe(Effect.andThen(markStartMutation(plan))),
@@ -53,7 +52,7 @@ export const haltAndRelaunchApp = Effect.fn("AppOperation.haltAndRelaunch")(func
       const preparedTargets = yield* preflightStartAppDrain(target);
       return yield* launchAdmittedApp(admitted, options, managed, {
         ...execution,
-        ...(certificates === undefined ? {} : { certificates }),
+        checkSecrets: unsettled,
         ...(preparedTargets === undefined ? {} : { preparedTargets }),
       });
     }),

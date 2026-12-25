@@ -49,14 +49,14 @@ const exposureRefused = (hostExposures: readonly string[]) =>
     hostExposures: [...new Set(hostExposures)],
   });
 
-/** Refuse host access, except a mount from inside the project, which containers already see. */
+/** Refuse host access, except a mount or secret file from inside the project, which containers already see. */
 const refuseHostAccess = Effect.fnUntraced(function* (
   root: string,
   document: AuthoredDocument,
   items: readonly ProjectHostItem[],
 ) {
   const refused = yield* Effect.filter(items, (item) =>
-    item.kind === "bind-mount"
+    item.kind === "bind-mount" || item.kind === "secret-file"
       ? Effect.map(bindStaysInProject(root, document.value, item), (inside) => !inside)
       : Effect.succeed(true),
   );
@@ -119,14 +119,20 @@ export const checkFragmentAuthority = Effect.fnUntraced(function* (
       "Choose what to write with template expressions, and leave out variants.",
     );
   yield* checkAuthoredAuthority(root, fragment, file);
-  // The project may mount a config of this name from a place no offline check can see.
-  for (const config of Object.values(isPlainRecord(fragment.configs) ? fragment.configs : {}))
-    if (
-      isPlainRecord(config) &&
-      config.file !== undefined &&
-      !(yield* sourceStaysInProject(root, config.file))
-    )
-      return yield* exposureRefused(["bind-mount: configs.<redacted>.file"]);
+  // The project may use a config or secret of this name from a place no offline check can see.
+  for (const [kind, key] of [
+    ["bind-mount", "configs"],
+    ["secret-file", "secrets"],
+  ] as const) {
+    const definitions = fragment[key];
+    for (const definition of Object.values(isPlainRecord(definitions) ? definitions : {}))
+      if (
+        isPlainRecord(definition) &&
+        definition.file !== undefined &&
+        !(yield* sourceStaysInProject(root, definition.file))
+      )
+        return yield* exposureRefused([`${kind}: ${key}.<redacted>.file`]);
+  }
 });
 
 export const checkRecipeAuthority = Effect.fnUntraced(function* (

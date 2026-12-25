@@ -39,7 +39,7 @@ import {
 } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeTestStateStore } from "@lando/state-store/testing";
-import { Cause, Effect, Exit, Layer, Option, Redacted, Schema, Stream } from "effect";
+import { Cause, Effect, Exit, Layer, Option, Schema, Stream } from "effect";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
 import { runEventToolingCommand } from "../../src/operations/event-tooling-command.ts";
 import { runTooling } from "../../src/operations/tooling.ts";
@@ -62,7 +62,7 @@ import { projectToolingApprovalLayer } from "../../src/project-approval/tooling.
 import { EventCommandExecutor } from "../../src/services/event-command-executor.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
-import { outputRegisteredTestProvider } from "../../src/testing/output-provider.ts";
+import { containerHolding, outputRegisteredTestProvider } from "../../src/testing/output-provider.ts";
 import { approvedToolingFixture } from "../_support/project-tooling-approval.ts";
 import { compileTestLandofile } from "../compiled-landofile.ts";
 import { testEnvironmentResolverLayerFor } from "../environment-values.ts";
@@ -176,8 +176,7 @@ const harness = (input: {
     ...TestRuntimeProvider,
     execStream: (_target: ExecTarget, spec: CommandSpec) =>
       Stream.make({ exitCode: record(executedLabel(spec.command, "exec")) }),
-    readAppEnvironment: () =>
-      Effect.sync(() => (input.appSecrets?.(executed) ?? []).map((value) => Redacted.make(value))),
+    readContainerSecrets: () => Effect.sync(() => containerHolding(input.appSecrets?.(executed) ?? [])),
     exec: (_target: ExecTarget, spec: CommandSpec) =>
       Effect.sync(() => {
         const exitCode = record(executedLabel(spec.command, "exec"));

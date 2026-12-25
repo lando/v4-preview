@@ -48,7 +48,7 @@ The path can also be an expression, such as `file: dumps/{{ item }}`. Your appro
 
 A file you name yourself, such as `lando db:import ../dump.sql`, needs no approval.
 
-A step that needs a secret can hold `${secret:...}` in its command text, whether it's a plain string, a `cmd`, or a `defer`. Lando passes the value to that one step when it runs. See [Use a secret in a command or build](../config/secret-stores.mdx#use-a-secret-in-a-command-or-build).
+A step that needs a secret can hold `${secret:...}` in its command text, whether it's a plain string, a `cmd`, or a `defer`. Lando passes the value to that one step when it runs. See [Use a secret in a command](../config/secrets-in-commands.mdx).
 
 App mutations hold a process-owned lock. A hook that launches a child `lando`
 cannot lend it the running command's lock for the same app. Recognized parent
@@ -111,6 +111,23 @@ recursion checks.
     </Step>
     <Step name="cleanup-ephemeral">
       <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="ephemeral-steps-first-start" layer="e2e" timeout={300000} platforms={["linux"]} render={false} reason="Regression for #4139: the first start or restart of an app keeps the volumes its ephemeral pre-start step created">
+    <Step name="first-start">
+      <UseFixture name="events-ephemeral-first-start" />
+      <Verify command={`lando start --format=json --jq '[.warnings[]? | .code] | join(",")'`} expect={{ stdout: "\n" }} />
+      <Verify command="lando exec web -- sh -c 'cat ~/from-step /data/from-step'" expect={{ stdout: "from-step\nfrom-step\n" }} />
+    </Step>
+    <Step name="first-restart-after-destroy">
+      <Run command="lando destroy -y --volumes" />
+      <Run command="lando restart --format=json" />
+      <Verify command="lando exec web -- sh -c 'cat ~/from-step /data/from-step'" expect={{ stdout: "from-step\nfrom-step\n" }} />
+    </Step>
+    <Step name="cleanup-first-start">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 
@@ -280,13 +297,17 @@ What it does not have:
 - Steps from `services.<name>.build.app`, which run in the service container after it starts.
 - What the service's `build.prepare` steps produce. An ephemeral `pre-start` step runs before the service's `build.prepare` job, so it does not see what the prepare steps produce; use `post-start` for steps that need them.
 
+The temporary container gets the service's [secret files](../config/secret-files.mdx), so their sources must be available when the step runs.
+
 `ephemeral: true` works in any event, including `pre-<task>` and `post-<task>` steps. Lando refuses it with `service: ":host"` and in `post-destroy`, where the services and their storage are gone. `lando destroy` runs `post-stop` after it removes the app, so it skips an ephemeral `post-stop` step with a `LANDO_EVENT_STEP_SKIPPED` warning; `lando stop`, `lando restart`, and `lando rebuild` run it. The `lando`, Docker, and Podman providers all run these containers; a provider that cannot fails `lando start` with a `CapabilityError` that names `ephemeralServiceRun`.
 
 ## Handle a failed step
 
 A failed `pre-*` step prevents the lifecycle operation from running. If the operation itself fails, its `post-*` steps do not run.
 
-A failed `post-start`, `post-stop`, or `post-destroy` step produces a warning with remediation and the step's redacted output tail, if available. The completed operation still succeeds. In `--format=json` the warning has code `LANDO_EVENT_STEP_FAILED`, with the event name in `context.event`. Other `post-*` failures fail the command with `LandofileEventStepFailedError` and a redacted output tail. A step Lando refuses before it starts, for example because its `if` isn't a boolean or a `{{ services.<name>.url }}` it reads can't be resolved, has no exit code and no output tail: the error's `message` says why it did not run, and `issues` locates the refusal when Lando has one. Event output uses Lando's normal secret redaction, including `command:` steps, which render through the same result redaction policy as direct commands and stay suppressed when the outer command writes machine output such as `--format=json`.
+A failed `post-start`, `post-stop`, or `post-destroy` step produces a warning with remediation and the step's redacted output tail, if available. The completed operation still succeeds. In `--format=json` the warning has code `LANDO_EVENT_STEP_FAILED`, with the event name in `context.event`. Other `post-*` failures fail the command with `LandofileEventStepFailedError` and a redacted output tail. A step Lando refuses before it starts, for example because its `if` isn't a boolean or a `{{ services.<name>.url }}` it reads can't be resolved, has no exit code and no output tail: the error's `message` says why it did not run, and `issues` locates the refusal when Lando has one.
+
+Lando masks secrets in event output. The result of a `command:` step is masked as it is when you run that command yourself, and it isn't shown when the outer command writes machine output such as `--format=json`. Some plugin commands also print while they run. On a terminal, that text is masked the way `lando exec` output is: Lando masks each secret value it knows, even one split across writes or between stdout and stderr. Text that only looks like a credential, such as `password=example`, prints unchanged when its value isn't one of those. If you write such a command, see [Print output while `run` works](../plugins/authoring-new-plugin.mdx#print-output-while-run-works).
 
 ## Change stop and destroy hooks
 

@@ -67,12 +67,20 @@ const oneFileTar = (name: string, contents: string): Uint8Array => {
 const runShellWithStdin = async (cwd: string, script: string, input: Uint8Array) => {
   const child = Bun.spawn(["bash", "-c", fixtureScript(script)], {
     cwd,
-    // Not "pipe": writing to a script that has already exited throws EPIPE.
-    stdin: input,
+    stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
   });
-  const [stderr, exitCode] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+  const send = async () => {
+    try {
+      await child.stdin.write(input);
+      await child.stdin.end();
+    } catch (cause) {
+      // A script may exit without reading all of its input; its exit code and output decide the test.
+      if (!(cause instanceof Error && "code" in cause && cause.code === "EPIPE")) throw cause;
+    }
+  };
+  const [stderr, exitCode] = await Promise.all([new Response(child.stderr).text(), child.exited, send()]);
   return { stderr, exitCode };
 };
 

@@ -39,6 +39,12 @@ export const runtimeDiagnosticContext = Effect.fnUntraced(function* (ctx: Provid
   return { ...ctx, redactor, redactorFor: forTokens };
 });
 
+/** A container's own values: masked wherever they appear, or only as whole words. */
+export interface ContainerLogTokens {
+  readonly authoritativeTokens: ReadonlyArray<string>;
+  readonly wholeTokenValues: ReadonlyArray<string>;
+}
+
 /**
  * Engine-supplied start-failure log redactor: one matcher over the operation's values and the given
  * container's own. Two redactors in sequence would let the first rewrite part of a longer value only
@@ -47,7 +53,7 @@ export const runtimeDiagnosticContext = Effect.fnUntraced(function* (ctx: Provid
  */
 export class StartFailureLogRedactor extends Context.Service<
   StartFailureLogRedactor,
-  (authoritativeTokens: ReadonlyArray<string>) => Effect.Effect<Redactor>
+  (own: ContainerLogTokens) => Effect.Effect<Redactor>
 >()("@lando/container-runtime/StartFailureLogRedactor") {}
 
 export const redactString = (value: string, redactor: Redactor): string => redactor.redactString(value);

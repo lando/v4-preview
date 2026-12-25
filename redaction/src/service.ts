@@ -7,10 +7,11 @@ import {
   type TieredRedactionValues,
   type TranscriptRedactionEnv,
   createRedactor,
+  isUsableExactRedactionValue,
 } from "@lando/sdk/secrets";
 import { Context, Effect, Inspectable, Layer, Redactable } from "effect";
 
-import { expandRedactionValues } from "./exact-values.ts";
+import { LONGEST_MATCHED_VALUE, cutLongValues, expandRedactionValues } from "./exact-values.ts";
 import { collectSecretEnvValues } from "./heuristic-values.ts";
 
 export { collectSecretEnvValues, collectSecretStructuralValues } from "./heuristic-values.ts";
@@ -142,14 +143,17 @@ const makeRedactorOptions = (
   const values = expandRedactionValues([...collectOptionValues(options), ...authoritativeValues]);
   const substring = new Set(values);
   return {
-    values,
+    values: cutLongValues(values),
     wholeTokenValues: options?.excludeWholeTokenValues
       ? []
       : expandRedactionValues(
           [...secretValues.wholeToken, ...(options?.wholeTokenValues ?? [])],
           "whole-token",
         ).filter((value) => !substring.has(value)),
-    authoritativeValues,
+    // The pieces of a long usable value are in `values`.
+    authoritativeValues: authoritativeValues.filter(
+      (value) => value.length <= LONGEST_MATCHED_VALUE || !isUsableExactRedactionValue(value),
+    ),
     ...(options?.transcriptEnv === undefined ? {} : { env: options.transcriptEnv }),
   };
 };

@@ -87,6 +87,8 @@ type DraftExternalOptionalServicePlanKey =
   | "plannedPort"
   | "keyValueEndpoint"
   | "dotenv"
+  | "secretFiles"
+  | "buildSecrets"
   | "connection"
   | "nonSqlCreds"
   | "sqlite"

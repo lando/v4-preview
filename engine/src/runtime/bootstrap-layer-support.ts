@@ -39,6 +39,7 @@ export interface BootstrapLayerInputs<R = unknown> {
   readonly projectHostApproval?: HostProjectApproval;
   readonly reserveProjectApprovalPrompt?: () => boolean;
   readonly explicitlyTrustedProjectRoot?: string;
+  readonly trustScratchFork?: true;
   readonly projectApprovalRootPin?: NonNullable<typeof ProjectApprovalRootPin.Service>;
   readonly observeProjectApprovalWrite?: ObserveProjectApprovalWrite;
   readonly configInputs: import("../services/config.ts").GlobalConfigSources["Service"];
@@ -59,7 +60,6 @@ const providerCapabilities = Schema.decodeUnknownSync(ProviderCapabilities)({
   persistentStorage: false,
   bindMounts: false,
   bindMountPerformance: "none",
-  copyMounts: false,
   copyOnWriteAppRoot: false,
   serializesVolumeCopyUp: false,
   volumeSnapshot: "none",
@@ -100,6 +100,7 @@ export const runtimeProviderService: Context.Service.Shape<typeof RuntimeProvide
   getVersions: Effect.fail(unsupportedProviderOperation("getVersions")),
   buildArtifact: () => Effect.fail(unsupportedProviderOperation("buildArtifact")),
   pullArtifact: () => Effect.fail(unsupportedProviderOperation("pullArtifact")),
+  findArtifact: () => Effect.fail(unsupportedProviderOperation("findArtifact")),
   removeArtifact: () => Effect.fail(unsupportedProviderOperation("removeArtifact")),
   listArtifacts: () => Effect.fail(unsupportedProviderOperation("listArtifacts")),
   apply: () => Effect.fail(unsupportedProviderOperation("apply")),
@@ -107,7 +108,7 @@ export const runtimeProviderService: Context.Service.Shape<typeof RuntimeProvide
   waitForExit: () => Effect.fail(unsupportedProviderOperation("waitForExit")),
   bringDown: () => Effect.fail(unsupportedProviderOperation("bringDown")),
   bringDownObserved: () => Effect.fail(unsupportedProviderOperation("bringDownObserved")),
-  readAppEnvironment: () => Effect.fail(unsupportedProviderOperation("readAppEnvironment")),
+  readContainerSecrets: () => Effect.fail(unsupportedProviderOperation("readContainerSecrets")),
   exec: () => Effect.fail(unsupportedProviderOperation("exec")),
   execStream: () => Stream.fail(unsupportedProviderOperation("execStream")),
   run: () => Effect.fail(unsupportedProviderOperation("run")),

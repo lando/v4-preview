@@ -70,6 +70,19 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["engine/src/planner/build-prepare.ts"],
   },
   {
+    feature: "build-secrets",
+    guide: "docs/guides/config/build-secrets.mdx",
+    sources: [
+      "container-runtime/src/authored-build-step.ts",
+      "container-runtime/src/image-build-secrets.ts",
+      "engine/src/planner/authored-build-secrets.ts",
+      "engine/src/planner/build-secret-capabilities.ts",
+      "engine/src/services/build-secrets.ts",
+      "engine/src/services/reserved-build-step.ts",
+      "sdk/src/test/provider-build-secrets.ts",
+    ],
+  },
+  {
     feature: "bun-shell-front-matter",
     guide: "docs/guides/tooling/bun-shell-scripts.mdx",
     sources: ["engine/src/operations/app-config-lint-scripts.ts", "landofile/src/bun-sh-frontmatter.ts"],
@@ -244,6 +257,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/cli/color-selection.ts", "renderer/src/color.ts", "core/src/cli/help-style.ts"],
   },
   {
+    feature: "compose-configs",
+    guide: "docs/guides/config/compose-service-block.mdx",
+    sources: ["engine/src/planner/authored-config-mounts.ts", "engine/src/planner/config-definition.ts"],
+  },
+  {
     feature: "config-lint-system-database",
     guide: "docs/guides/tooling/db-creds-apply.mdx",
     sources: ["engine/src/operations/system-database-lint.ts"],
@@ -280,6 +298,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/sql/src/mysql-sql-modes.ts",
       "plugins/sql/src/mysql-statement-scanner.ts",
       "plugins/sql/src/mysql-statement-tokens.ts",
+      "plugins/sql/src/packet-limit.ts",
       "plugins/sql/src/seed-source.ts",
       "plugins/sql/src/seed.ts",
       "plugins/sql/src/snapshot-source.ts",
@@ -378,9 +397,9 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
-    feature: "doctor-template-runs",
+    feature: "doctor-template-consents",
     guide: "docs/guides/subsystems/doctor-walkthrough.mdx",
-    sources: ["core/src/cli/commands/doctor-template-runs.ts"],
+    sources: ["core/src/cli/commands/doctor-template-consents.ts"],
   },
   {
     feature: "doctor-unused-volumes",
@@ -401,6 +420,17 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/container-helper/scaffold_drupal_permissions.go",
       "core/container-helper/scaffold_drupal_site.go",
       "core/container-helper/scaffold_drupal_state.go",
+    ],
+  },
+  {
+    feature: "dry-run-preview",
+    guide: "docs/guides/tutorial/app-lifecycle.mdx",
+    sources: [
+      "container-runtime/src/podman/service-change.ts",
+      "core/src/cli/commands/preview-changes.ts",
+      "engine/src/operations/preview-changes.ts",
+      "engine/src/operations/service-change-judgment.ts",
+      "sdk/src/schema/app-change-preview.ts",
     ],
   },
   {
@@ -581,6 +611,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     guide: "docs/guides/landofile/your-landofile.mdx",
     sources: [
       "engine/src/operations/app-config-write.ts",
+      "engine/src/operations/app-config-write-findings.ts",
       "engine/src/config-write/app-config-file.ts",
       "engine/src/config-write/mutation.ts",
       "engine/src/config-write/publish.ts",
@@ -672,6 +703,17 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["engine/src/operations/php-eol.ts"],
   },
   {
+    feature: "php-extensions",
+    guide: "docs/guides/services/php-customization.mdx",
+    sources: [
+      "plugins/service-lando/src/services/php-composer-extension-hint.ts",
+      "plugins/service-lando/src/services/php-extension-catalog.ts",
+      "plugins/service-lando/src/services/php-extensions.ts",
+      "plugins/service-lando/src/services/php-pecl-build.ts",
+      "plugins/service-lando/src/services/php-prerequisites.ts",
+    ],
+  },
+  {
     feature: "php-settings",
     guide: "docs/guides/services/php-settings.mdx",
     sources: [
@@ -686,6 +728,18 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "php-xdebug",
     guide: "docs/guides/tooling/xdebug-phpstorm.mdx",
     sources: ["plugins/service-lando/src/services/php-xdebug.ts"],
+  },
+  {
+    feature: "php-xhprof",
+    guide: "docs/guides/tooling/xhprof-xhgui.mdx",
+    sources: [
+      "plugins/service-lando/src/profile/**/*.ts",
+      "plugins/service-lando/src/services/_xhprof-collector.ts",
+      "plugins/service-lando/src/services/php-xhprof.ts",
+      "plugins/service-lando/src/services/xhgui.ts",
+      "plugins/service-lando/src/app-features/xhgui.ts",
+      "sdk/src/schema/services/xhgui.ts",
+    ],
   },
   {
     feature: "phpunit-env-shadow",
@@ -887,6 +941,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "scratch-fork",
     guide: "docs/guides/scratch/fork-existing-app.mdx",
     sources: [
+      "engine/src/project-approval/scratch-fork.ts",
       "engine/src/scratch-app/fork-author-dependencies.ts",
       "engine/src/scratch-app/fork-author-layout.ts",
       "engine/src/scratch-app/fork-copy.ts",
@@ -929,6 +984,39 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "sdk-plan-fixtures",
     guide: "docs/guides/library/testing-runtime.mdx",
     sources: ["sdk/src/test/plan-fixtures.ts"],
+  },
+  {
+    feature: "secret-checks",
+    guide: "docs/guides/config/secret-stores.mdx",
+    sources: ["engine/src/operations/secret-check.ts", "engine/src/services/needed-secrets.ts"],
+  },
+  {
+    feature: "secret-commands",
+    guide: "docs/guides/config/secrets-in-commands.mdx",
+    sources: [
+      "landofile/src/unsupported-secret-reference.ts",
+      "sdk/src/landofile/secret-reference-advice.ts",
+    ],
+  },
+  {
+    feature: "secret-files",
+    guide: "docs/guides/config/secret-files.mdx",
+    sources: [
+      "container-runtime/src/app-secret-files.ts",
+      "container-runtime/src/container-secrets.ts",
+      "container-runtime/src/secret-file-targets.ts",
+      "container-runtime/src/secret-files.ts",
+      "engine/src/operations/stale-secret-files.ts",
+      "engine/src/planner/authored-secret-files.ts",
+      "engine/src/planner/secret-file-capabilities.ts",
+      "engine/src/project-approval/reviewed-secret-files.ts",
+      "engine/src/services/secret-file-content.ts",
+      "redaction/src/container-values.ts",
+      "redaction/src/delivered-secrets.ts",
+      "sdk/src/schema/compose-grants.ts",
+      "sdk/src/schema/secret-files.ts",
+      "sdk/src/test/provider-secret-files.ts",
+    ],
   },
   {
     feature: "secret-literal-lint",
@@ -1047,7 +1135,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "service-mysql",
     guide: "docs/guides/services/mysql.mdx",
-    sources: ["plugins/service-lando/src/services/mysql.ts"],
+    sources: [
+      "plugins/service-lando/src/services/_database-cnf.ts",
+      "plugins/service-lando/src/services/mysql.ts",
+      "sdk/src/settings/mysql-cnf.ts",
+    ],
   },
   {
     feature: "service-nginx",
@@ -1093,7 +1185,10 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "service-postgres",
     guide: "docs/guides/services/postgres.mdx",
-    sources: ["plugins/service-lando/src/services/postgres.ts"],
+    sources: [
+      "plugins/service-lando/src/services/_postgres-conf.ts",
+      "plugins/service-lando/src/services/postgres.ts",
+    ],
   },
   {
     feature: "service-python",

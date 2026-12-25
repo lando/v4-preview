@@ -29,6 +29,22 @@ const octal = (value: number, width: number, field: UstarHeaderError["field"]): 
   return `${text.padStart(width - 1, "0")}\0`;
 };
 
+/** The largest id a Linux file can have; one more means "leave the owner unchanged". */
+const MAX_OWNER_ID = 0xfffffffe;
+
+/**
+ * An id above seven octal digits, common for directory accounts, uses the GNU base-256 form: the
+ * field's first bit is set and the rest is a big-endian number. Docker, Podman, and GNU tar read it.
+ */
+const ownerId = (value: number, field: "uid" | "gid"): Uint8Array => {
+  if (!Number.isInteger(value) || value < 0 || value > MAX_OWNER_ID) throw new UstarHeaderError(field);
+  if (value <= 0o7777777) return encoder.encode(octal(value, 8, field));
+  const bytes = new Uint8Array(8);
+  bytes[0] = 0x80;
+  new DataView(bytes.buffer).setUint32(4, value);
+  return bytes;
+};
+
 const nameBytes = (value: string, field: "name" | "linkName"): Uint8Array => {
   const bytes = encoder.encode(value);
   if (bytes.length === 0 || bytes.length > 100) throw new UstarHeaderError(field);
@@ -72,8 +88,8 @@ export const encodeUstarHeader = (
     header.set(fullName.subarray(0, slash), 345);
   }
   writeAscii(100, octal(input.mode, 8, "mode"), 8);
-  writeAscii(108, octal(input.uid ?? 0, 8, "uid"), 8);
-  writeAscii(116, octal(input.gid ?? 0, 8, "gid"), 8);
+  header.set(ownerId(input.uid ?? 0, "uid"), 108);
+  header.set(ownerId(input.gid ?? 0, "gid"), 116);
   writeAscii(124, octal(input.size, 12, "size"), 12);
   writeAscii(136, octal(input.mtime ?? 0, 12, "mtime"), 12);
   header.fill(0x20, 148, 156);

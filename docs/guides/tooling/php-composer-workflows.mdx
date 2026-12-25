@@ -24,6 +24,8 @@ services:
 
 Run `lando start` from the project directory to apply the configuration and install dependencies. `build.app` runs after the code is mounted, so Composer can read `composer.json`. Composer writes `vendor/` to your project directory, where your editor can read it; see [app mount excludes](../setup/file-sync-excludes.mdx) to give a service its own copy. The flags keep installation non-interactive and quiet, and `--no-dev` omits development dependencies. Remove that flag if your development workflow needs them.
 
+If the step fails because a package needs a PHP extension, its output ends with [the commands that add the extension](../services/php-customization.mdx#add-the-extension-composer-asks-for).
+
 Check the installed dependencies inside the service:
 
 ```sh
@@ -67,6 +69,27 @@ other shared caches too, even those another app created. If another container st
 volume (even a stopped one), or Lando can't confirm it's the shared cache,
 Lando keeps it, says why, and finishes the rest of the teardown. After a
 purge, other apps may need to download packages again.
+
+## Install private packages
+
+Composer reads credentials from `auth.json` in its home directory. Declare that file as a [secret file](../config/secret-files.mdx) and set `COMPOSER_HOME` to the directory it lands in. Add these settings to the Landofile above, with your own repository host in place of `repo.example.com`:
+
+```yaml
+secrets:
+  composer_auth:
+    content: '{"http-basic": {"repo.example.com": {"username": "ci", "password": "${secret:COMPOSER_TOKEN}"}}}'
+services:
+  appserver:
+    environment:
+      COMPOSER_HOME: /run/secrets/composer
+    secrets:
+      - source: composer_auth
+        target: composer/auth.json
+```
+
+Export `LANDO_SECRET_COMPOSER_TOKEN` on your host, then run `lando start`. The `composer install` step and every `lando composer` command authenticate, and the token is never part of the service's environment. Check it with `lando composer config http-basic.repo.example.com`, which prints the user name and `[redacted]` for the password.
+
+Composer can't write to this home directory, so `composer global require` and `composer config --global` fail in this service. Install global tools with `composer.packages`, described next.
 
 ## Install global tools in the image
 

@@ -36,12 +36,16 @@ const providers = CI_PLATFORMS.map(({ id }) => ({
   job: `provider-integration-${id}${id === "linux-x64" ? "-runner" : ""}`,
 }));
 const live = [{ workflow: "ci.yml", job: "provider-integration-linux-x64-runner" }] as const;
+// Compiles every extension for three PHP versions, too long for a pull request.
+const phpExtensionCatalog = "plugins/service-lando/test/php-extension-catalog.integration.test.ts";
 const servicePackageInstalls = ["plugins/service-lando/test/package-installs.integration.test.ts"] as const;
 // CI runs service-lando integration in two matrix cells. These files share the second cell with
 // the package installs; every other service-lando file, including a new one, runs in the first.
 const servicesSecondCell = [
   "plugins/service-lando/test/http-error-pages-live.integration.test.ts",
   "plugins/service-lando/test/php-prerequisites.integration.test.ts",
+  "plugins/service-lando/test/php-xhprof.integration.test.ts",
+  "plugins/service-lando/test/profile-commands.integration.test.ts",
 ];
 const mssqlActivation = "core/test/live/mssql-activation-live.integration.test.ts";
 const setupElevationTerminal = [
@@ -49,7 +53,13 @@ const setupElevationTerminal = [
   "core/test/live/root-ownership-repair-pty-live.integration.test.ts",
 ];
 const routerEngineRefusal = "core/test/live/router-engine-refusal-live.integration.test.ts";
-const separatelySelectedLiveTests = [mssqlActivation, routerEngineRefusal, ...setupElevationTerminal];
+const nativeAppLifecycle = "core/test/live/native-app-lifecycle-live.integration.test.ts";
+const separatelySelectedLiveTests = [
+  mssqlActivation,
+  routerEngineRefusal,
+  nativeAppLifecycle,
+  ...setupElevationTerminal,
+];
 // CI runs `core/test/live` in three matrix cells. Each cell runs a consecutive part of the order
 // the Ubuntu runner's directory walk gave the whole tree in one cell, because some suites still
 // depend on file order (#2231). The first two parts are fixed lists; new files join the third.
@@ -99,6 +109,7 @@ export const TEST_SELECTIONS = [
     paths: [
       "state-store/test/state-store/private-file-access.test.ts",
       "state-store/test/state-store/replaced-access.test.ts",
+      "engine/test/subsystems/host-proxy/run-directory.test.ts",
     ],
     jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
   },
@@ -122,6 +133,11 @@ export const TEST_SELECTIONS = [
       "data-mover/test/host-tree-projection-windows.test.ts",
       "data-mover/test/local-provider-free.test.ts",
     ],
+    jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
+  },
+  {
+    id: "staged-create-portable",
+    paths: ["managed-file/test/staged-create.test.ts"],
     jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
   },
   {
@@ -299,6 +315,14 @@ export const TEST_SELECTIONS = [
     liveProvider: true,
   },
   {
+    id: "native-app-lifecycle",
+    paths: [nativeAppLifecycle],
+    jobs: [{ workflow: "ci.yml", job: "provider-integration-windows-x64" }],
+    needs:
+      "LANDO_TEST_APP_LIFECYCLE=lando or docker, a compiled CLI, and lando setup already run in the same roots",
+    liveProvider: true,
+  },
+  {
     id: "setup-elevation-terminal",
     paths: setupElevationTerminal,
     jobs: live,
@@ -330,7 +354,7 @@ export const TEST_SELECTIONS = [
     id: "services-lando",
     usesDefaultLiveCli: true,
     paths: ["plugins/service-lando/test/*.integration.test.ts"],
-    ignore: [...servicePackageInstalls, ...servicesSecondCell],
+    ignore: [...servicePackageInstalls, ...servicesSecondCell, phpExtensionCatalog],
     jobs: live,
     needs: "LANDO_TEST_PODMAN_SOCKET; architecture and opt-in prerequisites",
     liveProvider: true,
@@ -516,6 +540,13 @@ export const TEST_SELECTIONS = [
     liveProvider: true,
   },
   {
+    id: "nightly-php-extensions",
+    paths: [phpExtensionCatalog, "plugins/service-lando/test/php-extensions.integration.test.ts"],
+    jobs: [{ workflow: "nightly.yml", job: "php-extensions" }],
+    needs: "LANDO_TEST_PODMAN_SOCKET and network for Debian packages and PECL",
+    liveProvider: true,
+  },
+  {
     id: "ca-mkcert-homebrew-trust-live",
     paths: ["plugins/ca-mkcert/test/homebrew-trust.integration.test.ts"],
     jobs: [{ workflow: "nightly.yml", job: "provider-lando-e2e" }],
@@ -586,6 +617,14 @@ export const TEST_SELECTIONS = [
     id: "xdebug-bump",
     paths: ["core/test/scripts/xdebug-update.test.ts", "plugins/service-lando/test/php-xdebug.test.ts"],
     jobs: [{ workflow: "xdebug-bump.yml", job: "bump" }],
+  },
+  {
+    id: "php-extensions-bump",
+    paths: [
+      "core/test/scripts/php-extensions-update.test.ts",
+      "plugins/service-lando/test/php-extensions.test.ts",
+    ],
+    jobs: [{ workflow: "php-extensions-bump.yml", job: "bump" }],
   },
 ] as const satisfies readonly TestSelection[];
 

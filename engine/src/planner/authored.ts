@@ -1,6 +1,14 @@
+import { AUTHORED_BUILD_STEP_PREFIX } from "@lando/container-runtime/authored-build-step";
+import { environmentSettingsExtension } from "@lando/container-runtime/create-fingerprint";
+import {
+  dockerfileBody,
+  isDockerFrontend,
+  syntaxFrontend,
+} from "@lando/container-runtime/dockerfile-frontend";
 import { mapFailures } from "@lando/sdk/command-result";
 import { LandofileValidationError, ServiceFeatureError } from "@lando/sdk/errors";
 import {
+  type LandofileShape,
   type ServiceConfig,
   canonicalSqlitePath,
   isValidImageReference,
@@ -8,7 +16,7 @@ import {
   serviceAppMount,
   validationIssue,
 } from "@lando/sdk/schema";
-import { Effect, Option, Schema } from "effect";
+import { Effect } from "effect";
 import { catalogDatabaseKey } from "../operations/database-convergence/catalog.ts";
 import { applyAuthoredDependencies } from "../services/authored-dependencies.ts";
 import { composeBuildToArtifact, isComposeBuild } from "../services/compose-build-artifact.ts";
@@ -16,11 +24,12 @@ import { mergeComposeKnobs } from "../services/compose-knobs.ts";
 import { dataVersionProcessWithExtraArgs } from "../services/data-version.ts";
 import type { PreFinalizationServicePlan } from "../services/draft.ts";
 import { applyPreparedService } from "../services/feature.ts";
+import { compileBuildSecrets } from "./authored-build-secrets.ts";
 import { authoredGitAcquisitions, authoredSourceConflict } from "./authored-build-sources.ts";
-import { AUTHORED_BUILD_STEP_PREFIX } from "./authored-build-step.ts";
 import type { MountAuthoringContext } from "./authored-mount-entry.ts";
 import { compileAuthoredMounts } from "./authored-mounts.ts";
 import { applyAuthoredHealthcheck } from "./authored-probes.ts";
+import { compileSecretFiles } from "./authored-secret-files.ts";
 import { resolveServiceDotenv } from "./dotenv.ts";
 import {
   SERVICE_FEATURES_EXTENSION_KEY,
@@ -95,19 +104,11 @@ export const applyAuthoredSqlite = Effect.fnUntraced(function* (
 
 export { applyAuthoredDependencies } from "../services/authored-dependencies.ts";
 
-const JsonFrontend = Schema.fromJsonString(Schema.Struct({ syntax: Schema.String }));
-
-/** The syntax frontend BuildKit would run: a `#` directive, else a `//` one, else a JSON `syntax` key. */
-const syntaxFrontend = (source: string): string | undefined =>
-  /^(?:#[ \t]*(?:escape|check)[ \t]*=[^\n]*\n)*#[ \t]*syntax[ \t]*=[ \t]*(\S+)/iu.exec(source)?.[1] ??
-  /^(?:\/\/[ \t]*(?:escape|check)[ \t]*=[^\n]*\n)*\/\/[ \t]*syntax[ \t]*=[ \t]*(\S+)/iu.exec(source)?.[1] ??
-  Option.getOrUndefined(Schema.decodeUnknownOption(JsonFrontend)(source))?.syntax;
-
 const hasDockerfileFrom = (inline: string): boolean => {
-  const source = inline.replace(/^\uFEFF/u, "").replace(/^#![^\n]*(?:\n|$)/u, "");
+  const source = dockerfileBody(inline);
   // Another syntax frontend defines its own grammar, which may not have FROM.
   const frontend = syntaxFrontend(source);
-  if (frontend !== undefined && !/(?:^|\/)docker\/dockerfile(?:[:@]|$)/u.test(frontend)) return true;
+  if (frontend !== undefined && !isDockerFrontend(frontend)) return true;
   const backtickEscape =
     /^(?:#[ \t]*(?:syntax|check)[ \t]*=[^\r\n]*\r?\n)*#[ \t]*escape[ \t]*=[ \t]*`[ \t]*(?:\r?\n|$)/iu.test(
       source,
@@ -161,6 +162,7 @@ export const validateAuthoredInlineDockerfiles = Effect.fnUntraced(function* (
 
 export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* (input: {
   readonly landofilePath?: string;
+  readonly landofile: Pick<LandofileShape, "secrets">;
   readonly resolvedServices: ReadonlyArray<ResolvedService>;
   readonly mountContext: Omit<MountAuthoringContext, "serviceName">;
 }): Effect.fn.Return<ReadonlyArray<PlannedServiceDraft>, LandofileValidationError> {
@@ -273,7 +275,15 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
             name,
             config: service.dotenv,
           });
+    const secretFiles = compileSecretFiles(
+      { appRoot, serviceName: name },
+      input.landofile.secrets,
+      service.secrets,
+    );
+    if (secretFiles instanceof LandofileValidationError) return yield* secretFiles;
     const build = service.build;
+    const buildSecrets = compileBuildSecrets({ appRoot, serviceName: name }, input.landofile.secrets, build);
+    if (buildSecrets instanceof LandofileValidationError) return yield* buildSecrets;
     const sourceConflict = authoredSourceConflict({
       file: input.landofilePath ?? appRoot,
       serviceName: name,
@@ -363,19 +373,23 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
       plannedPort,
       keyValueEndpoint: resolution.keyValueEndpoint,
       ...(dotenv === undefined ? {} : { dotenv }),
+      ...(secretFiles.length === 0 ? {} : { secretFiles }),
+      ...(buildSecrets.length === 0 ? {} : { buildSecrets }),
       routes,
-      extensions:
-        configSourceInputs.length === 0
-          ? servicePlan.extensions
+      extensions: {
+        ...servicePlan.extensions,
+        ...environmentSettingsExtension(Object.keys(service.environment ?? {})),
+        ...(configSourceInputs.length === 0
+          ? {}
           : {
-              ...servicePlan.extensions,
               [SERVICE_FEATURES_EXTENSION_KEY]: {
                 ...serviceFeatureExtension(servicePlan.extensions),
                 configSources: [...configSourceInputs].sort((left, right) =>
                   left.key.localeCompare(right.key),
                 ),
               },
-            },
+            }),
+      },
     });
   }
   return plannedServiceDrafts;

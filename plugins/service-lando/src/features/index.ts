@@ -34,6 +34,7 @@ import { staticServiceFeature } from "../services/static.ts";
 import { tomcatServiceFeature } from "../services/tomcat.ts";
 import { valkeyServiceFeature } from "../services/valkey.ts";
 import { varnishServiceFeature } from "../services/varnish.ts";
+import { xhguiServiceFeature } from "../services/xhgui.ts";
 import { landoAppMountFeature } from "./app-mount.ts";
 import { landoCertsFeature } from "./certs.ts";
 import { landoEnvFeature } from "./env.ts";
@@ -106,6 +107,7 @@ const definitions: ReadonlyArray<ServiceFeatureDefinition> = [
   tomcatServiceFeature,
   valkeyServiceFeature,
   varnishServiceFeature,
+  xhguiServiceFeature,
 ];
 
 export const serviceFeatures: ReadonlyMap<string, ServiceFeatureDefinition> = new Map(

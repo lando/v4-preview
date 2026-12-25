@@ -152,7 +152,10 @@ export const clonePlannedDraft = (
   const entrypoint =
     typeof request.command === "string" ? ["sh", "-c", request.command] : [...request.command];
   if (derived !== undefined) {
-    if (Object.hasOwn(environment, "LANDO_SERVICE_NAME")) environment.LANDO_SERVICE_NAME = name;
+    if (Object.hasOwn(environment, "LANDO_SERVICE_NAME")) {
+      // LANDO_SERVICE_FROM lets a tool in the container name the service whose settings built the image.
+      Object.assign(environment, { LANDO_SERVICE_NAME: name, LANDO_SERVICE_FROM: parent.name });
+    }
     if (parentDraft.certs !== undefined || certs === "custom")
       for (const key of ["LANDO_SERVICE_CERT", "LANDO_SERVICE_KEY"]) {
         const target = environment[key];
@@ -271,6 +274,8 @@ export const clonePlannedDraft = (
     plannedPort: "drop",
     keyValueEndpoint: "drop",
     dotenv: "drop",
+    secretFiles: "inherit",
+    buildSecrets: "inherit",
     routes: { replace: undefined },
     extensions: {
       replace:

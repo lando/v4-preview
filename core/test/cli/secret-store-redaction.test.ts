@@ -4,6 +4,7 @@ import { execApp } from "@lando/engine/operations/exec";
 import { startApp } from "@lando/engine/operations/start";
 import * as EnvironmentValueResolverLayer from "@lando/engine/services/environment-value-resolver";
 import * as RoutedSecretStore from "@lando/engine/services/secret-store-registry";
+import { containerHolding } from "@lando/engine/testing/output-provider";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService } from "@lando/redaction/service";
@@ -35,7 +36,7 @@ import {
   makeExecutableAppPlanFixture,
   makeServicePlanFixture,
 } from "@lando/sdk/test";
-import { Effect, Layer, Redacted, Schema, Stream } from "effect";
+import { Effect, Layer, Schema, Stream } from "effect";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import { EmptyResultSchema } from "../../src/cli/spec/command-spec.ts";
 import * as BunShellRunner from "../_support/shell-runner.ts";
@@ -83,7 +84,7 @@ test.each([
     const provider: RuntimeProviderShape = {
       ...TestRuntimeProvider,
       logs: () => Stream.make({ service: ServiceName.make("web"), stream: "stdout", line: value }),
-      readAppEnvironment: () => Effect.succeed(applied.map((value) => Redacted.make(value))),
+      readContainerSecrets: () => Effect.succeed(containerHolding(applied)),
       execStream: () =>
         Stream.make(
           { kind: "stdout" as const, chunk: new TextEncoder().encode(value.slice(0, 9)) },

@@ -125,6 +125,18 @@ export const COMMAND_WARNING_CODES = {
     context: configLocation,
     owner: "@lando/engine",
   },
+  LANDO_CONFIG_LINT_FINDINGS: {
+    summary:
+      "`lando app:config set`, `unset`, or `edit` saved the Landofile, and config lint reports problems in the app's configuration.",
+    remediation: "Fix the listed keys. Run `lando app:config:lint` to see every finding.",
+    context: {
+      file: "Landofile the command saved.",
+      severity:
+        "Severity of the listed findings: error for any part of the app, or warning at or under a changed key.",
+      total: "Number of findings of this severity, including any not listed.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_CONFIG_OTHER_SOURCE_INVALID: {
     summary: "A configuration repair can proceed, but another configuration source is invalid.",
     remediation: "Fix the other source named in the diagnostic.",
@@ -414,6 +426,18 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/core",
   },
+  LANDO_GIT_WORKTREE_UNLISTED: {
+    summary:
+      "The app folder is a Git worktree that its repository lists in a different folder, so Lando doesn't mount the repository and git fails in the app's containers.",
+    remediation:
+      "If the named repository is the right one and the folder was moved, run `git worktree repair` in the app folder on the host, then start the app again.",
+    context: {
+      app: "App identifier.",
+      folder: "Host folder that holds the worktree.",
+      repository: "Git directory the folder's `.git` file names.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_GLOBAL_VOLUMES_RETAINED: {
     summary: "A global mount changed; its replacement store does not inherit the old volume's data.",
     remediation:
@@ -583,6 +607,13 @@ export const COMMAND_WARNING_CODES = {
       from: "Previous process identity source (image).",
       to: "New project user, as an account name or numeric <uid>:<gid> pair.",
     },
+    owner: "@lando/engine",
+  },
+  LANDO_PROVIDER_NOT_OBSERVED: {
+    summary:
+      "Lando could not ask a provider which apps are running, so `lando list` shows them as `unknown`.",
+    remediation: "Run `lando doctor` to check the provider, then rerun `lando list`.",
+    context: { providerId: "Provider that could not be asked." },
     owner: "@lando/engine",
   },
   LANDO_RAILS_DATABASE_CONFIG: {
@@ -808,6 +839,16 @@ export const COMMAND_WARNING_CODES = {
     context: { service: "Service whose return to readiness Lando could not confirm." },
     owner: "@lando/sql",
   },
+  LANDO_SECRET_FILE_STALE: {
+    summary:
+      "A running service keeps the secret file it started with, and the file on this machine now differs.",
+    remediation: "Run `lando restart -s <service>` to give the service the current file.",
+    context: {
+      service: "Service that was left running.",
+      files: "Comma-separated names of the secrets whose files differ.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_SERVICE_OOM_KILLED: {
     summary: "The runtime explicitly reported that the service container was OOMKilled.",
     remediation: "Check the service's memory usage and container memory limit.",
@@ -989,6 +1030,9 @@ type ConfigContext =
   | { readonly path: string; readonly layer: "default" | "env" | "host"; readonly file?: never };
 type ContextVariants = {
   LANDO_CONFIG_CONTROL_CHARACTER: ConfigContext;
+  LANDO_CONFIG_LINT_FINDINGS: ContextFor<"LANDO_CONFIG_LINT_FINDINGS"> & {
+    readonly severity: "error" | "warning";
+  };
   LANDO_CONFIG_UNKNOWN_KEY: ConfigContext;
   LANDO_EVENT_STEP_FAILED:
     | (Omit<ContextFor<"LANDO_EVENT_STEP_FAILED">, "chain"> & {

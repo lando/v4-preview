@@ -435,12 +435,9 @@ function* assemblePlan(
 
   const plannedServiceDrafts = yield* planServiceDrafts({
     landofilePath,
+    landofile,
     resolvedServices,
-    mountContext: {
-      appRoot,
-      appSlug: nativeDataSlug,
-      ...(landofile.configs === undefined ? {} : { configs: landofile.configs }),
-    },
+    mountContext: { appRoot, appSlug: nativeDataSlug, configs: landofile.configs },
   });
   const appFeatureResult = yield* applyPreparedAppFeatures(
     {
@@ -477,7 +474,7 @@ function* assemblePlan(
     providerCapabilities,
     metadata,
     selectFileSyncEngine,
-    ordinaryFileSyncReason: fileSyncOrdinaryReason({
+    ordinaryFileSyncReason: fileSyncOrdinaryReason(input.kind ?? "user", {
       capabilities: providerCapabilities,
       defaultEngine: globalConfig?.defaultFileSyncEngine,
     }),

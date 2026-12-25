@@ -30,11 +30,11 @@ const execCancelSignal = (signal: AbortSignal | undefined): "INT" | "TERM" =>
 
 // Engines always send `Running`; an entry without it is a finished exec, as the transport reads it.
 // `Pid` is what tells an exec that exited from one that never started (a not-yet-started exec also
-// reports `Running: false, ExitCode: 0`).
+// reports `Running: false, ExitCode: 0`). Docker sends `ExitCode: null` until an exec exits.
 const ExecState = Schema.Struct({
   Running: Schema.optionalKey(Schema.Boolean),
   Pid: Schema.optionalKey(Schema.Number),
-  ExitCode: Schema.optionalKey(Schema.Number),
+  ExitCode: Schema.optionalKey(Schema.NullOr(Schema.Number)),
 });
 
 interface ExecObservation {

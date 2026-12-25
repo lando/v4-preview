@@ -38,7 +38,9 @@ test("settles declared artifact tasks when interrupted after tree-start delivery
         makeServicePlanFixture({
           name: ServiceName.make(name),
           type: "test",
-          ...(name === "queued" ? { provenance: { clonedBy: { feature: "test.clone", from: "web" } } } : {}),
+          ...(name === "queued"
+            ? { user: "queued", provenance: { clonedBy: { feature: "test.clone", from: "web" } } }
+            : {}),
         }),
       ]),
     ),

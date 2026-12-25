@@ -60,6 +60,9 @@ export const phpAppserver = (framework?: "wordpress" | "symfony") => ({
   depends_on: ["database"],
 });
 
+/** What a PHP service needs to use the `cache` service `redisOption` adds. */
+export const phpRedisClient = { extensions: ["redis"], depends_on: ["cache"] } as const;
+
 export const drupalOptions = {
   php: phpOption,
   webserver: {
