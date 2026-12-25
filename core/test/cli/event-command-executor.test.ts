@@ -623,14 +623,17 @@ describe("EventCommandExecutorLayer.layer", () => {
         entryFor({ ...testSpec(() => Effect.void), id: "meta:test:quiet" }),
         entryFor(testSpec(() => Effect.die(crash))),
       ]);
-      const plan = withProjectEvents(eventPlan(), {
-        "post-start": [{ command: "meta:test:quiet" }, { command: "meta:test:event-command", ...step }],
-      });
+      const plan = withProjectEvents(
+        { ...eventPlan(), root: AbsolutePath.make(tmpdir()) },
+        {
+          "post-start": [{ command: "meta:test:quiet" }, { command: "meta:test:event-command", ...step }],
+        },
+      );
       return {
         harness,
         start: runPostAppEvent(plan, "post-start").pipe(
           Effect.provideService(EventCommandExecutor, executor),
-          Effect.provideService(requireProjectEvent, () => Effect.void),
+          Effect.provideService(ProjectApprovals, () => Effect.void),
           Effect.provide(harness.context),
         ),
       };
