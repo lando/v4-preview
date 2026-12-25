@@ -60,7 +60,7 @@ const POSITIONAL_PARAMETER = /\$(?:@|[1-9]|\{(?:@|[1-9]))/u;
 const shellCommand = (command: string, args: ReadonlyArray<string>): ReadonlyArray<string> => [
   "sh",
   "-c",
-  POSITIONAL_PARAMETER.test(command) ? command : `${command} "$@"`,
+  args.length === 0 || POSITIONAL_PARAMETER.test(command) ? command : `${command} "$@"`,
   "lando-tooling",
   ...args,
 ];

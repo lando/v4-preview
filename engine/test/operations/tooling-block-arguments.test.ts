@@ -1,12 +1,27 @@
 import { describe, expect, test } from "bun:test";
-import type { ToolingInvocationInput, ToolingTaskShape } from "@lando/sdk/schema";
-import { ShellRunner } from "@lando/sdk/services";
-import { TestRuntimeProvider, makeExecutableAppPlanFixture } from "@lando/sdk/test";
+import { ServiceName, type ToolingInvocationInput, type ToolingTaskShape } from "@lando/sdk/schema";
+import {
+  type CommandSpec,
+  type ExecTarget,
+  RuntimeProviderRegistry,
+  type RuntimeProviderShape,
+  ShellRunner,
+} from "@lando/sdk/services";
+import {
+  TestRuntimeProvider,
+  makeExecutableAppPlanFixture,
+  makeServicePlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Effect, Layer, Result } from "effect";
+import { Effect, Layer, Result, Stream } from "effect";
+import { runAppEvent } from "../../src/operations/events.ts";
+import { withProjectEvents } from "../../src/planner/effective-events.ts";
+import * as EventRuntime from "../../src/services/event-service.ts";
 import { runHostToolingWith } from "../../src/services/host-tooling-engine.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import * as BunShellRunner from "../../src/services/shell-runner.ts";
+import * as ProviderExec from "../../src/services/tooling-engine.ts";
 import { testEnvironmentResolverLayer } from "../environment-values.ts";
 import { admitAndCompileTooling } from "./compile-tooling-fixture.ts";
 
@@ -42,6 +57,46 @@ const runTask = async (service: string, task: ToolingTaskShape, argv: readonly s
   }
   const child = Bun.spawnSync([...(invocation.commands[0] ?? [])]);
   return { exitCode: child.exitCode, stdout: child.stdout.toString() };
+};
+
+/** Runs `cmd` as a `pre-start` step whose service execs in a real `sh`, and returns what it printed. */
+const runEventStep = async (cmd: string) => {
+  const web = ServiceName.make("web");
+  const plan = withProjectEvents(
+    makeExecutableAppPlanFixture({ services: { [web]: makeServicePlanFixture({ name: web }) } }),
+    { "pre-start": [{ cmd, service: "web" }] },
+  );
+  const printed: string[] = [];
+  const provider: RuntimeProviderShape = {
+    ...TestRuntimeProvider,
+    execStream: (_target: ExecTarget, spec: CommandSpec) =>
+      Stream.suspend(() => {
+        const child = Bun.spawnSync([...spec.command]);
+        printed.push(child.stdout.toString());
+        return Stream.make({ exitCode: child.exitCode });
+      }),
+  };
+  await Effect.runPromise(
+    runAppEvent(plan, "pre-start").pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          BunProcessRunner.layer,
+          PrivateFileAccessService.layer,
+          EventRuntime.layer,
+          testEnvironmentResolverLayer,
+          ProviderExec.layer.pipe(Layer.provide(testEnvironmentResolverLayer)),
+          Layer.succeed(
+            RuntimeProviderRegistry,
+            makeTestRuntimeProviderRegistry({
+              list: Effect.succeed([plan.provider]),
+              select: () => Effect.succeed(provider),
+            }),
+          ),
+        ),
+      ),
+    ),
+  );
+  return printed.join("");
 };
 
 const targets = process.platform === "win32" ? [":host"] : ["web", ":host"];
@@ -94,6 +149,25 @@ describe.each(targets)("a block command in %s", (service) => {
     expect(Result.isFailure(refused) && refused.failure).toMatchObject({
       _tag: "ToolingCompileError",
       message: expect.stringContaining("ends with `fi`"),
+    });
+  });
+});
+
+describe.skipIf(process.platform === "win32")("a one-line container command no word can follow", () => {
+  test.each([
+    { cmd: "(cd / && pwd)", stdout: "/\n", ending: "`)`" },
+    { cmd: "if true; then echo yes; fi", stdout: "yes\n", ending: "`fi`" },
+    { cmd: "for n in a b; do echo $n; done", stdout: "a\nb\n", ending: "`done`" },
+    { cmd: "{ echo one; echo two; }", stdout: "one\ntwo\n", ending: "`}`" },
+  ])("$cmd runs as a task and an event step, and refuses words", async ({ cmd, stdout, ending }) => {
+    expect(await runTask("web", { cmd }, [])).toEqual({ exitCode: 0, stdout });
+    expect(await runEventStep(cmd)).toBe(stdout);
+    const refused = await Effect.runPromise(
+      Effect.result(compile({ service: "web", cmd }, { _tag: "RawArgv", argv: ["word"] })),
+    );
+    expect(Result.isFailure(refused) && refused.failure).toMatchObject({
+      _tag: "ToolingCompileError",
+      message: expect.stringContaining(`ends with ${ending}`),
     });
   });
 });
