@@ -212,6 +212,11 @@ describe("whole-value and Landofile-only keys", () => {
       whole: "LANDO_SERVICE_DEFAULTS_LABELS",
     },
     {
+      variable: "LANDO_CONFIG__REGISTRY_MIRRORS__QUAY",
+      path: ["registryMirrors", "quay"],
+      whole: "LANDO_CONFIG__REGISTRY_MIRRORS",
+    },
+    {
       variable: "LANDO_CONFIG__SERVICE_DEFAULTS__ENV_FILE",
       path: ["serviceDefaults", "env_file"],
       whole: "the app's Landofile",
@@ -233,9 +238,11 @@ describe("whole-value and Landofile-only keys", () => {
       LANDO_CONFIG__COMMAND_ALIASES__EXCLUDES: '["list"]',
       LANDO_SERVICE_DEFAULTS_ENVIRONMENT: '{"TEAM":"platform"}',
       LANDO_CONFIG__SERVICE_DEFAULTS__LABELS: '{"team":"platform"}',
+      LANDO_CONFIG__REGISTRY_MIRRORS: '{"docker.io":["mirror.gcr.io"]}',
     });
     // Then
     expect(overlay.tree).toEqual({
+      registryMirrors: { "docker.io": ["mirror.gcr.io"] },
       commandAliases: { custom: { v4: "meta:version" }, excludes: ["list"] },
       serviceDefaults: { environment: { TEAM: "platform" }, labels: { team: "platform" } },
     });
