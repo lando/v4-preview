@@ -1042,6 +1042,9 @@ rules or paths change, and `lint:guides` reports
 `guide.fixture.landofile-marker-scope` when the marker sits on a fragment. See
 [Register a new fixture](./guide-authoring.md#register-a-new-fixture).
 
+`core/test/build/integration-landofiles.test.ts` applies the same schema check and
+marker to Landofiles written out as text in `*.integration.test.ts` files.
+
 Only a standalone `nolint` fence metadata token opts out. A title such as
 `title="nolint-example.yaml"` or a quoted value containing `nolint` does not.
 
