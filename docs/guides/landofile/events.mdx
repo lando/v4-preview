@@ -59,14 +59,17 @@ For this step, Lando asks about these lines, then says which file and step they 
 ```text
 Run before the app starts
     ./setup.sh my-app
-  in ./scripts
+  in scripts, inside the folder you run Lando from
   with API_URL=https://example.com
-  Later changes to ./setup.sh won't ask again.
 ```
 
-The last line appears when the command names a file in your project. Your approval covers the command, not what's in that file. Review the file too, because a later change to it runs without another question.
+Your approval covers the command, not the files it runs. Lando asks again if the command changes, but not if `setup.sh` changes, so review that file too.
 
-`lando app:trust` prints the same text for everything it approves, including each file outside the project and where a link leads. In that output, in errors, and in lint findings, Lando masks text that looks like a password or token. If that hides part of a command, the item says so and names the file to read. The question itself shows the whole command and masks only secret values that Lando knows.
+A `cmd` or `task` step starts in the folder you run Lando from, and `dir` is relative to that folder. In a subfolder of your app, the step above looks for `scripts` there. A `command` step runs everything in the app's folder instead. The question always says which one applies.
+
+A value from your own environment, such as `{{ env.HOME }}`, stays as you wrote it. Lando shows any other project value that is known before the step runs.
+
+`lando app:trust` prints the same text for everything it approves, including each file outside the project and where a link leads. In that output, in errors, and in lint findings, Lando masks text that looks like a password or token. If that hides part of a command, the item says so and names the file to read. The question itself never hides your project's text. It masks only secret values from your own environment.
 
 `lando app:config:lint` lists every event step and tooling command that needs approval as `landofile.host-access`, at the location `lando app:trust` approves. For a file outside the project, the finding names the file it leads to. If the link later points at another file, Lando asks again. When the step runs, Lando checks the file an import actually opened, or the folder an export actually writes into, before it copies any data. If a link changed after Lando checked your approval, the step fails instead of reading or writing a file you didn't approve.
 
