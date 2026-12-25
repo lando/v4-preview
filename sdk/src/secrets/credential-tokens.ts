@@ -27,6 +27,13 @@ const FORMATS = [
   "pypi-AgE[\\w-]{50,}",
 ] as const;
 
+/**
+ * Text each format above must contain. Ordinary output rarely has any, so this search spares it the costlier
+ * pattern. Four-character alternatives without a leading `s` let the engine skip ahead through plain logs.
+ */
+const MARKER =
+  /ghp_|gho_|ghr_|ghu_|ghs_|github_pat_|glpat-|xox[a-z]-|k_live_|k_test_|npm_|k-ant-|k-proj-|k-svcacct-|T3BlbkFJ|AIza|SG\.[\w-]|hpat_|pypi-AgE/u;
+
 /** The token starts a word; an escape letter (`\n`), a percent escape, and a color code end the text before it. */
 const WORD_START = "(?:(?<!\\w)|(?<=\\\\[nrt]|%[0-9A-Fa-f]{2}|\\[[0-9;]{0,16}m))";
 /** One repeated character after the prefix is a documentation placeholder. */
@@ -37,15 +44,18 @@ const TOKEN = new RegExp(SOURCE, "u");
 const TOKENS = new RegExp(SOURCE, "gu");
 
 /** True when `text` holds a credential in a well-known vendor format. */
-export const holdsCredentialToken = (text: string): boolean => TOKEN.test(text);
+export const holdsCredentialToken = (text: string): boolean => MARKER.test(text) && TOKEN.test(text);
 
 export const CREDENTIAL_TOKEN_REPLACEMENT: BoundedPatternReplacement = { pattern: TOKENS, replace: SENTINEL };
 
-export const redactCredentialTokens = (text: string): string => text.replace(TOKENS, SENTINEL);
+export const redactCredentialTokens = (text: string): string =>
+  MARKER.test(text) ? text.replace(TOKENS, SENTINEL) : text;
 
 export const credentialTokenSpans = (text: string): SecretSpan[] =>
-  Array.from(text.matchAll(TOKENS), (match) => ({
-    start: match.index,
-    end: match.index + match[0].length,
-    replacement: SENTINEL,
-  }));
+  MARKER.test(text)
+    ? Array.from(text.matchAll(TOKENS), (match) => ({
+        start: match.index,
+        end: match.index + match[0].length,
+        replacement: SENTINEL,
+      }))
+    : [];
