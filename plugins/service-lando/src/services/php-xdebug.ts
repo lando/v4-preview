@@ -5,6 +5,7 @@ import type { ServiceBuildStepIntent } from "@lando/sdk/services";
 import { ServiceConfigIssue } from "./_feature-helpers.ts";
 import type { PhpVia, SupportedPhpVersion } from "./default-images.ts";
 import { phpPinnedFileAcquisition } from "./php-file-acquisition.ts";
+import { peclBuildCommands, peclTarballPath } from "./php-pecl-build.ts";
 import pins from "./php-xdebug-pins.json" with { type: "json" };
 
 type PhpXdebugRelease = {
@@ -83,19 +84,11 @@ export const phpXdebugBuildStep = (
 ): ServiceBuildStepIntent => {
   const { mode } = xdebug;
   const { version, sha256, url } = XDEBUG_RELEASE_BY_PHP_VERSION[phpVersion];
-  const sourceDir = `/tmp/xdebug-${version}`;
-  const tarball = `/tmp/lando-xdebug-${version}.tgz`;
+  const build = { name: "xdebug", version, configure: ["--enable-xdebug"] };
   const command = [
     "set -eux",
-    "apt-get update",
-    "apt-get install -y --no-install-recommends $PHPIZE_DEPS",
-    `tar -xzf ${tarball} -C /tmp`,
-    `( cd ${sourceDir} && phpize && ./configure --enable-xdebug && make -j"$(nproc)" && make install )`,
-    "docker-php-ext-enable xdebug",
+    ...peclBuildCommands(build),
     `printf "xdebug.mode=${mode}\\nxdebug.client_host=${PHP_XDEBUG_CLIENT_HOST}\\nxdebug.client_port=${String(PHP_XDEBUG_PORT)}\\n" > ${PHP_XDEBUG_INI}`,
-    `rm -rf ${tarball} ${sourceDir}`,
-    "apt-get purge -y $PHPIZE_DEPS",
-    "rm -rf /var/lib/apt/lists/*",
   ].join(" && ");
 
   return {
@@ -108,7 +101,14 @@ export const phpXdebugBuildStep = (
       xdebug: { version, sha256, phpVersion, mode },
     },
     acquisitions: [
-      phpPinnedFileAcquisition({ tool: "xdebug", version, url, sha256, path: tarball, executable: false }),
+      phpPinnedFileAcquisition({
+        tool: "xdebug",
+        version,
+        url,
+        sha256,
+        path: peclTarballPath(build),
+        executable: false,
+      }),
     ],
   };
 };

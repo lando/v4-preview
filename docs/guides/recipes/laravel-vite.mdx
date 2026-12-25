@@ -36,7 +36,7 @@ services:
 
 Vite's config wants `node`'s own address in pieces, not as one URL. `{{ service.hostname }}`, `{{ service.publicPort }}`, and `{{ service.scheme }}` are the hostname, router port, and scheme of the route on the service you're writing. `publicPort` is the port the browser dials, such as `443`, not the `5173` Vite listens on. See [Read a service's public URL](../landofile/expressions.mdx#read-a-services-public-url).
 
-Keep the rest of the recipe's `appserver` block, including any `environment` keys it already has, and leave `database`, `cache`, and `tooling` as they are. If you leave `endpoints: []` in place, `lando app:config:lint` reports `Route vite.vite-demo.lndo.site for service node does not resolve to an HTTP endpoint.`
+Keep the rest of the recipe's `appserver` block, including any `environment` keys it already has, and leave `database` and `tooling` as they are. If you leave `endpoints: []` in place, `lando app:config:lint` reports `Route vite.vite-demo.lndo.site for service node does not resolve to an HTTP endpoint.`
 
 Apply it:
 

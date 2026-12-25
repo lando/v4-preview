@@ -16,7 +16,8 @@ the generated tooling or place the application files in the app yourself.
   with the 512M memory limit and 100 MB upload limit from Lando's stock PHP
   baseline (`conf.d/10-lando-baseline.ini`); set `ini:` on `appserver` to change them.
 - `database`: `mariadb`.
-- `cache`: `redis` (only when prompt `redis` answers `true`).
+- `cache`: `redis`, only when prompt `redis` answers `true`. `appserver` then
+  loads the phpredis extension.
 
 Open the HTTPS URL from `lando info`. The proxy redirects HTTP requests to
 the same path and query on the published HTTPS port.

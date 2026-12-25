@@ -28,6 +28,7 @@ import { landoErrorPageFiles } from "./http-errors.ts";
 import { phpBaselineBuildStep } from "./php-baseline.ts";
 import { PHP_COMPOSER_CACHE } from "./php-composer-cache.ts";
 import { phpComposerPackagesBuildStep, resolvePhpComposerPackages } from "./php-composer-packages.ts";
+import { phpExtensionsBuildStep, resolvePhpExtensions } from "./php-extensions.ts";
 import { PHP_COMPOSER_STEP_ID, phpPrerequisiteBuildSteps, resolvePhpComposer } from "./php-prerequisites.ts";
 import { PhpRuntimePolicy } from "./php-runtime-policy.ts";
 import { phpIniMount, phpIniWarnings } from "./php-settings.ts";
@@ -81,6 +82,12 @@ const applyPhpFeature = (ctx: ServiceFeatureContext): void => {
   if (stock) {
     ctx.addBuildStep(phpBaselineBuildStep());
     for (const step of phpPrerequisiteBuildSteps(version, service.composer)) ctx.addBuildStep(step);
+    // Ahead of Xdebug, Composer packages and authored steps, which can all rely on the extensions.
+    const extensions = phpExtensionsBuildStep(
+      version,
+      resolvePhpExtensions({ extensions: service.extensions, version, policy }),
+    );
+    if (extensions !== undefined) ctx.addBuildStep(extensions);
     if (service.framework === "wordpress") {
       ctx.addBuildStep(PHP_WP_CLI_STEP);
       addEnvRecord(ctx, { WP_CLI_ALLOW_ROOT: "1" });
@@ -178,6 +185,7 @@ export const phpServiceFeature: ServiceFeatureDefinition = {
     return {
       handledServiceFields: [
         "ini",
+        "extensions",
         "framework",
         ...(webroot.length > 0 ? ["webroot" as const] : []),
         ...(protectsUploads ? (["uploadDirs", "allowOverride"] as const) : []),
