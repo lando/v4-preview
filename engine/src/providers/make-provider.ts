@@ -81,6 +81,10 @@ export const makeProviderFactory = (services: ProviderRuntimeContext) => {
         effectiveEnv === undefined
           ? containerHelperAssets
           : ContainerHelperAssets.of({
+              locate: (target) =>
+                containerHelperAssets
+                  .locate(target)
+                  .pipe(Effect.provideService(HostEnvironment, effectiveEnv)),
               resolve: (target) =>
                 containerHelperAssets
                   .resolve(target)

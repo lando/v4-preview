@@ -109,7 +109,7 @@ All services are consumed through their tags inside Effect. Core-provided does n
 | `DataMover` | Canonical local/volume byte movement and snapshots (§10.11); not plugin-replaceable |
 | `PrivilegeService` | Platform elevation boundary: a non-prompting credential status, a scoped session that obtains credentials once, and elevated argv through it; never prompts in a non-interactive invocation (§10.8) |
 | `EmbeddedAssetService` | Unified compiled-binary and library asset access; host/test-overridable, never plugin-contributed |
-| `ContainerHelperAssets` | Resolves the static in-container helper executable for a Linux target (§17.3), extracting it under `PathsService` roots; host/test-overridable, never plugin-contributed |
+| `ContainerHelperAssets` | Resolves the static in-container helper executable for a Linux target (§17.3), extracting it under `PathsService` roots. `resolve` delivers it; `locate` only says where `resolve` would put it, and writes nothing, for a dry run (§6.15). Host/test-overridable, never plugin-contributed |
 | `PathsService` | Authoritative Lando roots and derived paths (§7.5.1) |
 | `RuntimeCwd` | Absolute directory of the current Effect-backed command or embedding invocation; supplied at all runtime tiers and overridden for nested MCP calls and event steps (§8.3) |
 | `HostEnvironment` | Invocation-scoped process environment map (`@lando/sdk/services`); runtime captures the invocation environment unless supplied explicitly, and MCP calls carry the session environment; governs runtime provider construction, `ContainerHelperAssets`, and the built-in `env` `SecretStore` (§5.3, §16.5) |
@@ -179,7 +179,7 @@ Service events bracket one service's lifecycle action. `pre-service-stop` fires 
 
 Remote lifecycle publishers MUST be core orchestration wrappers, including dataset, tunnel, setup, and operation wrappers (§10.12); plugin contributions do not gain arbitrary publish authority. Payloads MUST retain nonsecret target identity, partial-completion and cleanup outcomes, and tether status where applicable, but MUST NOT carry secret values, authorization codes, or live credential-bearing endpoints. Required post-processing failures MUST remain failed outcomes with applied-data receipts, not synthetic rollback events.
 
-`LandoEvent` is the closed union of these events and generated CLI lifecycle events. Plugins MUST NOT add schemas, arbitrary names, or wider publish authority. Subscriber factories receive only the closed render publisher (§9.8); plugin commands and services use the typed `EventService` (§11.1). For a resolved command, `-init` fires after bootstrap and before the body; exactly one of `-run` or `-error` follows before scope finalization. Unknown commands do not emit `-init`.
+`LandoEvent` is the closed union of these events and generated CLI lifecycle events. Plugins MUST NOT add schemas, arbitrary names, or wider publish authority. Subscriber factories receive only the closed render publisher (§9.8); plugin commands and services use the typed `EventService` (§11.1). For a resolved command, `-init` fires after bootstrap and before the body; exactly one of `-run` or `-error` follows before scope finalization. Unknown commands do not emit `-init`. A dry run of a lifecycle command publishes none of these events (§11.6).
 
 CLI payloads carry `CommandInvocationCorrelation`: an outer invocation has a unique `invocationId` and no parent; nested canonical dispatch has its own id and the enclosing `parentInvocationId`. All phases of one invocation share the pair. Only the outer invocation is eligible for foreground notification, though nested terminal events remain observable. Lifecycle event `flags` carry values proved safe by the command spec or dispatcher flag table (declared, not `sensitive`, not matching `isSecretFieldName`, and matching a declared boolean, numeric, or enumerated type, including dispatcher selections such as `format`, `renderer`, `color`, and `log-level`, which stay evaluated against the dispatcher table even if a command declares a flag of the same name); free-text, secret-named, `sensitive`, and undeclared flag values stay masked. Non-empty string values supplied for `sensitive: true` or structurally secret-named (`isSecretStructuralName`) flags and args are collected through `collectSensitiveInputTokens` and registered with `RedactionService` before validation and execution—including when `--trace` is active and on event `command:` steps—and MCP applies the corresponding input-protection and `writeOnly` rules (§10.14).
 
@@ -318,6 +318,7 @@ Tooling fast path emits `cli-<canonical-id>-init`, `pre-<tool>`, optional `tooli
 
 - Subscriber errors at `pre-*` abort the lifecycle step with the tagged error.
 - Subscriber errors at `post-*` log at warn and do not abort unless the manifest sets `abortOnError: true`.
+- A dry run of `app:start`, `app:restart`, or `app:rebuild` (§6.15) MUST NOT publish `cli-*` events: a subscriber would take them for the real command.
 - Subscriber errors at `cli-*` log at debug and MUST NOT change exit status.
 
 ---

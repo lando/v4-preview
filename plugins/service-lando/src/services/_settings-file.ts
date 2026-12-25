@@ -78,7 +78,7 @@ export const settingsText = (field: SettingsField, rendering: SettingsRendering)
  * mount would replace the file or a directory holding it.
  */
 export const settingsFileMount = (input: {
-  readonly field: SettingsField;
+  readonly field: SettingsField | "xhprof";
   readonly target: string;
   readonly content: string;
   readonly authoredMounts: ReadonlyArray<MountPlan>;

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService } from "@lando/redaction/service";
+import { SecretNotFoundError, type SecretStoreError, SecretStoreUnavailableError } from "@lando/sdk/errors";
 import { AbsolutePath, type BuildSecretPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
 import {
   type ArtifactBuildRequest,
@@ -91,8 +92,8 @@ test.each<
   }
 });
 
-const setup = (options: { readonly resolver?: boolean } = {}) => {
-  const values = new Map([
+const setup = (options: { readonly resolver?: boolean; readonly pulls?: boolean } = {}) => {
+  const values = new Map<string, string | SecretStoreError>([
     ["NPM_TOKEN", "first-build-secret"],
     ["OTHER_TOKEN", "other-build-secret"],
   ]);
@@ -100,6 +101,15 @@ const setup = (options: { readonly resolver?: boolean } = {}) => {
   const builds: ArtifactBuildRequest[] = [];
   const provider = {
     ...TestRuntimeProvider,
+    ...(options.pulls === true
+      ? {
+          capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: true },
+          pullArtifact: ({ ref }: { readonly ref: string }) =>
+            Effect.succeed({ providerId, ref, digest: `sha256:${"a".repeat(64)}` }),
+        }
+      : {}),
+    findArtifact: (ref: string) =>
+      Effect.sync(() => (builds.some((built) => built.ref === ref) ? { providerId, ref } : undefined)),
     buildArtifact: (request: ArtifactBuildRequest) =>
       Effect.gen(function* () {
         builds.push(request);
@@ -124,9 +134,10 @@ const setup = (options: { readonly resolver?: boolean } = {}) => {
     Layer.succeed(SecretStore, {
       id: "test",
       get: (name) =>
-        Effect.sync(() => {
+        Effect.suspend(() => {
           lookups.push(name);
-          return values.get(name) ?? "";
+          const value = values.get(name) ?? "";
+          return typeof value === "string" ? Effect.succeed(value) : Effect.fail(value);
         }),
       has: () => Effect.succeed(true),
       list: Effect.die("Never lists the store"),
@@ -196,4 +207,109 @@ test("a runtime without a value resolver fails before the build", async () => {
   const error = await run(Effect.flip(build(planWith(secret("NPM_TOKEN")))));
   expect(error).toMatchObject({ _tag: "ProviderInternalError", operation: "buildArtifact" });
   expect(builds).toEqual([]);
+});
+
+const missing = (name: string) =>
+  new SecretNotFoundError({ secret: name, message: `${name} is not set.`, remediation: `Set ${name}.` });
+const locked = new SecretStoreUnavailableError({
+  storeId: "vault",
+  reason: "locked",
+  message: "The vault is locked.",
+  remediation: "Unlock the vault.",
+});
+/** One plan whose services each need their own secrets. */
+const planOf = (services: Readonly<Record<string, ReadonlyArray<string>>>) => {
+  const plans = Object.entries(services).map(([name, references]) => {
+    const planned = planWith(secret("UNUSED"), [ServiceName.make(name)]);
+    const [service] = Object.values(planned.services);
+    if (service === undefined) throw new TypeError("Expected a service");
+    return {
+      ...service,
+      buildSecrets: references.map((reference, index) =>
+        secret(reference, { name: `secret-${index}`, id: `secret-${index}` }),
+      ),
+    };
+  });
+  return {
+    ...planWith(secret("UNUSED")),
+    services: Object.fromEntries(plans.map((service) => [service.name, service])),
+  };
+};
+
+test("a build names every secret that the images still to build cannot get", async () => {
+  const { run, values, builds } = setup();
+  await run(build(planOf({ built: ["GONE_LATER"] })));
+  for (const name of ["FIRST", "SECOND", "THIRD", "GONE_LATER"]) values.set(name, missing(name));
+  const failure = await run(
+    Effect.flip(
+      build(planOf({ web: ["FIRST"], worker: ["SECOND", "FIRST"], api: ["THIRD"], built: ["GONE_LATER"] })),
+    ),
+  );
+  expect(failure).toMatchObject({
+    _tag: "SecretsUnavailableError",
+    failures: [
+      {
+        _tag: "SecretNotFoundError",
+        id: "FIRST",
+        services: ["web", "worker"],
+        remediation: "Set FIRST.",
+      },
+      { id: "SECOND", services: ["worker"] },
+      { id: "THIRD", services: ["api"] },
+    ],
+  });
+  expect(builds).toHaveLength(1);
+});
+
+test("a build names the secret of an image whose build it could not foresee", async () => {
+  const { run, values } = setup({ pulls: true });
+  for (const name of ["FIRST", "SECOND"]) values.set(name, missing(name));
+  const planned = planOf({ pulled: ["FIRST"], worker: ["SECOND"] });
+  const [pulled, ...others] = Object.values(planned.services);
+  if (pulled === undefined) throw new TypeError("Expected a service");
+  const failure = await run(
+    Effect.flip(
+      build({
+        ...planned,
+        services: Object.fromEntries(
+          [{ ...pulled, pullPolicy: "always" as const }, ...others].map((service) => [service.name, service]),
+        ),
+      }),
+    ),
+  );
+  expect(failure).toMatchObject({
+    _tag: "SecretsUnavailableError",
+    failures: expect.arrayContaining([
+      expect.objectContaining({ id: "FIRST", services: ["pulled"] }),
+      expect.objectContaining({ id: "SECOND", services: ["worker"] }),
+    ]),
+  });
+});
+
+test("one missing build secret keeps its own error", async () => {
+  const { run, values } = setup();
+  values.set("FIRST", missing("FIRST"));
+  const failure = await run(Effect.flip(build(planOf({ web: ["FIRST", "NPM_TOKEN"], worker: ["FIRST"] }))));
+  expect(failure).toEqual(missing("FIRST"));
+});
+
+test("an unavailable store is named once, for every service that needs it", async () => {
+  const { run, values } = setup();
+  values.set("fake://vault/a/b", locked);
+  values.set("fake://vault/c/d", locked);
+  values.set("FIRST", missing("FIRST"));
+  const failure = await run(
+    Effect.flip(build(planOf({ web: ["fake://vault/a/b"], worker: ["fake://vault/c/d", "FIRST"] }))),
+  );
+  expect(failure).toMatchObject({
+    failures: [
+      {
+        _tag: "SecretStoreUnavailableError",
+        storeId: "vault",
+        reason: "locked",
+        services: ["web", "worker"],
+      },
+      { id: "FIRST", services: ["worker"] },
+    ],
+  });
 });

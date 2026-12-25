@@ -157,7 +157,7 @@ export const CONFIG_LINT_RULES = {
     stages: ["resolve", "planning"],
     severities: ["error"],
     summary:
-      "Service configuration: an unknown app primary service, native port variables, reserved ports, unsupported versions, storage scopes, duplicate log source ids, `appMount`, `webroot`, `ini`, `cnf`, `conf`, or `extensions` on a type without support, settings a service type cannot render, and endpoint declarations.",
+      "Service configuration: an unknown app primary service, native port variables, reserved ports, unsupported versions, storage scopes, duplicate log source ids, `appMount`, `webroot`, `ini`, `cnf`, `conf`, `extensions`, or `xhprof` on a type without support, settings a service type cannot render, and endpoint declarations.",
     examplePaths: [
       "services.db.environment.PGPORT",
       "services.web.endpoints",
@@ -192,7 +192,7 @@ export const CONFIG_LINT_RULES = {
       {
         id: "settings.managed-key",
         summary:
-          "A settings key Lando manages through another field, such as `xdebug.mode` while `xdebug:` is enabled.",
+          "A settings key Lando manages through another field, such as `xdebug.mode` while `xdebug:` is enabled or `auto_prepend_file` while `xhprof:` is.",
       },
       {
         id: "settings.reserved-mount",
@@ -219,6 +219,16 @@ export const CONFIG_LINT_RULES = {
         id: "extensions.author-owned-runtime",
         summary:
           "`extensions` on a service with its own image or build. Lando installs PHP extensions only in its own PHP image.",
+      },
+      {
+        id: "xhprof.author-owned-runtime",
+        summary:
+          "`xhprof:` on a service with its own image or build. Lando sets up XHProf only in its own PHP image.",
+      },
+      {
+        id: "xhprof.open-basedir",
+        summary:
+          "`ini.open_basedir` leaves out a directory PHP must read while `xhprof:` is set, so every web request would fail.",
       },
     ],
   },

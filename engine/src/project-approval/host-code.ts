@@ -25,6 +25,7 @@ import { installedPluginCommands } from "../plugins/contribution-graph.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import {
   type DecideProjectApproval,
+  approvalCommands,
   confirmProjectHostApproval,
   requireProjectApproval,
 } from "./authorize.ts";
@@ -229,13 +230,13 @@ export const requireHostCodeGrants = Effect.fnUntraced(function* (
   const [first, ...rest] = listed(grants);
   if (first === undefined) return;
   let items: HostCodeItems = [first, ...rest];
+  const commands = yield* approvalCommands;
   const failure = () =>
     new HostApprovalRequiredError({
       appRoot,
       items,
       message: "Lando could not verify project approval for the listed host code.",
-      remediation:
-        "Review the listed items and check the project and approval store permissions, then run `lando app:trust` or explicitly pass `--trust-project`.",
+      remediation: `Review the listed items and check the project and approval store permissions, then ${commands}.`,
     });
   const root = Effect.tryPromise({ try: () => realpath(appRoot), catch: failure });
   yield* Effect.gen(function* () {

@@ -8,7 +8,7 @@ import type {
 import { AbsolutePath, type HostPlatform } from "@lando/sdk/schema";
 import type { StateStoreShape } from "@lando/sdk/services";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
-import { Context, Effect, Layer } from "effect";
+import { Context, Effect, Layer, Schema } from "effect";
 import { makePluginStateStore } from "../plugins/context-state.ts";
 
 export interface HostMaintenanceRegistryShape {
@@ -32,6 +32,34 @@ export const makeHostMaintenanceRegistryLayer = (
     }),
   );
 
+const NotStoppedHostProcess = Schema.Struct({
+  plugin: Schema.String,
+  executable: Schema.String,
+  pid: Schema.optionalKey(Schema.Number),
+});
+
+export const HostMaintainersTeardownSchema = Schema.Struct({
+  stopped: Schema.Array(Schema.Struct({ plugin: Schema.String, pid: Schema.optionalKey(Schema.Number) })),
+  notStopped: Schema.Array(NotStoppedHostProcess),
+});
+
+export type HostMaintainersTeardown = typeof HostMaintainersTeardownSchema.Type;
+
+export const nothingToTearDown: HostMaintainersTeardown = { stopped: [], notStopped: [] };
+
+export const hostProcessLabel = ({ executable, pid }: typeof NotStoppedHostProcess.Type): string =>
+  pid === undefined ? executable : `${executable} (process ${pid})`;
+
+/** What a user reads when host processes would not stop, or undefined when all of them did. */
+export const notStoppedMessage = (
+  { notStopped }: HostMaintainersTeardown,
+  command: string,
+): string | undefined => {
+  if (notStopped.length === 0) return undefined;
+  const [verb, them] = notStopped.length === 1 ? ["is", "it"] : ["are", "them"];
+  return `${notStopped.map(hostProcessLabel).join(" and ")} ${verb} still running. End ${them}, then run \`${command}\` again.`;
+};
+
 export const teardownHostMaintainers = (
   registry: HostMaintenanceRegistryShape,
   input: {
@@ -40,25 +68,36 @@ export const teardownHostMaintainers = (
     readonly stateStore: StateStoreShape;
     readonly privateFileAccess: PrivateFileAccess;
   },
-): Effect.Effect<HostTeardownResult> =>
-  Effect.forEach(registry.maintainers, (maintainer) =>
-    maintainer.teardown === undefined
-      ? Effect.succeed({ terminated: false } satisfies HostTeardownResult)
-      : maintainer.teardown({
+): Effect.Effect<HostMaintainersTeardown> =>
+  Effect.forEach(registry.maintainers, ({ pluginId, teardown }) =>
+    teardown === undefined
+      ? Effect.succeed({ plugin: pluginId, result: { state: "idle" } satisfies HostTeardownResult })
+      : teardown({
           paths: input.paths,
           platform: input.platform,
           stateStore: makePluginStateStore(
             input.stateStore,
-            AbsolutePath.make(input.paths.pluginStateDir(maintainer.pluginId)),
+            AbsolutePath.make(input.paths.pluginStateDir(pluginId)),
             input.privateFileAccess,
           ),
-        }),
+        }).pipe(Effect.map((result) => ({ plugin: pluginId, result }))),
   ).pipe(
-    Effect.map((results) => {
-      const resultWithPid = results.find((result) => result.pid !== undefined);
-      return {
-        terminated: results.some((result) => result.terminated),
-        ...(resultWithPid?.pid === undefined ? {} : { pid: resultWithPid.pid }),
-      };
-    }),
+    Effect.map((results) => ({
+      stopped: results.flatMap(({ plugin, result }) =>
+        result.state === "stopped"
+          ? [{ plugin, ...(result.pid === undefined ? {} : { pid: result.pid }) }]
+          : [],
+      ),
+      notStopped: results.flatMap(({ plugin, result }) =>
+        result.state === "running"
+          ? [
+              {
+                plugin,
+                executable: result.executable,
+                ...(result.pid === undefined ? {} : { pid: result.pid }),
+              },
+            ]
+          : [],
+      ),
+    })),
   );

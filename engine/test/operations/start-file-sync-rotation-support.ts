@@ -14,6 +14,7 @@ import {
 import {
   type DataMover,
   type FileSyncEngineShape,
+  type LandoEvent,
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
 } from "@lando/sdk/services";
@@ -132,6 +133,7 @@ export const rotationHarness = Effect.fnUntraced(function* (
     readonly injectedEngineId?: string;
     /** Optional second engine used only when desired.engineId differs from applied. */
     readonly alternateEngines?: ReadonlyArray<FileSyncEngineShape>;
+    readonly onEvent?: (event: LandoEvent) => void;
   } = {},
 ) {
   const desired = options.desired ?? changedPlan;
@@ -241,6 +243,7 @@ export const rotationHarness = Effect.fnUntraced(function* (
     onPublish: (event) =>
       Effect.sync(() => {
         if (event._tag === "pre-init") calls.push("init");
+        options.onEvent?.(event);
       }),
   });
   const base = yield* harness.runtimeProviderRegistry.select();

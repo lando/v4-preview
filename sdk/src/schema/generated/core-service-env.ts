@@ -39,6 +39,7 @@ export const CORE_SERVICE_ENV_KEYS = [
   "LANDO_SERVICE_NAME",
   "LANDO_SERVICE_TYPE",
   "LANDO_WEBROOT",
+  "LANDO_XHGUI_URL",
 ] as const;
 
 const CORE_SERVICE_ENV_KEY_SET: ReadonlySet<string> = new Set(CORE_SERVICE_ENV_KEYS);

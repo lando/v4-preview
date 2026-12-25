@@ -208,6 +208,10 @@ const WEB_REPORT_FLAG = Flags.boolean({
   description: "Save a local HTML status report and open it in a browser when running in a desktop terminal.",
 });
 
+const PREVIEW_FLAG = Flags.boolean({
+  description: "Report what the command would change and which secrets it needs, without changing anything.",
+});
+
 const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "app:agent:skills:install",
@@ -676,10 +680,11 @@ const RAW_BUILT_IN_COMMAND_META = [
     bootstrap: "app",
     topLevelAlias: true,
     helpGroup: "common",
-    usage: "[--service SERVICE] [--no-snapshot] [--yes]",
+    usage: "[--service SERVICE] [--no-snapshot] [--dry-run] [--yes]",
     rendersNdjson: true,
     flags: {
       "no-snapshot": Flags.boolean({ description: "Skip restore points before in-place database upgrades." }),
+      "dry-run": PREVIEW_FLAG,
       yes: yesFlag("Skip the confirmation prompt."),
       service: Flags.string({
         char: "s",
@@ -767,9 +772,10 @@ const RAW_BUILT_IN_COMMAND_META = [
     topLevelAlias: true,
     mcpAllowed: true,
     helpGroup: "common",
-    usage: "[--service SERVICE]",
+    usage: "[--service SERVICE] [--dry-run]",
     flags: {
       "no-snapshot": Flags.boolean({ description: "Skip restore points before in-place database upgrades." }),
+      "dry-run": PREVIEW_FLAG,
       service: Flags.string({
         char: "s",
         description: "Restart a specific planned service without pulling in dependencies (repeatable).",
@@ -877,10 +883,11 @@ const RAW_BUILT_IN_COMMAND_META = [
     topLevelAlias: true,
     mcpAllowed: true,
     helpGroup: "common",
-    usage: "[--service SERVICE] [--park] [--web]",
+    usage: "[--service SERVICE] [--park] [--dry-run] [--web]",
     rendersNdjson: true,
     flags: {
       "no-snapshot": Flags.boolean({ description: "Skip restore points before in-place database upgrades." }),
+      "dry-run": PREVIEW_FLAG,
       service: Flags.string({
         char: "s",
         description: "Service to start, with its prerequisites (repeatable).",

@@ -7,7 +7,7 @@ import { DAY_MS } from "./stock-artifact-registry.ts";
  * plugin catalogs do not grow a product-feed field.
  *
  * Excluded (own bump workflows): node, tomcat, xdebug.
- * Omitted (no endoflife.date product feed): adminer, localstack, mailhog, mailpit, minio.
+ * Omitted (no endoflife.date product feed): adminer, localstack, mailhog, mailpit, minio, xhgui.
  */
 export const STOCK_ARTIFACT_UPSTREAM_PRODUCTS = {
   apache: "apache-http-server",

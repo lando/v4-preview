@@ -125,6 +125,7 @@ test.each([
   [{ type: "static:caddy" }, "command:"],
   [{ type: "tomcat" }, "environment"],
   [{ type: "varnish", backend: "peer" }, "command:"],
+  [{ type: "xhgui" }, "environment"],
   ...["postgres", "mysql", "mariadb", "mongodb"].map(
     (type) => [{ type, image: "example.test/db:custom" }, "official image"] as const,
   ),

@@ -52,6 +52,7 @@ describe("landofile network trust wiring", () => {
         entryPath: undefined,
         bunSourceEntryPath: "/tmp/lando.ts",
       }),
+      locateContainerHelper: () => Effect.die("Unused container helper"),
       resolveContainerHelper: () => Effect.die("resolveContainerHelper should not run in this unit test"),
     };
     installEngineComposition(composition);
@@ -108,6 +109,7 @@ describe("landofile network trust wiring", () => {
         entryPath: undefined,
         bunSourceEntryPath: "/tmp/lando.ts",
       }),
+      locateContainerHelper: () => Effect.die("Unused container helper"),
       resolveContainerHelper: () => Effect.die("unused"),
     });
 

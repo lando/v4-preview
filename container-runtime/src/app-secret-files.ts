@@ -68,7 +68,8 @@ const fileIsAbsent = Effect.fnUntraced(function* (
   const inspected = yield* request({ method: "GET", path: `${path}/json` }).pipe(
     mapFailures(() => unread(ctx)),
   );
-  return inspected.status === 404;
+  if (inspected.status === 404) return true;
+  return inspected.status === 200 ? false : yield* unread(ctx);
 });
 
 export const readSecretFile = Effect.fnUntraced(function* (

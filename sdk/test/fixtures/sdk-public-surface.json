@@ -183,6 +183,7 @@
       "list:Effect.Effect<ReadonlyArray<ConfigTranslatorShape>,ConfigTranslatorConflictError|PluginDescriptorMismatchError|PluginLoadError,never>"
     ],
     "ContainerHelperAssets": [
+      "locate:(target:ContainerHelperTarget) => Effect.Effect<ContainerHelperArtifact,ContainerHelperUnavailableError>",
       "resolve:(target:ContainerHelperTarget) => Effect.Effect<ContainerHelperArtifact,ContainerHelperUnavailableError>"
     ],
     "DatabaseCredentialConvergence": [
@@ -457,6 +458,7 @@
       "locateVolume:(ref:VolumeRef,options?:{ readonly metadataOnly?:boolean }) => Effect.Effect<VolumeLocator,ProviderError>",
       "volumeHolders:(ref:VolumeRef,options?:{ readonly reclaimStaleHelpers?:true }) => Effect.Effect<ReadonlyArray<{ readonly id:string; readonly name:string; readonly helper?:true; readonly idle?:true;}>,ProviderError>",
       "adoptDataRoot?:(plan:AppPlanBase,volumeWitness:(coordinationKey:string) => Effect.Effect<string|undefined,ProviderError>) => Effect.Effect<void,ProviderError>",
+      "findArtifact:(ref:string) => Effect.Effect<ProviderArtifactRef|undefined,ProviderError>",
       "logs:(target:LogTarget,options:LogOptions) => Stream.Stream<LogChunk,ProviderError>",
       "matchingPublishPorts?:(containerId:string,ports:ReadonlyArray<PortNumber>) => Effect.Effect<ReadonlyArray<PortNumber>,ProviderError>",
       "observeBoundVolume?:(target:ServiceSelector & { expectedContainerId:string },destination:PortablePath) => Effect.Effect<VolumeInfo,ProviderError>",
@@ -467,6 +469,7 @@
       "planHostChanges?:(options:ProviderSetupInspectOptions) => Effect.Effect<ReadonlyArray<HostChangeProposal>,ProviderError>",
       "platform:HostPlatform",
       "prepareFileSyncTargets?:(plan:AppPlanBase) => Effect.Effect<{ targets:ReadonlyArray<PreparedFileSyncTarget>;},ProviderError>",
+      "previewApply?:(plan:AppPlan,options:PreviewApplyOptions) => Effect.Effect<Readonly<Record<string,ServiceChangePreview>>,ProviderError>",
       "pullArtifact:(spec:ArtifactPullSpec) => Effect.Effect<ProviderArtifactRef,ProviderError>",
       "quiesceForFileSync?:(target:AppSelector) => Effect.Effect<FileSyncQuiesceResult,ProviderError>",
       "quiesceRetainedFileSync?:(plan:AppPlanBase) => Effect.Effect<RetainedFileSyncQuiescence,ProviderError>",
@@ -610,6 +613,7 @@
       "SERVICE_LEAF_CERTIFICATE_DIR",
       "certificateIsCurrent",
       "certificatePairIsCurrent",
+      "currentCertificatePair",
       "prepareCertificatePair",
       "serviceLeafCertificatePaths"
     ],
@@ -1007,6 +1011,7 @@
       "SecretNotFoundError",
       "SecretReferenceInvalidError",
       "SecretStoreUnavailableError",
+      "SecretsUnavailableError",
       "ServiceCopyError",
       "ServiceDataVersionError",
       "ServiceExecError",
@@ -2000,6 +2005,10 @@
       "PreGlobalRebuildEvent",
       "PreHttpCallEvent",
       "PreparedFileSyncTarget",
+      "PreviewAppResult",
+      "PreviewNote",
+      "PreviewedSecret",
+      "PreviewedService",
       "PrivilegeCredentialState",
       "PrivilegeCredentialStatus",
       "ProjectUserExplanation",
@@ -2154,6 +2163,7 @@
       "SecretRef",
       "SecretReference",
       "SecretStoreContribution",
+      "ServiceChangeFact",
       "ServiceConfig",
       "ServiceConfigInput",
       "ServiceConnection",
@@ -2194,6 +2204,7 @@
       "ServiceProcessUser",
       "ServiceProjectUser",
       "ServicePullPolicy",
+      "ServiceReplacementReason",
       "ServiceRoute",
       "ServiceRunObservation",
       "ServiceScopedLandofile",
@@ -2297,6 +2308,7 @@
       "TunnelStopRequest",
       "TunnelTarget",
       "UPLOAD_DIR_PATTERN",
+      "URL_CHECK_USER_AGENT",
       "UninstallPlanStep",
       "UninstallStepResult",
       "UnreadableAppliedState",
@@ -2335,6 +2347,7 @@
       "VolumeSnapshotArtifact",
       "VolumeSnapshotRef",
       "VolumeSnapshotSpec",
+      "XhguiServiceConfig",
       "addVolumeRemovalCounts",
       "appIdentityKey",
       "appliedPlanRecord",
@@ -2518,7 +2531,8 @@
       "PhpServiceConfig",
       "RabbitMQServiceConfig",
       "TomcatServiceConfig",
-      "VarnishServiceConfig"
+      "VarnishServiceConfig",
+      "XhguiServiceConfig"
     ],
     "./schema/services/adminer": ["AdminerServiceConfig"],
     "./schema/services/desktop": ["DesktopServiceConfig"],
@@ -2534,6 +2548,7 @@
     "./schema/services/rabbitmq": ["RabbitMQServiceConfig"],
     "./schema/services/tomcat": ["TomcatServiceConfig"],
     "./schema/services/varnish": ["VarnishServiceConfig"],
+    "./schema/services/xhgui": ["XhguiServiceConfig"],
     "./schema/standard": [
       "GlobalConfigStandardJSONSchema",
       "GlobalConfigStandardSchema",

@@ -36,12 +36,20 @@ type FixtureCall = ReturnType<typeof nativeInitFixture>["call"];
 const createdId = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ Id: Schema.String })));
 const execState = Schema.decodeUnknownSync(
   Schema.fromJsonString(
-    Schema.Struct({ Running: Schema.Boolean, ExitCode: Schema.Number.check(Schema.isInt()) }),
+    Schema.Struct({ Running: Schema.Boolean, ExitCode: Schema.NullOr(Schema.Number.check(Schema.isInt())) }),
   ),
 );
 
 export const nativeInitStopDeadlineMs = (seconds: number): number =>
   seconds * 1000 + Math.max(30_000, seconds * 1000);
+
+const waitFor = async (label: string, predicate: () => Promise<boolean>): Promise<void> => {
+  const deadline = performance.now() + 30_000;
+  while (!(await predicate())) {
+    assert.ok(performance.now() < deadline, `${label} did not synchronize within 30 seconds`);
+    await Bun.sleep(100);
+  }
+};
 
 const exec = async (call: FixtureCall, id: string, script: string): Promise<number> => {
   const response = await call({
@@ -50,18 +58,16 @@ const exec = async (call: FixtureCall, id: string, script: string): Promise<numb
     body: { AttachStdout: true, AttachStderr: true, Cmd: ["sh", "-c", script] },
   });
   const execId = createdId(response.body).Id;
-  await call({ method: "POST", path: `/exec/${execId}/start`, body: { Detach: false, Tty: false } });
-  const state = execState((await call({ method: "GET", path: `/exec/${execId}/json` })).body);
-  assert.equal(state.Running, false, "fixture exec must finish before its exit status is read");
-  return state.ExitCode;
-};
-
-const waitFor = async (label: string, predicate: () => Promise<boolean>): Promise<void> => {
-  const deadline = performance.now() + 30_000;
-  while (!(await predicate())) {
-    assert.ok(performance.now() < deadline, `${label} did not synchronize within 30 seconds`);
-    await Bun.sleep(100);
-  }
+  // A Windows named pipe does not end an attached exec cleanly, so run it detached and wait for it.
+  await call({ method: "POST", path: `/exec/${execId}/start`, body: { Detach: true, Tty: false } });
+  let exitCode: number | null = null;
+  await waitFor("fixture exec exit", async () => {
+    const state = execState((await call({ method: "GET", path: `/exec/${execId}/json` })).body);
+    exitCode = state.Running ? null : state.ExitCode;
+    return exitCode !== null;
+  });
+  assert.ok(exitCode !== null);
+  return exitCode;
 };
 
 export const ensureImage = async (call: FixtureCall, provider: "docker" | "podman") => {

@@ -221,6 +221,41 @@ describe("assembleContainerRuntimeProvider", () => {
     expect(events.length).toBeGreaterThan(0);
   });
 
+  test("findArtifact reads the engine's copy without beforeArtifactWrite", async () => {
+    const reference = "docker.io/library/alpine:3.20";
+    const requests: string[] = [];
+    let status = 200;
+    const { operations } = assemble(
+      {
+        request: ({ method, path }) => {
+          requests.push(`${method} ${path}`);
+          return Effect.succeed({
+            status,
+            body: JSON.stringify({ RepoDigests: ["docker.io/library/alpine@sha256:abcdef"] }),
+          });
+        },
+        stream: () => Stream.die("a lookup must not pull"),
+      },
+      { lifecycle: { beforeArtifactWrite: () => Effect.die("a lookup must not prepare the runtime") } },
+    );
+    const { findArtifact: find } = operations;
+
+    expect(await Effect.runPromise(find(reference))).toEqual({
+      providerId,
+      ref: reference,
+      digest: "sha256:abcdef",
+    });
+    status = 404;
+    expect(await Effect.runPromise(find(reference))).toBeUndefined();
+    status = 500;
+    expect(await Effect.runPromise(Effect.flip(find(reference)))).toMatchObject({
+      _tag: "ProviderUnavailableError",
+      operation: "findArtifact",
+    });
+    expect(requests).toHaveLength(3);
+    expect(requests.every((request) => request.startsWith("GET "))).toBe(true);
+  });
+
   test("falls back to labeled container discovery for logs when no applied plan exists", async () => {
     const app = AppId.make("unplanned-app");
     const service = ServiceName.make("web");

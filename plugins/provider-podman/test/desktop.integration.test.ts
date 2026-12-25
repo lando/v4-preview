@@ -1,5 +1,8 @@
 import { test } from "bun:test";
-import { resolveBuiltContainerHelperForTest } from "@lando/container-runtime/testing/exec-supervision";
+import {
+  locateBuiltContainerHelperForTest,
+  resolveBuiltContainerHelperForTest,
+} from "@lando/container-runtime/testing/exec-supervision";
 import { withLiveDataRoot } from "@lando/container-runtime/testing/live-data-root";
 import { RuntimeProvider } from "@lando/sdk/services";
 import { Effect, References } from "effect";
@@ -23,6 +26,7 @@ liveDesktopTest(
         Effect.provide(
           makeProviderLayer({
             podmanApi: api,
+            locateContainerHelper: locateBuiltContainerHelperForTest,
             resolveContainerHelper: resolveBuiltContainerHelperForTest,
             platform: process.platform === "darwin" ? "darwin" : "win32",
           }),

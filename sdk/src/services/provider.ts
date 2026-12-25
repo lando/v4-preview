@@ -14,6 +14,7 @@ import type {
   ProviderSetupUnsupportedHostError,
   ProviderUnavailableError,
   SecretStoreError,
+  SecretsUnavailableError,
   ServiceCopyError,
   ServiceExecError,
   ServiceNotFoundError,
@@ -60,6 +61,7 @@ import type {
   ReclaimableStorageItem,
   ReclaimableStorageRemoval,
   RetainedFileSyncQuiescence,
+  ServiceChangeFact,
   ServiceContainerChange,
   ServiceCopyInSpec,
   ServiceCopyOutSpec,
@@ -108,6 +110,7 @@ export type ProviderError =
   | PlanReplanRequiredError
   | EnvironmentValueResolutionError
   | SecretStoreError
+  | SecretsUnavailableError
   | ArtifactBuildError
   | ProviderCapabilityError
   | ProviderConfigError
@@ -297,6 +300,44 @@ export interface ApplyOptions {
   readonly onVolumeCreated?: (
     fact: import("../schema/volume-initialization.ts").VolumeCreationFact,
   ) => Effect.Effect<void, ProviderError>;
+}
+
+/**
+ * What `apply` would do to one service's container. `otherwise` holds when no open fact changed, and so
+ * does the `reason` of a replacement that is certain whatever those facts turn out to be.
+ */
+export type ServiceChange =
+  | { readonly action: "keep" | "start" | "create" }
+  | { readonly action: "replace"; readonly reason: NonNullable<ServiceContainerChange["reason"]> }
+  | {
+      readonly action: "undecided";
+      readonly otherwise: "keep" | "start";
+      readonly open: readonly [ServiceChangeFact, ...ServiceChangeFact[]];
+    };
+
+export interface ServiceChangePreview {
+  readonly change: ServiceChange;
+  /** A one-shot job this apply may leave alone, because no service that uses it needs it to run. */
+  readonly idle?: true;
+  /** For an `idle` job that has to be created or replaced to run: the facts that can still make it run. */
+  readonly idleUnless?: readonly [ServiceChangeFact, ...ServiceChangeFact[]];
+  /**
+   * With `replace` for `config`: names of the settings whose create config differs from the service
+   * the provider last applied. Never values, and absent without a record or a named difference.
+   */
+  readonly changedSettings?: ReadonlyArray<string>;
+}
+
+export interface PreviewApplyOptions {
+  readonly reconcile: boolean;
+  /** Judge every running container as stopped, for an operation that stops the app first. */
+  readonly afterStop?: boolean;
+  /** Facts the caller has not settled in the plan, by service name. */
+  readonly open?: Readonly<Record<string, ReadonlyArray<ServiceChangeFact>>>;
+  /** Asked only for a container that would start again. `undefined` means the files are not known. */
+  readonly resolveSecretFiles?: (
+    service: ServicePlan,
+  ) => Effect.Effect<ReadonlyArray<ResolvedSecretFile> | undefined>;
 }
 
 /** One secret file ready to write; `target`, `uid`, `gid`, and `mode` are the planned ones. */
@@ -843,6 +884,12 @@ export class RuntimeProvider extends Context.Service<
     ) => Effect.Effect<ProviderArtifactRef, ProviderError, Scope.Scope>;
     readonly pullArtifact: (spec: ArtifactPullSpec) => Effect.Effect<ProviderArtifactRef, ProviderError>;
     /**
+     * The runtime's own copy of an image, or `undefined` when it has none, with the digest
+     * `pullArtifact` would report for it. Only reads: never contacts a registry, and never starts,
+     * repairs, or prepares the runtime, unlike `pullArtifact` with any policy.
+     */
+    readonly findArtifact: (ref: string) => Effect.Effect<ProviderArtifactRef | undefined, ProviderError>;
+    /**
      * Removes exactly the requested image ref or ID. With pruneParents, the runtime may also reclaim
      * dangling parents; otherwise parent pruning is disabled. Never forces and never starts a runtime.
      * A container conflict is reported as `in-use` with container names; a missing image is `absent`.
@@ -883,6 +930,16 @@ export class RuntimeProvider extends Context.Service<
       plan: AppPlan,
       options: ApplyOptions,
     ) => Effect.Effect<ApplyResult, ProviderError, Scope.Scope>;
+    /**
+     * What `apply` would do to each service's container now, by the decision `apply` itself makes.
+     * Lists and inspects containers; never writes, pulls, builds, or starts a stopped runtime. An
+     * answer other than `undecided` MUST match what `apply` then does with the same plan. The one
+     * exception is a host port that something takes before `apply` publishes it (`host-port`).
+     */
+    readonly previewApply?: (
+      plan: AppPlan,
+      options: PreviewApplyOptions,
+    ) => Effect.Effect<Readonly<Record<string, ServiceChangePreview>>, ProviderError>;
     /**
      * Describe, without values, the container create request `apply` would send for one service of
      * an unprepared desired plan, or why it cannot be lowered. Pure: no engine calls, image reads,

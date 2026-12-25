@@ -2,6 +2,7 @@ import { LANDO_DOCS_URL } from "@lando/sdk/schema";
 import type { SupportedPhpVersion } from "./default-images.ts";
 import { installablePhpExtensions } from "./php-extension-catalog.ts";
 
+const XHPROF_GUIDE = `${LANDO_DOCS_URL}guides/tooling/xhprof-xhgui/`;
 const BUILD_STEP_GUIDE = `${LANDO_DOCS_URL}guides/services/php-customization/#install-an-extension-lando-doesnt-list`;
 
 /**
@@ -10,8 +11,11 @@ const BUILD_STEP_GUIDE = `${LANDO_DOCS_URL}guides/services/php-customization/#in
  */
 export const phpComposerExtensionHintConstants = (version: SupportedPhpVersion): string =>
   [
-    `const LANDO_PHP_EXTENSIONS = '${installablePhpExtensions(version).join(" ")}';`,
+    `const LANDO_PHP_EXTENSIONS = '${installablePhpExtensions(version)
+      .filter((name) => name !== "xhprof")
+      .join(" ")}';`,
     `const LANDO_PHP_EXTENSION_GUIDE = '${BUILD_STEP_GUIDE}';`,
+    `const LANDO_PHP_XHPROF_GUIDE = '${XHPROF_GUIDE}';`,
   ].join("\n");
 
 /**
@@ -85,25 +89,27 @@ export const PHP_COMPOSER_EXTENSION_HINT = String.raw`(static function (): void 
                     : ["Lando: if Composer says above that a PHP extension is missing, add it to this service's extensions: in your Landofile, then run lando start."];
             } else {
                 $installable = array_intersect($missing, explode(' ', LANDO_PHP_EXTENSIONS));
-                $xdebug = in_array('xdebug', $missing, true);
-                $other = array_diff($missing, $installable, ['xdebug']);
+                // These have their own key, because they need more than the extension.
+                $keys = array_intersect($missing, ['xdebug', 'xhprof']);
+                $other = array_diff($missing, $installable, $keys);
                 $lines = ['Lando: ' . ($service ? "the $service" : 'this') . ' service does not have ' . (count($missing) === 1 ? 'this PHP extension' : 'these PHP extensions') . ': ' . implode(', ', $missing) . '.'];
                 if ($other !== []) {
                     $lines[] = 'Install ' . implode(', ', $other) . ($service ? ' with a build step: ' : ' in a build.artifact step, and run this Composer command in one after it: ') . LANDO_PHP_EXTENSION_GUIDE;
                 }
+                if (in_array('xhprof', $keys, true)) {
+                    $lines[] = 'XHProf also needs one service of type: xhgui in your Landofile: ' . LANDO_PHP_XHPROF_GUIDE;
+                }
                 if ($service) {
-                    $commands = array_map($add, $installable);
-                    if ($xdebug) {
-                        $commands[] = "  lando app:config:set '$key.xdebug' true";
-                    }
+                    $set = static fn (string $name): string => "  lando app:config:set '$key.$name' true";
+                    $commands = array_merge(array_map($add, $installable), array_map($set, $keys));
                     if ($commands !== []) {
                         array_push($lines, 'Run this on your host, then run Composer again:', '', ...$commands);
                         $lines[] = '  lando start';
                     }
                 } else {
                     $edits = $installable === [] ? [] : ['add ' . implode(', ', $installable) . " to this service's extensions:"];
-                    if ($xdebug) {
-                        $edits[] = 'set xdebug: true on this service';
+                    if ($keys !== []) {
+                        $edits[] = 'set ' . implode(': true and ', $keys) . ': true on this service';
                     }
                     if ($edits !== []) {
                         $lines[] = ucfirst(implode(' and ', $edits)) . ' in your Landofile, then run lando start.';

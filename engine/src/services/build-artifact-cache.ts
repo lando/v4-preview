@@ -5,7 +5,7 @@ import type { ProviderArtifactRef, ProviderError, RuntimeProviderShape } from "@
 import { Cause, Effect } from "effect";
 import type { ArtifactBuildStep } from "./build-artifact-events.ts";
 import type { RealizedArtifact } from "./build-artifact-runner.ts";
-import { buildAppFor, buildKeyForService } from "./build-key.ts";
+import { type BuildKeyProvider, buildAppFor, buildKeyForService } from "./build-key.ts";
 import type { ArtifactBuildResult } from "./build-results.ts";
 
 export const cachedArtifact = (service: ServicePlan, complete: ArtifactBuildResult): RealizedArtifact => {
@@ -23,7 +23,7 @@ export const cachedArtifact = (service: ServicePlan, complete: ArtifactBuildResu
 };
 
 export const buildStepFor = (
-  provider: RuntimeProviderShape,
+  provider: BuildKeyProvider,
   service: ServicePlan,
   plan: AppPlanBase,
 ): Effect.Effect<ArtifactBuildStep, ProviderInternalError> =>
