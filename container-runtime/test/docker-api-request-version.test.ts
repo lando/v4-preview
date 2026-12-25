@@ -11,7 +11,7 @@ afterEach(resetDockerApiPrefixCache);
 const ctx = { providerId: "docker", remediation: "Start Docker.", env: {} } as const;
 const PLAIN = { kind: "plain" } as const;
 
-type Wanted = ReadonlyArray<"1.44" | "1.48" | "1.49">;
+type Wanted = ReadonlyArray<"1.44" | "1.45" | "1.48" | "1.49">;
 
 describe("Docker request-scoped API version", () => {
   test.each([

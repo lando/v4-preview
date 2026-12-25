@@ -1521,7 +1521,7 @@ Return `{ service, from, to, restorePoint? }` rows in optional `dataVersionChang
 **Moving data to another version.** A `ServiceDataMigration` moves data the new server cannot open. It declares `dump` and `load` commands, an optional `image` repository, and the text for each reason and note code. Each command is `{ command, mounts? }`, runs once as root with the image's entrypoint bypassed, and gets `LANDO_DATA_DIR`, `LANDO_DATA_FROM`, and `LANDO_DATA_TO` and no other variable from the contract or the service. `mounts` lists container paths. Each bind or inline mount of the service whose target is a listed path or a parent directory of one is attached read-only to that command, except a mount whose target is the data directory or contains it, because the migration writes there; a path no such mount covers is left out. Both commands get the mounts of the service as it is about to run. Plans persist the contract, so `command` MUST NOT carry a secret.
 
 - `dump` runs in the old image with the volume mounted at the target. It writes a dump to standard output and MUST leave the data openable by the old server.
-- `load` runs in the new image without the volume. It reads the dump from standard input and writes a tar of the finished data directory to standard output.
+- `load` runs in the new image with an empty staging directory of the same volume mounted at the target, and nothing else of the volume. It reads the dump from standard input and builds the new data directory there. Before it exits zero it MUST have loaded the whole dump, given the directory the owner and mode that the volume root needs, and flushed everything to disk, because publication moves the old data aside before its own first flush.
 - A command that fails exits nonzero after one standard-error line `lando-data-migration-reason <code> [detail]`. One that succeeds can write `lando-data-migration-note <code> [detail]` lines. Once the new data is in place, Lando reports known notes as the warning `LANDO_DATABASE_MIGRATION_NOTES`, even when the operation fails later. Details are redacted and bounded. Of a command's other error output Lando keeps whole lines only, within 16 KiB, and drops a line that may have lost its start, because redaction does not recognize what is left of a cut secret.
 
 *Old image.* Find it as soon as the upgrade is known, before the database is stopped for it. Try, in order: the applied container's image id, the recorded applied `series.imageId`, the applied reference, the desired reference at the old version, and `<image>:<version>` from the contract. Look up an id or an image Lando built only locally. Accept an image only when it states the version of the data. When none does, refuse and list what was tried.
@@ -1529,19 +1529,21 @@ Return `{ service, from, to, restorePoint? }` rows in optional `dataVersionChang
 *Before the data moves.* Migration is the last step before the provider apply that opens the data, after every build, preflight, and restore point. All of these MUST hold:
 
 - The data is mounted from the root of its volume, not a `subpath`, and its version is `verified`.
+- The provider declares `volumeSubpath`. This and the mount are checked before the database is stopped.
 - Every environment value and secret file of the services in that apply resolves.
 - The volume has the generation the lock is bound to, the applied container is stopped or absent, and no other container runs on the volume except generated companions. Each read of a container or volume for this has a 10-second limit and is tried up to three times when it runs out of time.
-- The free space is not known to be less than the space the data uses.
+- The free space, measured on the filesystem of the volume, is not known to be less than the space the data uses.
 
 If finishing an interrupted publication already brought in the new data, do nothing.
 
-*Commit.* Stream `load`'s tar into `DataMover.upgradeVolume` (§10.11.1). The archive counts only after both commands exit zero, `load` received the whole dump, and the tar reached its end marker; the replacement MUST NOT commit before that. Prove the volume quiet again right before it. The volume then holds all of the old data or all of the new data, never a mixture. Say before the copy that Ctrl-C is safe until the switch.
+*Commit.* Run both commands as the `fill` of `DataMover.upgradeVolume` (§10.11.1), so the data is copied once and never passes through Lando except as the dump. `fill` succeeds only after both commands exit zero, `load` received the whole dump and the end of its input, and both containers are gone; the replacement MUST NOT commit before that. A `dump` that fails stops `load` at once, and `load` never sees the end of its input. Prove the volume quiet again right before it. The volume then holds all of the old data or all of the new data, never a mixture. Say before the copy that Ctrl-C is safe until the switch.
 
 *Failure.* A failure to move the data is `ServiceDataMigrationError`, with `dataVersion`, `reason`, and `dataState`. `reason` is a code the contract declares, when a command reported one, or one of Lando's own. The step that fails gives the reason. A lack of space is always `no-disk-space`, also when the command reported another reason.
 
 | Reason | Cause |
 | --- | --- |
 | `volume-subpath` | The data is below the root of its volume. |
+| `staging-unsupported` | The container runtime cannot mount a directory inside a volume. |
 | `volume-missing` | The volume does not exist. |
 | `volume-replaced` | Another volume took its place. |
 | `volume-in-use` | Another container uses the volume. |

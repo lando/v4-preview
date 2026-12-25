@@ -15,6 +15,7 @@ import {
   type Machine,
   NEW,
   OLD,
+  STAGING,
   type Window,
   contract,
   database,
@@ -152,10 +153,18 @@ describe("moving a database to a version that cannot open its data", () => {
     expect(load).toMatchObject({ image: `mariadb:${NEW}`, entrypoint: ["fake-load"], user: "0:0" });
     expect(dump?.env).toEqual(versions);
     expect(load?.env).toEqual(versions);
-    expect(load?.mounts).toBeUndefined();
+    expect(load?.mounts).toEqual([
+      {
+        type: "volume",
+        store: "version-test-data",
+        subpath: STAGING,
+        target: PortablePath.make("/var/lib/mysql"),
+        readOnly: false,
+      },
+    ]);
   });
 
-  test("gives each command the service's own files it asks for, and never the data volume", async () => {
+  test("gives each command the service's own files it asks for, but no mount around the data", async () => {
     const content = "max_connections=5\n";
     const bind = {
       type: "bind",
@@ -193,7 +202,7 @@ describe("moving a database to a version that cannot open its data", () => {
     expect(dump?.binds).toEqual([attached]);
     expect(dump?.mounts).toMatchObject([{ target: data }]);
     expect(load?.binds).toEqual([{ source: bind.source, target: bind.target, readOnly: true }, attached]);
-    expect(load?.mounts).toBeUndefined();
+    expect(load?.mounts).toMatchObject([{ target: data, subpath: STAGING }]);
     expect(read).toEqual([content, content]);
     // The copies of the inline file go away with the commands.
     expect(load?.binds?.some(({ source }) => source !== bind.source && existsSync(source)) ?? true).toBe(
@@ -688,6 +697,16 @@ describe("a move that fails before the data is replaced", () => {
       expect(machine.world.container).toMatchObject(running(OLD));
     },
   );
+
+  test("a runtime that cannot mount the staging directory is refused before anything stops", async () => {
+    const machine = makeMachine({ volumeSubpath: false });
+    const { error } = await fail(machine.command({ to: NEW }));
+    expect(error).toMatchObject({ reason: "staging-unsupported", dataState: "unchanged" });
+    expect(text(error)).toContain("upgrade to Docker Engine 26 or newer");
+    expect(machine.world.actions).toEqual([]);
+    expect(machine.world.container).toMatchObject(running(OLD));
+    expect(machine.world.data).toEqual(kept);
+  });
 
   test("data below the root of its volume is refused before anything stops", async () => {
     const machine = makeMachine({ subpath: "db" });

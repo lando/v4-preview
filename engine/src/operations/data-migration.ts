@@ -24,21 +24,22 @@ import {
   planDataId,
 } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
-import { type DataMover, type EphemeralBindMount, RuntimeProvider } from "@lando/sdk/services";
+import {
+  type DataMover,
+  type EphemeralBindMount,
+  RuntimeProvider,
+  type VolumeStagingMount,
+} from "@lando/sdk/services";
 import type { TaskTreeController } from "@lando/sdk/task-progress";
 import { recordDatabaseMigration } from "@lando/state-store/database-migration";
-import { Clock, Effect, Option, Predicate, Result, Stream } from "effect";
+import { Clock, Effect, Option, Predicate, Result } from "effect";
 import { readSettledVersion } from "../lifecycle/interrupted-restores.ts";
 import { coordinatedVolume } from "../lifecycle/volume-coordination.ts";
 import { planAdoptionReceipts } from "../lifecycle/volume-location.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
 import { type MigrationProblem, migrationError } from "./data-migration-error.ts";
 import { type OldImage, acquireOldImage } from "./data-migration-image.ts";
-import {
-  type MigrationReport,
-  type MigrationStreamFailure,
-  migrationArchive,
-} from "./data-migration-stream.ts";
+import { type MigrationReport, type MigrationStreamFailure, migrateData } from "./data-migration-stream.ts";
 import { type DataUpgrade, dataMount } from "./data-version-types.ts";
 import { databaseVolumeMount } from "./database-convergence/target.ts";
 import { warnMigrationNotes } from "./upgrade-restore-remediation.ts";
@@ -69,11 +70,21 @@ export const movedDataNotice = (
     : `Lando left ${service} stopped because it could not confirm whether its volume was switched to ${label} ${to}.${kept} Run \`lando start\` to finish or undo that.`;
 };
 
-/** Refuses a service whose data sits below the root of its volume, which Lando can only replace whole. */
+/**
+ * Refuses what Lando cannot replace: data below the root of its volume, and any volume when the runtime
+ * cannot mount the directory inside it where the new data is built.
+ */
 export const requireWholeVolume = Effect.fnUntraced(function* (
-  context: Pick<CaptureContext, "plan">,
+  context: Pick<CaptureContext, "plan" | "provider">,
   upgrade: MigratingUpgrade,
 ) {
+  if (context.provider.capabilities.volumeSubpath !== true)
+    return yield* migrationError(context.plan.name, upgrade, {
+      reason: "staging-unsupported" satisfies MigrationProblem,
+      problem:
+        "the container runtime cannot mount a directory inside a volume, which Lando needs to build the new data beside the old.",
+      remediation: `If you use Docker, upgrade to Docker Engine 26 or newer, and unset DOCKER_API_VERSION if it is set. To keep using the data as it is, select ${upgrade.label} ${upgrade.from} again.`,
+    });
   const service = context.plan.services[upgrade.service];
   const mount = service === undefined ? undefined : dataMount(service, upgrade.target);
   if (mount?.subpath === undefined) return;
@@ -341,17 +352,14 @@ export const migrateDatabase = Effect.fn("AppActivation.migrateDatabase")(functi
       notes.set(`${note.code} ${note.detail}`, note);
   };
   let dumped = 0;
-  let written = 0;
   let reportedAt = yield* Clock.currentTimeMillis;
   const detail = (text: string) => progress.detail(upgrade.service, "stdout", text);
   const report = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
-    if (now - reportedAt < 1000 || (written || dumped) < 1024 * 1024) return;
+    if (now - reportedAt < 1000 || dumped < 1024 * 1024) return;
     reportedAt = now;
     yield* detail(
-      written === 0
-        ? `Read ${size(dumped)} from ${label} ${from}${space === undefined ? "" : ` (${size(space.used)} on disk)`}`
-        : `Wrote ${size(written)} for ${label} ${to}`,
+      `Read ${size(dumped)} from ${label} ${from}${space === undefined ? "" : ` (${size(space.used)} on disk)`}`,
     );
   });
   yield* recordDatabaseMigration(stateStore, proof.identity).pipe(
@@ -370,34 +378,28 @@ export const migrateDatabase = Effect.fn("AppActivation.migrateDatabase")(functi
         fail("mounted-file-unavailable", cause.message, cause.remediation, cause),
       ),
     );
-  const archive = Stream.unwrap(
-    Effect.gen(function* () {
-      return migrationArchive({
-        provider,
-        plan: { dump: volumePlan, load: desiredPlan },
-        mount,
-        migration: upgrade.migration,
-        image: { dump: oldImage.ref, load: image },
-        env: { LANDO_DATA_DIR: upgrade.target, LANDO_DATA_FROM: from, LANDO_DATA_TO: to },
-        binds: { dump: yield* binds(dump), load: yield* binds(load) },
-        onDumped: (bytes) =>
-          Effect.suspend(() => {
-            dumped += bytes;
-            return report;
-          }),
-        // Building indexes can take longer than the copy, and moves no data that would show progress.
-        onDumpEnd: Effect.suspend(() =>
-          detail(`Read all data from ${label} ${from}. ${label} ${to} is loading it.`),
-        ),
-        onNote,
-      }).pipe(
-        Stream.tap((chunk) => {
-          written += chunk.byteLength;
+  const fill = Effect.fnUntraced(function* (staging: VolumeStagingMount) {
+    yield* migrateData({
+      provider,
+      plan: { dump: volumePlan, load: desiredPlan },
+      mount,
+      staging: { ...staging, target: mount.target },
+      migration: upgrade.migration,
+      image: { dump: oldImage.ref, load: image },
+      env: { LANDO_DATA_DIR: upgrade.target, LANDO_DATA_FROM: from, LANDO_DATA_TO: to },
+      binds: { dump: yield* binds(dump), load: yield* binds(load) },
+      onDumped: (bytes) =>
+        Effect.suspend(() => {
+          dumped += bytes;
           return report;
         }),
-      );
-    }),
-  );
+      // Building indexes can take longer than the copy, and moves no data that would show progress.
+      onDumpEnd: Effect.suspend(() =>
+        detail(`Read all data from ${label} ${from}. ${label} ${to} is loading it.`),
+      ),
+      onNote,
+    });
+  });
   const beforeCommit = Effect.gen(function* () {
     const still = yield* proof.recheck;
     if (still.kind !== "quiet") return yield* quietVolumeError(plan.name, upgrade, still);
@@ -405,7 +407,7 @@ export const migrateDatabase = Effect.fn("AppActivation.migrateDatabase")(functi
     yield* markUpgradeTeardown(volumePlan.id);
   });
   yield* Effect.scoped(
-    mover.upgradeVolume(proof.ref, archive, {
+    mover.upgradeVolume(proof.ref, fill, {
       expectedGeneration: proof.identity.generation,
       beforeCommit,
       onCommit: () => {

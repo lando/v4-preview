@@ -6,6 +6,7 @@ type DataState = ServiceDataMigrationError["dataState"];
 /** What Lando itself found wrong. A command reports its own codes, which the contract declares. */
 export type MigrationProblem =
   | "volume-subpath"
+  | "staging-unsupported"
   | "volume-missing"
   | "volume-replaced"
   | "volume-in-use"

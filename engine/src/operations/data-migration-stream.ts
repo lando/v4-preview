@@ -1,9 +1,9 @@
-import { VolumeArchiveCompleteness } from "@lando/container-runtime/volume-archive-completeness";
 import { mapStreamFailures } from "@lando/sdk/command-result";
 import {
   type AppPlanBase,
   DATA_MIGRATION_NOTE_MARKER,
   DATA_MIGRATION_REASON_MARKER,
+  type PortablePath,
   type ServiceDataMigration,
   type VolumeMountPlan,
 } from "@lando/sdk/schema";
@@ -12,12 +12,13 @@ import type {
   EphemeralRunSpec,
   ExecChunk,
   RuntimeProviderShape,
+  VolumeStagingMount,
 } from "@lando/sdk/services";
 import { type Cause, Deferred, Effect, Queue, Stream } from "effect";
 
 type MigrationSide = "dump" | "load";
 
-/** Why a migration produced no complete data directory. The volume was not touched. */
+/** Why a migration produced no complete data directory. The data in the volume was not touched. */
 export interface MigrationStreamFailure {
   readonly _tag: "MigrationStreamFailure";
   readonly side: MigrationSide;
@@ -106,9 +107,12 @@ const sideOutput = (side: MigrationSide, onNote: (note: MigrationReport) => void
 
 export interface MigrationStreamInput {
   readonly provider: Pick<RuntimeProviderShape, "runStream">;
-  /** Whose secrets each command can print. The dump's plan also declares the data store. */
+  /** Whose secrets each command can print, and which declares the data store. */
   readonly plan: Readonly<Record<MigrationSide, AppPlanBase>>;
+  /** The old data. */
   readonly mount: VolumeMountPlan;
+  /** Where the new data goes, and the path at which the loader sees it. */
+  readonly staging: VolumeStagingMount & { readonly target: PortablePath };
   readonly migration: ServiceDataMigration;
   readonly image: Readonly<Record<MigrationSide, string>>;
   readonly env: Readonly<Record<string, string>>;
@@ -121,15 +125,17 @@ export interface MigrationStreamInput {
 }
 
 /**
- * The new data directory as a tar: the old server's dump, loaded by the new server. Ends successfully
- * only after both commands exited 0 and the archive reached its end marker, and the loader sees the end
- * of its input only after the dump exited 0, so neither a cut-off stream nor a killed command can pass
- * for a complete one. Only the dump mounts the volume. Closing the scope removes both containers.
+ * Builds the new data directory in the staging directory: the old server dumps its data, and the new
+ * server loads it. Succeeds only after both commands exited 0 and the loader was given the whole dump. The
+ * loader sees the end of its input only after the dump exited 0, so neither a cut-off stream nor a killed
+ * command can pass for a complete one. Only the dump mounts the old data. Both containers are gone when
+ * this ends, however it ends.
  */
-export const migrationArchive = (input: MigrationStreamInput) =>
-  Stream.unwrap(
+export const migrateData = (input: MigrationStreamInput) =>
+  Effect.scoped(
     Effect.gen(function* () {
-      const { provider, plan, mount, migration, image, env, binds, onDumped, onDumpEnd, onNote } = input;
+      const { provider, plan, migration, image, env, binds, onDumped, onDumpEnd, onNote } = input;
+      const mounts = { dump: { ...input.mount, readOnly: false }, load: input.staging };
       const spec = (side: MigrationSide): EphemeralRunSpec => {
         const [entrypoint, ...command] = migration[side].command;
         return {
@@ -139,8 +145,9 @@ export const migrationArchive = (input: MigrationStreamInput) =>
           command,
           user: "0:0",
           env,
+          mounts: [mounts[side]],
           ...(binds[side].length === 0 ? {} : { binds: binds[side] }),
-          captureStdout: true,
+          captureStdout: side === "dump",
           remove: true,
         };
       };
@@ -149,7 +156,7 @@ export const migrationArchive = (input: MigrationStreamInput) =>
       const dumped = yield* Deferred.make<void, MigrationStreamFailure>();
       const pipe = yield* Queue.bounded<Uint8Array, Cause.Done>(8);
       let dumpExit: number | undefined;
-      yield* provider.runStream({ ...spec("dump"), mounts: [{ ...mount, readOnly: false }] }).pipe(
+      yield* provider.runStream(spec("dump")).pipe(
         mapStreamFailures((cause) => dump.failure({ cause })),
         Stream.runForEach((chunk: ExecChunk) => {
           if (!("kind" in chunk)) {
@@ -185,30 +192,20 @@ export const migrationArchive = (input: MigrationStreamInput) =>
         ),
       );
       let loadExit: number | undefined;
-      const archive = new VolumeArchiveCompleteness(mount.store);
-      const loaded = provider.runStream({ ...spec("load"), stdinStream }).pipe(
+      yield* provider.runStream({ ...spec("load"), stdinStream }).pipe(
         mapStreamFailures((cause) => load.failure({ cause })),
-        Stream.flatMap((chunk): Stream.Stream<Uint8Array> => {
-          if (!("kind" in chunk)) loadExit = chunk.exitCode;
-          else if (chunk.kind === "stderr") load.write(chunk.chunk);
-          else {
-            archive.push(chunk.chunk);
-            return Stream.make(chunk.chunk);
-          }
-          return Stream.empty;
-        }),
+        Stream.interruptWhen(Deferred.await(dumped).pipe(Effect.andThen(Effect.never))),
+        Stream.runForEach((chunk) =>
+          Effect.sync(() => {
+            if (!("kind" in chunk)) loadExit = chunk.exitCode;
+            else if (chunk.kind === "stderr") load.write(chunk.chunk);
+          }),
+        ),
       );
-      const complete = Effect.gen(function* () {
-        // A loader that ends before it was given the whole dump failed, whatever status it gave.
-        if (loadExit !== 0 || !delivered)
-          return yield* Effect.fail(load.failure(loadExit === undefined ? {} : { exitCode: loadExit }));
-        // The runtime can close the stream early and still report that the command succeeded.
-        const cut = archive.finish();
-        if (cut !== undefined) return yield* Effect.fail(load.failure({ exitCode: loadExit, cause: cut }));
-        load.end();
-        return yield* Deferred.await(dumped);
-      });
-      const dumpFailed = Deferred.await(dumped).pipe(Effect.andThen(Effect.never));
-      return Stream.concat(loaded, Stream.fromEffectDrain(complete)).pipe(Stream.interruptWhen(dumpFailed));
+      // A loader that ends before it was given the whole dump failed, whatever status it gave.
+      if (loadExit !== 0 || !delivered)
+        return yield* Effect.fail(load.failure(loadExit === undefined ? {} : { exitCode: loadExit }));
+      load.end();
+      yield* Deferred.await(dumped);
     }),
   );

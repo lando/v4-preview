@@ -61,6 +61,7 @@ import {
   type RuntimeProviderShape,
   StateStore,
   type StateStoreShape,
+  type VolumeFill,
 } from "@lando/sdk/services";
 import {
   VerifiedStreamError,
@@ -148,7 +149,7 @@ import {
   withTransferEvents,
 } from "./transfer-events.ts";
 import { sharedVolumeInitialization } from "./volume-initialization.ts";
-import { publishArchive, publishNativeSnapshot } from "./volume-publication.ts";
+import { publishImport, publishNativeSnapshot } from "./volume-publication.ts";
 import { withVolumeTransaction, withVolumeTransactions } from "./volume-transaction.ts";
 
 type DataMoverTransferError =
@@ -889,7 +890,7 @@ const writeStreamToEndpoint = Effect.fnUntraced(function* (
       {
         yield* requireVolumeImportAdmission(provider, target, spec.overwrite);
         const tap = archiveTap();
-        yield* publishArchive<
+        yield* publishImport<
           | ArchiveFormatError
           | DataTransferError
           | DataEndpointUnsupportedError
@@ -1400,7 +1401,7 @@ export const makeDataMoverService = (
     }),
     upgradeVolume: Effect.fn("DataMover.upgradeVolume")(function* <E, R, CommitE = never, CommitR = never>(
       target: VolumeRef,
-      archive: Stream.Stream<Uint8Array, E, R>,
+      fill: VolumeFill<E, R>,
       opts: {
         readonly expectedGeneration: string;
         readonly beforeCommit?: Effect.Effect<void, CommitE, CommitR>;
@@ -1411,11 +1412,11 @@ export const makeDataMoverService = (
       type CallerFailure = { readonly _tag: "CallerFailure"; readonly error: E | CommitE };
       const fromCaller = (error: E | CommitE): CallerFailure => ({ _tag: "CallerFailure", error });
       const provider = yield* selectedProvider;
-      if (provider.capabilities.volumeArchive !== true)
+      if (provider.capabilities.volumeArchive !== true || provider.capabilities.volumeSubpath !== true)
         return yield* failUnsupported(
           { _tag: "stream" },
           { _tag: "volume", app: target.app, store: target.store },
-          "typed volume archives are unavailable",
+          "new contents cannot be built inside the volume",
         );
       const requireGeneration = Effect.gen(function* () {
         const { identity } = yield* provider
@@ -1437,7 +1438,7 @@ export const makeDataMoverService = (
           volumeLock,
           Effect.gen(function* () {
             yield* requireGeneration;
-            yield* publishArchive<CallerFailure | DataTransferError, R | CommitR>(
+            yield* publishImport<CallerFailure | DataTransferError, R | CommitR>(
               {
                 stateStore: persistence.stateStore,
                 provider,
@@ -1446,7 +1447,7 @@ export const makeDataMoverService = (
               },
               {
                 target,
-                archive: archive.pipe(mapStreamFailures(fromCaller)),
+                fill: (staging) => fill(staging).pipe(mapFailures(fromCaller)),
                 beforeCommit: requireGeneration.pipe(
                   Effect.andThen((opts.beforeCommit ?? Effect.void).pipe(mapFailures(fromCaller))),
                 ),
@@ -1550,7 +1551,7 @@ export const makeDataMoverService = (
             Effect.gen(function* () {
               const tap = archiveTap();
               const archived = tap.stream(byteStreamFromHost(archivePath));
-              yield* publishArchive<
+              yield* publishImport<
                 | DataTransferError
                 | ArchiveFormatError
                 | DataChecksumMismatchError

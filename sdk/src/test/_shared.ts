@@ -144,6 +144,7 @@ export const testCapabilities: ProviderCapabilities = {
   copyOnWriteAppRoot: false,
   volumeSnapshot: "native",
   volumeArchive: true,
+  volumeSubpath: true,
   serviceFileCopy: "exec",
   artifactExport: true,
   artifactImport: true,
@@ -252,6 +253,7 @@ export const OPTIONAL_CAPABILITY_KEYS = new Set<keyof typeof ProviderCapabilitie
   "secretFiles",
   "serializesVolumeCopyUp",
   "volumeArchive",
+  "volumeSubpath",
 ]);
 export const REQUIRED_CAPABILITY_KEYS = CAPABILITY_KEYS.filter((key) => !OPTIONAL_CAPABILITY_KEYS.has(key));
 

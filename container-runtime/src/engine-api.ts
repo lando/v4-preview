@@ -25,10 +25,10 @@ export type ProviderErrorContext = {
 };
 
 /**
- * Docker Engine API floors of request fields: 1.44 honors `Healthcheck.StartInterval`, 1.48 endpoint
- * `GwPriority`, 1.49 the image inspect's `platform`.
+ * Docker Engine API floors of request fields: 1.44 honors `Healthcheck.StartInterval`, 1.45 a volume
+ * mount's `Subpath`, 1.48 endpoint `GwPriority`, 1.49 the image inspect's `platform`.
  */
-export type DockerFeatureApiVersion = "1.44" | "1.48" | "1.49";
+export type DockerFeatureApiVersion = "1.44" | "1.45" | "1.48" | "1.49";
 
 export interface EngineHttpRequest {
   readonly method: "GET" | "HEAD" | "POST" | "PUT" | "DELETE";

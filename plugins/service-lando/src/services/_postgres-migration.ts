@@ -248,7 +248,7 @@ echo "SELECT '${COMPLETE}';"
 `;
 
 const LOAD = `${COMMON}account=postgres
-exec 4>&1 1>&2
+exec 1>&2
 
 read -r line || fail stream-incomplete
 [ "$line" = '${FORMAT}' ] || fail stream-incomplete
@@ -310,7 +310,7 @@ for entry in "\${settings[@]}"; do
   [ "$file" = conf ] && [ -n "$config_file" ] || arguments=(-c "$name=$(unb64 "$value")" "\${arguments[@]}")
 done
 server=("\${arguments[@]}" "\${server[@]}")
-# A crash only costs this container, so nothing is flushed until the engine stores the finished files.
+# A crash only costs this copy, so nothing is flushed until the end.
 start_server "\${server[@]}" -c fsync=off -c full_page_writes=off -c synchronous_commit=off -c wal_level=minimal \\
   -c max_wal_senders=0 -c max_wal_size=512MB -c min_wal_size=80MB || fail new-server "$(last_error "$work/log")"
 
@@ -400,7 +400,8 @@ keep=$(LC_ALL=C pg_controldata "$data" | sed -n "s/^Latest checkpoint's REDO WAL
 [ ! -f "$data/pg_wal/$keep" ] || find "$data/pg_wal" -maxdepth 1 -type f ! -name "$keep" -exec rm -f {} +
 rm -f "$data/postmaster.opts"
 [ -z "$owner" ] || chown -R "$owner" "$data"
-tar -C "$data" -cf - . >&4
+# Nothing was flushed so far, and Lando moves the old data aside right after this.
+sync
 `;
 
 const ON_OLD = "Select the old version again";

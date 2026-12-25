@@ -143,8 +143,7 @@
     "./purge-placement": "./src/purge-placement.ts",
     "./engine-liveness": "./src/engine-liveness.ts",
     "./private-file-mounts": "./src/private-file-mounts.ts",
-    "./quiet-volume": "./src/quiet-volume.ts",
-    "./volume-archive-completeness": "./src/volume-archive-completeness.ts"
+    "./quiet-volume": "./src/quiet-volume.ts"
   },
   "files": ["./src", "./dist", "!./dist/**/*.tsbuildinfo"],
   "keywords": ["lando", "container-runtime", "provider"],

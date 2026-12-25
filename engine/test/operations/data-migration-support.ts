@@ -1,6 +1,4 @@
 import { APP_LABEL, STORE_LABEL, VOLUME_INSTANCE_LABEL } from "@lando/container-runtime/labels";
-import { encodeUstarHeader, endOfArchive, padToBlock } from "@lando/container-runtime/tar";
-import { tarFiles } from "@lando/container-runtime/testing/secret-file-archives";
 import { STORAGE_SCOPE_LABEL } from "@lando/container-runtime/volume-classes";
 import { volumeOwnershipLabels } from "@lando/container-runtime/volume-ownership";
 import { makeDataMoverService } from "@lando/data-mover/service";
@@ -110,19 +108,8 @@ export const HELD_SECRET = "supplied-to-the-container";
 const encode = (value: string) => new TextEncoder().encode(value);
 const chunk = (kind: "stdout" | "stderr", value: string): ExecChunk => ({ kind, chunk: encode(value) });
 
-const member = (name: string, content: string): Uint8Array => {
-  const { byteLength: size } = encode(content);
-  return Buffer.concat([
-    encodeUstarHeader({ typeflag: "0", size, name, mode: 0o600 }),
-    encode(content),
-    new Uint8Array(padToBlock(size)),
-  ]);
-};
-const archiveOf = ({ version, rows }: Data) => [member("version", version), member("rows", rows)] as const;
-const dataIn = (archive: Uint8Array): Data => {
-  const files = new Map(tarFiles(archive).map(({ path, text }) => [path, text]));
-  return { version: files.get("/version") ?? "", rows: files.get("/rows") ?? "" };
-};
+/** Where the fake runtime lets a replacement build its data, inside the volume. */
+export const STAGING = ".lando-import-1";
 
 /**
  * One machine with one database volume. It outlives each command, so a test can run several in a row.
@@ -146,6 +133,8 @@ export const makeMachine = (
     readonly built?: boolean;
     /** A volume from before Lando, which carries none of its labels. */
     readonly adopted?: boolean;
+    /** Whether a container can mount a directory inside a volume. */
+    readonly volumeSubpath?: false;
   } = {},
 ) => {
   const stateStore = makeTestStateStore();
@@ -299,6 +288,10 @@ export const makeMachine = (
     pulls: [] as string[],
     images: new Set<string>(["all"]),
     runs: [] as EphemeralRunSpec[],
+    /** Commands whose container still exists. */
+    open: new Set<EphemeralRunSpec>(),
+    /** What the loader wrote into the staging directory. */
+    staged: undefined as Data | undefined,
     onRun: undefined as ((spec: EphemeralRunSpec) => void) | undefined,
     free: 1_000_000,
     /** The data lost its version record. */
@@ -383,7 +376,14 @@ export const makeMachine = (
       spent = true;
       return Stream.make<ExecChunk[]>(...said.map((line) => chunk("stderr", line)), { exitCode: 3 });
     };
-    const runStream: RuntimeProviderShape["runStream"] = (spec) => {
+    const runStream: RuntimeProviderShape["runStream"] = (spec) =>
+      Stream.unwrap(
+        Effect.acquireRelease(
+          Effect.sync(() => world.open.add(spec)),
+          () => Effect.sync(() => world.open.delete(spec)),
+        ).pipe(Effect.map(() => outputOf(spec))),
+      );
+    const outputOf = (spec: EphemeralRunSpec): Stream.Stream<ExecChunk, ProviderUnavailableError> => {
       world.runs.push(spec);
       world.onRun?.(spec);
       const [entrypoint] = spec.entrypoint ?? [];
@@ -406,7 +406,8 @@ export const makeMachine = (
         );
       }
       world.actions.push("load");
-      if ((spec.mounts ?? []).length > 0) throw new Error("The loader must not get the volume.");
+      if (spec.mounts?.length !== 1 || spec.mounts[0]?.subpath !== STAGING)
+        throw new Error("The loader must get the staging directory and nothing else of the volume.");
       if (options.at === "load-reason" && !spent) {
         spent = true;
         return Stream.make<ExecChunk[]>(
@@ -417,13 +418,8 @@ export const makeMachine = (
       if (options.at === "load-failed" && !spent) return endsWith(options.says?.load);
       if (options.at === "load-early-exit" && !spent) {
         spent = true;
-        return Stream.make<ExecChunk[]>(
-          {
-            kind: "stdout",
-            chunk: Buffer.concat([...archiveOf({ version: NEW, rows: "half" }), endOfArchive()]),
-          },
-          { exitCode: 0 },
-        );
+        world.staged = { version: NEW, rows: "half" };
+        return Stream.make<ExecChunk[]>({ exitCode: 0 });
       }
       const loaded = Effect.gen(function* () {
         let rows = "";
@@ -438,14 +434,12 @@ export const makeMachine = (
         Stream.unwrap(
           loaded.pipe(
             Effect.map((rows) => {
-              const [first, second] = archiveOf({ version: NEW, rows });
+              world.staged = { version: NEW, rows };
               const cut = options.at === "load-cut" && !spent;
               if (cut) spent = true;
               return Stream.make<ExecChunk[]>(
                 ...(options.says?.load ?? []).map((said) => chunk("stderr", said)),
-                { kind: "stdout", chunk: first },
-                ...(cut ? [] : [{ kind: "stdout" as const, chunk: Buffer.concat([second, endOfArchive()]) }]),
-                { exitCode: 0 },
+                ...(cut ? [] : [{ exitCode: 0 }]),
               );
             }),
           ),
@@ -567,7 +561,13 @@ export const makeMachine = (
           stderr: "",
         })),
       providerOverrides: {
-        capabilities: { ...harnessCapabilities, artifactPull: true, volumeArchive: true, serviceExec: true },
+        capabilities: {
+          ...harnessCapabilities,
+          artifactPull: true,
+          volumeArchive: true,
+          volumeSubpath: input.volumeSubpath ?? true,
+          serviceExec: true,
+        },
         pullArtifact: (spec) =>
           Effect.suspend(() => {
             world.pulls.push(`${spec.policy}:${spec.ref}`);
@@ -654,17 +654,22 @@ export const makeMachine = (
           }).runStream(spec),
         importVolume: (spec) =>
           Effect.gen(function* () {
-            const { version, rows } = dataIn(Buffer.concat(yield* Stream.runCollect(spec.archive)));
+            world.staged = undefined;
+            if (spec.fill === undefined) throw new Error("A move must build the data in the volume.");
+            yield* spec.fill({ type: "volume", store: ref.store, subpath: STAGING, readOnly: false });
+            if (world.open.size > 0) throw new Error("The replacement began next to a migration container.");
+            const next = world.staged as Data | undefined;
+            if (next === undefined) throw new Error("The loader wrote nothing.");
             yield* window("commit");
             yield* spec.beforeCommit ?? Effect.void;
             if (!spent && options.at === "commit-unknown-old") world.interrupted = "old";
             if (!spent && options.at === "commit-unknown-new") {
               world.interrupted = "new";
-              world.data = { version, rows };
+              world.data = next;
             }
             yield* window("commit-unknown-old", "commit-unknown-new");
             world.actions.push("replace data");
-            commit({ version, rows });
+            commit(next);
             spec.onCommit?.();
           }),
         removeVolume: (target) =>

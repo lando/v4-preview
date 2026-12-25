@@ -58,7 +58,7 @@ export const ServiceDataMigrationCommand = Schema.Struct({
   }),
 }).annotate({
   identifier: "ServiceDataMigrationCommand",
-  description: "A one-off command in a database image that reads or writes a data stream.",
+  description: "A one-off command in a database image that reads or writes a dump.",
 });
 export type ServiceDataMigrationCommand = typeof ServiceDataMigrationCommand.Type;
 
@@ -69,7 +69,7 @@ export const ServiceDataMigration = Schema.Struct({
   }),
   load: ServiceDataMigrationCommand.annotate({
     description:
-      "Runs in the new image without the data volume. Reads the dump from standard input and writes a tar of the new data directory's contents to standard output, once the whole dump is loaded.",
+      "Runs in the new image with an empty directory at the data volume's target. Reads the dump from standard input and builds the new data directory there. Exits 0 only once the whole dump is loaded and flushed to disk, and leaves the directory with the owner and mode the new server needs.",
   }),
   image: Schema.optionalKey(Schema.String).annotate({
     description:

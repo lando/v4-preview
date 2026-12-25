@@ -15,6 +15,7 @@ import { AbsolutePath, AppId, type AppPlan, PortablePath, ProviderId, ServiceNam
 import type { Redactor } from "@lando/sdk/secrets";
 import { makeAppPlanFixture } from "@lando/sdk/test";
 import { Cause, Deferred, Effect, Exit, Fiber, Option, Stream } from "effect";
+import type { EngineHttpRequest } from "../src/engine-api.ts";
 import { volumeInUseRemediation } from "../src/ephemeral-data-helpers.ts";
 import { echoHelperPull } from "./helper-pull-support.ts";
 import { FakeEngine } from "./support/fake-engine.ts";
@@ -704,6 +705,63 @@ describe("provider data plane", () => {
       );
     }
   }
+
+  test.each([
+    ["a volume's root", {}, undefined],
+    ["a directory in a volume", { subpath: "staged" }, ["1.45"]],
+  ] as const)("asks Docker for the API that honors the mount of %s", async (_name, part, floors) => {
+    let create: EngineHttpRequest | undefined;
+    const engine = new FakeEngine();
+    engine.observers.set("container.create", (request) => {
+      create = request;
+    });
+    const provider = makeProviderDataPlane({
+      providerId: "test",
+      api: engine.api,
+      capabilities: { volumeSnapshot: "none" },
+      redactor: passthroughRedactor,
+    });
+    const owned = makeAppPlanFixture({
+      ...plan,
+      identity: { appRoot: AbsolutePath.make("/canonical/app"), ownerKey: "canonical-app" },
+      stores: [{ name: "data", scope: "app", kind: "data" }],
+      primaryService: plan.primaryService,
+    });
+    const mount = {
+      type: "volume",
+      store: "data",
+      target: PortablePath.make("/data"),
+      readOnly: false,
+    } as const;
+    await Effect.runPromise(
+      Effect.scoped(
+        provider.run({
+          owner: { app: appId, plan: owned },
+          image: "alpine:3.20",
+          command: ["true"],
+          mounts: [{ ...mount, ...part }],
+        }),
+      ),
+    );
+    expect(create?.minimumApiVersions).toEqual(floors);
+    expect(create?.body).toMatchObject({
+      HostConfig:
+        floors === undefined
+          ? { Binds: ["data:/data"] }
+          : {
+              Binds: [],
+              Mounts: [
+                {
+                  Type: "volume",
+                  Source: "data",
+                  Target: "/data",
+                  ReadOnly: false,
+                  VolumeOptions: { Subpath: "staged" },
+                },
+              ],
+            },
+    });
+  });
 
   test("preserves colon targets in ephemeral API Mounts", async () => {
     // Given

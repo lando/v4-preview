@@ -1,7 +1,7 @@
 import { redactProviderCause } from "@lando/redaction/provider-error";
 import { mapStreamCause } from "@lando/sdk/command-result";
 import type { Redactor } from "@lando/sdk/secrets";
-import type { RuntimeProviderShape, VolumeArchiveImportSpec } from "@lando/sdk/services";
+import type { RuntimeProviderShape, VolumeImportSpec } from "@lando/sdk/services";
 import { Effect, type Stream } from "effect";
 import type { ProviderErrorMember } from "./output-policy.ts";
 
@@ -143,7 +143,7 @@ export const withProviderErrorRedaction = (
         }),
     run: (spec) => effect(runtime.run(spec)),
     runStream: (spec) => stream(runtime.runStream(spec)),
-    importVolume: <E, R>(spec: VolumeArchiveImportSpec<E, R>) => effect(runtime.importVolume(spec)),
+    importVolume: <E, R>(spec: VolumeImportSpec<E, R>) => effect(runtime.importVolume(spec)),
     logs: (target, options) => stream(runtime.logs(target, options)),
     inspect: (target) => effect(runtime.inspect(target)),
     list: (filter) => effect(runtime.list(filter)),

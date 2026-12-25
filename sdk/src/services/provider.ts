@@ -562,23 +562,42 @@ export interface EphemeralRunSpec {
   readonly remove?: boolean;
 }
 
+/** The empty directory inside a volume where its new contents are built. The caller picks the target. */
+export type VolumeStagingMount = Required<Pick<VolumeMountPlan, "type" | "store" | "subpath">> & {
+  readonly readOnly: false;
+};
+
 /**
- * One staged replacement of a volume's contents. The provider owns staging,
- * extraction, publication, and cleanup; the caller supplies only the archive and
- * the last fallible check before anything live changes.
+ * Writes a volume's new contents into the staging directory. Success means that they are complete,
+ * flushed to disk, and mounted by no container any more. The directory's own owner and mode become the
+ * volume root's.
  */
-export interface VolumeArchiveImportSpec<E, R> {
+export type VolumeFill<E, R> = (staging: VolumeStagingMount) => Effect.Effect<void, E, R>;
+
+/** Where a volume's new contents come from: a tar that the provider unpacks, or the caller itself. */
+export type VolumeImportSource<E, R> =
+  | {
+      /** Uncompressed tar of the volume's contents, excluding Lando's reserved root entries. */
+      readonly archive: Stream.Stream<Uint8Array, E, R>;
+      readonly fill?: never;
+    }
+  | { readonly fill: VolumeFill<E, R>; readonly archive?: never };
+
+/**
+ * One staged replacement of a volume's contents. The provider owns staging, publication, and
+ * cleanup; the caller supplies only the new contents and the last fallible check before anything
+ * live changes.
+ */
+export type VolumeImportSpec<E, R> = VolumeImportSource<E, R> & {
   readonly target: VolumeRef;
-  /** Uncompressed tar of the volume's contents, excluding Lando's reserved root entries. */
-  readonly archive: Stream.Stream<Uint8Array, E, R>;
   /**
-   * Runs exactly once after the archive completed, was validated and extracted, and
-   * before publication. A failure leaves the live contents unchanged.
+   * Runs exactly once after the new contents are complete in staging and before publication. A
+   * failure leaves the live contents unchanged.
    */
   readonly beforeCommit: Effect.Effect<void, E, R>;
   /** Called as soon as the new contents are in place, before the previous ones are removed. */
   readonly onCommit?: () => void;
-}
+};
 
 export interface LogTarget extends ServiceSelector {
   /**
@@ -1095,14 +1114,15 @@ export class RuntimeProvider extends Context.Service<
      */
     readonly exportVolume: (ref: VolumeRef) => Stream.Stream<Uint8Array, ProviderError, Scope.Scope>;
     /**
-     * Replaces the volume's contents in one operation: stage and extract the archive
-     * inside the volume, validate it inline, run `beforeCommit`, then publish and dispose
-     * of the previous contents. A failure or interruption before publication leaves the
-     * live contents unchanged and removes staging. Requires the caller to hold the
-     * physical-volume lock for the target; DataMover is the caller that does.
+     * Replaces the volume's contents in one operation: create a staging directory inside the
+     * volume, unpack and validate `archive` in it or run `fill` on it, run `beforeCommit`, then
+     * publish and dispose of the previous contents. A failure or interruption before publication
+     * leaves the live contents unchanged and removes staging. `fill` needs the `volumeSubpath`
+     * capability. Requires the caller to hold the physical-volume lock for the target; DataMover is
+     * the caller that does.
      */
     readonly importVolume: <E, R>(
-      spec: VolumeArchiveImportSpec<E, R>,
+      spec: VolumeImportSpec<E, R>,
     ) => Effect.Effect<void, ProviderError | E, Scope.Scope | R>;
     /** With `requireComplete`, fail if the engine reports an incomplete inventory. */
     readonly listVolumes: (

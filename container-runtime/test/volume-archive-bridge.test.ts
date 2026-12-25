@@ -5,7 +5,7 @@ import { createStandaloneRedactor } from "@lando/redaction/service";
 import { failureOutcomeFromCause } from "@lando/sdk/command-result";
 import { DataTransferError, ProviderUnavailableError, VolumeOperationError } from "@lando/sdk/errors";
 import { AppId, ProviderId } from "@lando/sdk/schema";
-import type { VolumeArchiveImportSpec } from "@lando/sdk/services";
+import type { VolumeFill, VolumeImportSpec } from "@lando/sdk/services";
 import { Deferred, Effect, Exit, Fiber, Option, Stream } from "effect";
 import { ContainerTransportError } from "../src/transport-error.ts";
 import { classifyVolumeArchiveCommand } from "../src/volume-archive.ts";
@@ -161,12 +161,12 @@ const makePlane = (fake: BridgeFake) =>
   makeProviderDataPlane({
     providerId: "bridge",
     api: fake.api,
-    capabilities: { volumeSnapshot: "none", volumeArchive: true },
+    capabilities: { volumeSnapshot: "none", volumeArchive: true, volumeSubpath: true },
     redactor: createStandaloneRedactor("secrets", { sourceEnv: {} }),
     pullHelperImage: (ref) => Effect.succeed({ ref, digest: dataHelperImage.digest }),
   });
 
-const runImport = <E>(fake: BridgeFake, spec: VolumeArchiveImportSpec<E, never>, timeoutMs = 3000) =>
+const runImport = <E>(fake: BridgeFake, spec: VolumeImportSpec<E, never>, timeoutMs = 3000) =>
   Effect.runPromise(
     Effect.exit(Effect.scoped(makePlane(fake).importVolume(spec))).pipe(
       Effect.timeoutOption(`${timeoutMs} millis`),
@@ -412,6 +412,118 @@ describe("staged archive discard (#3997)", () => {
     expect(Option.isSome(outcome) && Exit.isFailure(outcome.value)).toBe(true);
     const kinds = fake.commands.map((command) => classifyVolumeArchiveCommand(command).kind);
     expect(kinds).toEqual(["extract", "publish"]);
+  });
+});
+
+describe("new contents that the caller builds in the volume", () => {
+  const refused = new DataTransferError({ message: "no", operation: "fill", remediation: "Retry." });
+  const kindsOf = (fake: BridgeFake) =>
+    fake.commands.map((command) => classifyVolumeArchiveCommand(command).kind);
+  const errorOf = (outcome: Awaited<ReturnType<typeof runImport>>) =>
+    Option.isSome(outcome) && Exit.isFailure(outcome.value)
+      ? failureOutcomeFromCause(outcome.value.cause).error
+      : undefined;
+
+  test("are published from the directory that the caller was given, after its last check", async () => {
+    const fake = makeBridgeFake();
+    const steps: string[] = [];
+    let staging: Parameters<VolumeFill<never, never>>[0] | undefined;
+    await runImport(fake, {
+      target,
+      fill: (mount) =>
+        Effect.sync(() => {
+          staging = mount;
+          steps.push(`fill after ${kindsOf(fake).join(",")}`);
+        }),
+      beforeCommit: Effect.sync(() => {
+        steps.push(`check after ${kindsOf(fake).join(",")}`);
+      }),
+    });
+
+    const stage = classifyVolumeArchiveCommand(fake.commands[0] ?? []);
+    const id = "id" in stage ? stage.id : undefined;
+    expect(staging).toEqual({ type: "volume", store, subpath: `.lando-import-${id}`, readOnly: false });
+    expect(classifyVolumeArchiveCommand(fake.commands[1] ?? [])).toEqual({ kind: "publish", id: `${id}` });
+    expect(steps).toEqual(["fill after stage", "check after stage"]);
+    expect(kindsOf(fake)).toEqual(["stage", "publish", "dispose"]);
+  });
+
+  test.each([
+    ["the caller fails", { fill: () => Effect.fail(refused), beforeCommit: Effect.die("must not run") }],
+    ["the last check refuses", { fill: () => Effect.void, beforeCommit: Effect.fail(refused) }],
+  ])("are discarded when %s", async (_name, spec) => {
+    const fake = makeBridgeFake();
+    const outcome = await runImport(fake, { target, ...spec });
+    expect(errorOf(outcome)).toBe(refused);
+    expect(kindsOf(fake)).toEqual(["stage", "discard"]);
+  });
+
+  test("are discarded only after an interrupted caller cleaned up", async () => {
+    const fake = makeBridgeFake();
+    const entered = Deferred.makeUnsafe<void>();
+    let cleanedAfter: readonly string[] = [];
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const fiber = yield* Effect.forkChild(
+          Effect.scoped(
+            makePlane(fake).importVolume({
+              target,
+              fill: () =>
+                Deferred.succeed(entered, undefined).pipe(
+                  Effect.andThen(Effect.never),
+                  Effect.ensuring(
+                    Effect.sync(() => {
+                      cleanedAfter = kindsOf(fake);
+                    }),
+                  ),
+                ),
+              beforeCommit: Effect.die("must not run"),
+            }),
+          ),
+        );
+        yield* Deferred.await(entered);
+        yield* Fiber.interrupt(fiber);
+      }),
+    );
+    expect(cleanedAfter).toEqual(["stage"]);
+    expect(kindsOf(fake)).toEqual(["stage", "discard"]);
+  });
+
+  test("are never started when the staging directory could not be made", async () => {
+    const fake = makeBridgeFake();
+    fake.setExit("stage", 1);
+    const outcome = await runImport(fake, {
+      target,
+      fill: () => Effect.die("must not run"),
+      beforeCommit: Effect.die("must not run"),
+    });
+    expect(errorOf(outcome)).toMatchObject({ _tag: "VolumeOperationError", operation: "importVolume" });
+    expect(kindsOf(fake)).not.toContain("publish");
+  });
+
+  test("are refused before anything runs on an engine that could mount the live root instead", async () => {
+    const fake = makeBridgeFake();
+    const plane = makeProviderDataPlane({
+      providerId: "bridge",
+      api: fake.api,
+      capabilities: { volumeSnapshot: "none", volumeArchive: true },
+      redactor: createStandaloneRedactor("secrets", { sourceEnv: {} }),
+      pullHelperImage: (ref) => Effect.succeed({ ref, digest: dataHelperImage.digest }),
+    });
+    const exit = await Effect.runPromiseExit(
+      Effect.scoped(
+        plane.importVolume({
+          target,
+          fill: () => Effect.die("must not run"),
+          beforeCommit: Effect.die("must not run"),
+        }),
+      ),
+    );
+    expect(Exit.isFailure(exit) ? failureOutcomeFromCause(exit.cause).error : undefined).toMatchObject({
+      _tag: "ProviderCapabilityError",
+      capability: "volumeSubpath",
+    });
+    expect(fake.commands).toEqual([]);
   });
 });
 

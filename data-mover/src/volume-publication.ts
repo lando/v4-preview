@@ -7,7 +7,7 @@ import type {
   ProviderError,
   RuntimeProviderShape,
   StateStoreShape,
-  VolumeArchiveImportSpec,
+  VolumeImportSpec,
 } from "@lando/sdk/services";
 import { requireExclusiveVolumeLock } from "@lando/state-store/volume-lock";
 import { type VolumePublicationOperation, volumePublication } from "@lando/state-store/volume-publication";
@@ -93,9 +93,9 @@ const recorded = Effect.fnUntraced(function* <A, E, R>(
 });
 
 /** The only DataMover path to `provider.importVolume`. */
-export const publishArchive = <E, R>(
+export const publishImport = <E, R>(
   input: Omit<Publication, "target">,
-  spec: VolumeArchiveImportSpec<E, R>,
+  spec: VolumeImportSpec<E, R>,
 ): Effect.Effect<void, ProviderError | DataTransferError | E, Scope.Scope | R> =>
   recorded({ ...input, target: spec.target }, (beforeCommit, onCommit) =>
     input.provider.importVolume<E | DataTransferError, R>({

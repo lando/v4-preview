@@ -95,6 +95,20 @@ const dumpOf = (tag: string, data: Uint8Array, change = "", { command } = dump) 
     data,
   );
 
+/** The data directory the load leaves behind, as a tar. */
+const loadOf = (tag: string, stream: Uint8Array, change = "", { command } = load) =>
+  run(
+    tag,
+    [
+      "bash",
+      "-c",
+      `set -e; exec 3>&1 1>&2; ${change || ":"}; "$@"; tar -C "$LANDO_DATA_DIR" -cf - . >&3`,
+      "load",
+      ...command,
+    ],
+    stream,
+  );
+
 /** What the ordinary image answers over TCP, as the service's own user, on a loaded directory. */
 const query = async (tag: string, data: Uint8Array, statements: Readonly<Record<string, string>>) => {
   const { out, err, exit } = await run(
@@ -169,7 +183,7 @@ describe("PostgreSQL migration", () => {
       });
       const dumped = await dumpOf("16", source);
       expect({ exit: dumped.exit, err: dumped.err }).toEqual({ exit: 0, err: "" });
-      const loaded = await run("17-alpine", load.command, dumped.out);
+      const loaded = await loadOf("17-alpine", dumped.out);
 
       expect(loaded.exit).toBe(0);
       // PostgreSQL 17 removed the setting.
@@ -199,11 +213,14 @@ describe("PostgreSQL migration", () => {
       const crash = `gosu postgres pg_ctl -D "$PGDATA" -w start >/dev/null && gosu postgres pg_ctl -D "$PGDATA" -m immediate stop >/dev/null && chown -R 4321:4321 "$PGDATA"`;
       const dumped = await dumpOf("13", source, crash);
       expect({ exit: dumped.exit, err: dumped.err }).toEqual({ exit: 0, err: "" });
-      const loaded = await run("18", load.command, dumped.out);
+      const loaded = await loadOf("18", dumped.out);
       expect(loaded.exit).toBe(0);
 
-      const listing = await run("18", ["bash", "-c", "tar -tvf - --numeric-owner ./PG_VERSION"], loaded.out);
-      expect(new TextDecoder().decode(listing.out)).toContain("4321/4321");
+      const listing = await run("18", ["bash", "-c", "tar -tvf - --numeric-owner"], loaded.out);
+      // Lando gives the volume the owner and mode of this directory.
+      const files = new TextDecoder().decode(listing.out).trim().split("\n");
+      expect(files.find((line) => line.endsWith(" ./"))).toMatch(/^drwx------ 4321\/4321 /u);
+      expect(files.filter((line) => !line.includes(" 4321/4321 "))).toEqual([]);
       expect(
         await query("18", loaded.out, {
           checksums: "SHOW data_checksums",
@@ -231,7 +248,7 @@ INSERT INTO guarded VALUES (1);`,
       );
       const dumped = await dumpOf("13", source);
       expect({ exit: dumped.exit, err: dumped.err }).toEqual({ exit: 0, err: "" });
-      const loaded = await run("17", load.command, dumped.out);
+      const loaded = await loadOf("17", dumped.out);
       expect({ exit: loaded.exit, err: loaded.err }).toEqual({ exit: 0, err: "" });
 
       const checks = {
@@ -268,11 +285,7 @@ SQL
 gosu postgres pg_ctl -D "$PGDATA" -w stop >/dev/null`;
       const dumped = await dumpOf("16", await seed("16", ""), change);
       expect({ exit: dumped.exit, err: dumped.err }).toEqual({ exit: 0, err: "" });
-      const loaded = await run(
-        "17",
-        ["bash", "-c", `mkdir -p "$PGDATA" && ${install} && cd / && exec "$@"`, "load", ...load.command],
-        dumped.out,
-      );
+      const loaded = await loadOf("17", dumped.out, `mkdir -p "$PGDATA"; ${install}; cd /`);
       expect({ exit: loaded.exit, err: loaded.err }).toEqual({ exit: 0, err: "" });
       expect(
         await query("17", loaded.out, {
@@ -309,7 +322,7 @@ gosu postgres pg_ctl -D "$PGDATA" -w stop >/dev/null`;
       expect(dumped.err).toContain(`${DATA_MIGRATION_NOTE_MARKER} slots cdc`);
       expect(dumped.err).toContain(`${DATA_MIGRATION_NOTE_MARKER} subscriptions far`);
       expect(notes).toMatchObject({ slots: expect.any(String), subscriptions: expect.any(String) });
-      const loaded = await run("17", own.load.command, dumped.out);
+      const loaded = await loadOf("17", dumped.out, "", own.load);
       expect({ exit: loaded.exit, err: loaded.err }).toEqual({ exit: 0, err: "" });
       expect(
         await query("17", loaded.out, {
@@ -319,10 +332,11 @@ gosu postgres pg_ctl -D "$PGDATA" -w stop >/dev/null`;
         }),
       ).toEqual({ owner: "boss", template: "t", subscription: "far|f" });
 
-      const refused = await run(
+      const refused = await loadOf(
         "17",
-        postgresMigration(["shared_preload_libraries=nolib"]).load.command,
         dumped.out,
+        "",
+        postgresMigration(["shared_preload_libraries=nolib"]).load,
       );
       expect(refused.exit).not.toBe(0);
       expect(reason(refused)?.slice(0, 5)).toEqual(["new-server", "could", "not", "access", "file"]);
@@ -331,7 +345,7 @@ gosu postgres pg_ctl -D "$PGDATA" -w stop >/dev/null`;
   );
 
   test.skipIf(live === undefined)(
-    "a side that cannot finish says why and writes no data directory",
+    "a side that cannot finish says why",
     async () => {
       const source = await seed(
         "16",
@@ -342,14 +356,12 @@ gosu postgres pg_ctl -D "$PGDATA" -w stop >/dev/null`;
       expect(reason(standby)).toEqual(["standby"]);
       const { out: stream } = await dumpOf("16", source);
 
-      const missing = await run("17", load.command, stream);
+      const missing = await loadOf("17", stream);
       expect(missing.exit).not.toBe(0);
-      expect(missing.out.byteLength).toBe(0);
       expect(reason(missing)).toEqual(["extension-missing", "adminpack"]);
 
-      const cut = await run("17", load.command, stream.subarray(0, 2000));
+      const cut = await loadOf("17", stream.subarray(0, 2000));
       expect(cut.exit).not.toBe(0);
-      expect(cut.out.byteLength).toBe(0);
       expect(reason(cut)?.[0]).toBe("stream-incomplete");
 
       const closed = await dumpOf(

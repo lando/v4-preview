@@ -57,8 +57,10 @@ import {
   volumeArchiveExportCommand,
   volumeArchiveExtractCommand,
   volumeArchivePublishCommand,
+  volumeArchiveStageCommand,
   volumeSnapshotCaptureCommand,
   volumeSnapshotExtractCommand,
+  volumeStagingDirectory,
 } from "./volume-archive.ts";
 import { VolumeArchiveCompleteness } from "./volume-archive-completeness.ts";
 import { VolumeArchiveGate } from "./volume-archive-gate.ts";
@@ -124,7 +126,8 @@ import type {
   ProviderArtifactRef,
   ProviderError,
   RuntimeProviderShape,
-  VolumeArchiveImportSpec,
+  VolumeFill,
+  VolumeImportSpec,
 } from "@lando/sdk/services";
 import {
   Cause,
@@ -173,7 +176,7 @@ export interface ProviderDataPlaneOptions {
    */
   readonly pullHelperImage?: (ref: string) => Effect.Effect<PulledImage, ProviderError>;
   readonly api: DataPlaneApiClient;
-  readonly capabilities: Pick<ProviderCapabilities, "volumeSnapshot" | "volumeArchive">;
+  readonly capabilities: Pick<ProviderCapabilities, "volumeSnapshot" | "volumeArchive" | "volumeSubpath">;
   readonly redactor: Redactor;
   readonly redactorFor?: (tokens: {
     readonly authoritativeTokens: readonly string[];
@@ -809,6 +812,9 @@ const createEphemeralContainer = Effect.fn("DataPlane.createEphemeralContainer")
       ? {
           method: "POST",
           path: `/containers/create?name=${encodeURIComponent(name)}`,
+          ...(spec.mounts?.some(({ subpath }) => subpath !== undefined)
+            ? { minimumApiVersions: ["1.45"] }
+            : {}),
           body: {
             Image: spec.image,
             Cmd: spec.command,
@@ -1419,6 +1425,21 @@ const unsupportedVolumeArchive = (options: ProviderDataPlaneOptions, operation: 
     options.redactor,
   );
 
+const unsupportedVolumeSubpath = (options: ProviderDataPlaneOptions, operation: string) =>
+  redactProviderError(
+    new ProviderCapabilityError({
+      providerId: options.providerId,
+      operation,
+      capability: "volumeSubpath",
+      requiredValue: "true",
+      actualValue: "unsupported",
+      message: "This provider cannot mount a directory inside a volume.",
+      remediation:
+        "With Docker, use Docker Engine 26 or newer, and unset DOCKER_API_VERSION if it selects an API below 1.45.",
+    }),
+    options.redactor,
+  );
+
 interface ArchiveFailureInput {
   readonly exitCode?: number | undefined;
   readonly stderr?: string | undefined;
@@ -1653,6 +1674,37 @@ const extractStagedArchive = <E, R>(
       if (Exit.isFailure(settled)) return yield* Effect.failCause(settled.cause);
     }),
   ).pipe(Effect.asVoid);
+
+const fillStaging = Effect.fnUntraced(function* <E, R>(
+  options: ProviderDataPlaneOptions,
+  staged: StagedArchive,
+  fill: VolumeFill<E, R>,
+): Effect.fn.Return<void, ProviderError | E, R> {
+  const { operation, stagingId, mount, store } = staged;
+  const use = yield* observeVolumeUse(options, operation, store);
+  const { exitCode, stderr } = yield* collectHelperOutcome(options, {
+    image: dataHelperImage.ref,
+    command: volumeArchiveStageCommand(stagingId, use),
+    mounts: [mount],
+    remove: true,
+  });
+  const held = use.heldSwap(exitCode);
+  if (held !== undefined) return yield* Effect.fail(held);
+  if (exitCode !== 0)
+    return yield* Effect.fail(
+      archiveFailure(options, operation, "extract", helperFailureMessage.extract, {
+        exitCode,
+        stderr,
+        store,
+      }),
+    );
+  yield* fill({
+    type: "volume",
+    store: mount.store,
+    subpath: volumeStagingDirectory(stagingId),
+    readOnly: false,
+  });
+});
 
 /**
  * Publish staging uninterruptibly (the commit point), then dispose of the old copy.
@@ -1973,13 +2025,17 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
         ),
       )) satisfies RuntimeProviderShape["exportVolume"],
     importVolume: (<E, R>(
-      spec: VolumeArchiveImportSpec<E, R>,
+      spec: VolumeImportSpec<E, R>,
     ): Effect.Effect<void, ProviderError | E, Scope.Scope | R> =>
       Effect.scoped(
         Effect.gen(function* () {
           const operation = "importVolume";
           if (options.capabilities.volumeArchive !== true) {
             return yield* Effect.fail(unsupportedVolumeArchive(options, operation));
+          }
+          // An engine without subpaths can ignore one and mount the volume's live root instead.
+          if (spec.fill !== undefined && options.capabilities.volumeSubpath !== true) {
+            return yield* Effect.fail(unsupportedVolumeSubpath(options, operation));
           }
           yield* ensureHelperImage(options, operation, dataHelperImage);
           yield* withStagedArchive(
@@ -1992,7 +2048,9 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
             },
             (staged) =>
               Effect.gen(function* () {
-                yield* extractStagedArchive(options, staged, spec.archive);
+                yield* spec.fill === undefined
+                  ? extractStagedArchive(options, staged, spec.archive)
+                  : fillStaging(options, staged, spec.fill);
                 yield* spec.beforeCommit;
                 yield* commitStagedArchive(options, staged);
               }),

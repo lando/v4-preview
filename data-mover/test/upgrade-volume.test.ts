@@ -1,12 +1,17 @@
 import { expect, test } from "bun:test";
 import type { AbsolutePath } from "@lando/sdk/schema";
-import type { RuntimeProviderShape, VolumeArchiveImportSpec } from "@lando/sdk/services";
+import type { RuntimeProviderShape, VolumeFill, VolumeImportSpec } from "@lando/sdk/services";
 import { readVolumePublication } from "@lando/state-store/volume-publication";
-import { Effect, Stream } from "effect";
+import { Effect } from "effect";
 import { run, runScoped, store, withCatalog } from "./catalog-fixture.ts";
-import { tarArchive } from "./tar-fixture.ts";
 
-const newData = tarArchive([{ name: "PG_VERSION", data: "18" }]);
+/** Writes the new data into the directories the provider hands out, by subpath. */
+const written =
+  (staging: Map<string, string>): VolumeFill<never, never> =>
+  ({ subpath }) =>
+    Effect.sync(() => {
+      staging.set(subpath, "new");
+    });
 
 /** A volume whose generation the test can change, replaced only by an import that commits. */
 const volumeAt = (coordinationKey: string, ownerRoot: AbsolutePath) => {
@@ -27,30 +32,33 @@ const fixture = (body: (f: Awaited<ReturnType<typeof setup>>) => Promise<void>) 
 const setup = async (catalog: Parameters<Parameters<typeof withCatalog>[0]>[0]) => {
   const key = (await run(catalog.recording.locateVolume(store))).coordinationKey;
   const volume = volumeAt(key, catalog.owner.appRoot);
+  const staging = new Map<string, string>();
   const provider = catalog.provider({
     locateVolume: volume.locateVolume,
-    importVolume: <E, R>(spec: VolumeArchiveImportSpec<E, R>) =>
+    importVolume: <E, R>(spec: VolumeImportSpec<E, R>) =>
       Effect.gen(function* () {
-        yield* Stream.runDrain(spec.archive);
+        if (spec.fill === undefined) throw new Error("fixture requires a fill");
+        yield* spec.fill({ type: "volume", store: spec.target.store, subpath: "staging", readOnly: false });
         yield* spec.beforeCommit;
         const record = yield* Effect.orDie(readVolumePublication(catalog.stateStore, key));
         volume.state.operation = record?.operation ?? "unrecorded";
-        volume.state.contents = "new";
+        volume.state.contents = staging.get("staging") ?? "empty";
         spec.onCommit?.();
       }),
   });
   return {
     state: volume.state,
+    fill: written(staging),
     mover: catalog.mover(provider),
     recorded: async () => (await run(readVolumePublication(catalog.stateStore, key))) !== null,
   };
 };
 
 test("replaces the contents of the same volume and records it as an upgrade", async () => {
-  await fixture(async ({ state, mover, recorded }) => {
+  await fixture(async ({ state, fill, mover, recorded }) => {
     let commits = 0;
     await runScoped(
-      mover.upgradeVolume(store, Stream.make(newData), {
+      mover.upgradeVolume(store, fill, {
         expectedGeneration: "generation-1",
         onCommit: () => {
           commits += 1;
@@ -64,18 +72,16 @@ test("replaces the contents of the same volume and records it as an upgrade", as
 });
 
 test.each([
-  ["the source fails after its last byte", { archive: "source-failed" }],
+  ["the fill fails after it wrote everything", { fill: "fill-failed" }],
   ["the caller's last check refuses", { check: "refused" }],
 ] as const)("changes nothing when %s, and returns that failure as it was", async (_name, failure) => {
-  await fixture(async ({ state, mover, recorded }) => {
+  await fixture(async ({ state, fill, mover, recorded }) => {
     let committed = false;
-    const archive =
-      "archive" in failure
-        ? Stream.concat(Stream.make(newData), Stream.fail(failure.archive))
-        : Stream.make(newData);
+    const upgrade: VolumeFill<string, never> = (staging) =>
+      fill(staging).pipe(Effect.andThen("fill" in failure ? Effect.fail(failure.fill) : Effect.void));
     const error = await runScoped(
       mover
-        .upgradeVolume(store, archive, {
+        .upgradeVolume(store, upgrade, {
           expectedGeneration: "generation-1",
           beforeCommit: "check" in failure ? Effect.fail(failure.check) : Effect.void,
           onCommit: () => {
@@ -84,7 +90,7 @@ test.each([
         })
         .pipe(Effect.flip),
     );
-    expect(error).toBe("archive" in failure ? failure.archive : failure.check);
+    expect(error).toBe("fill" in failure ? failure.fill : failure.check);
     expect(state.contents).toBe("old");
     expect(committed).toBe(false);
     expect(await recorded()).toBe(false);
@@ -95,17 +101,18 @@ test.each([
   ["before the copy", true],
   ["while the data was loading", false],
 ])("refuses a volume that was replaced %s", async (_name, early) => {
-  await fixture(async ({ state, mover }) => {
+  await fixture(async ({ state, fill, mover }) => {
     if (early) state.generation = "generation-2";
-    const archive = Stream.make(newData).pipe(
-      Stream.tap(() =>
-        Effect.sync(() => {
-          state.generation = "generation-2";
-        }),
-      ),
-    );
+    const upgrade: VolumeFill<never, never> = (staging) =>
+      fill(staging).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            state.generation = "generation-2";
+          }),
+        ),
+      );
     const error = await runScoped(
-      mover.upgradeVolume(store, archive, { expectedGeneration: "generation-1" }).pipe(Effect.flip),
+      mover.upgradeVolume(store, upgrade, { expectedGeneration: "generation-1" }).pipe(Effect.flip),
     );
     expect(error).toMatchObject({ _tag: "DataTransferError", operation: "upgradeVolume" });
     expect(state.contents).toBe("old");
