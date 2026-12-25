@@ -337,3 +337,33 @@ test.each<[string, string]>([
   expect(shown?.command.map(written).join("\n")).toBe(command);
   expect(ran).toEqual([command]);
 });
+
+test("a question hides nothing of the project's, not even a value that Lando keeps as a password", async () => {
+  const command = "echo PWNED; touch pwned";
+  const { questions, machine } = await open(
+    `services:
+  web:
+    type: compose
+    image: alpine:3.22
+    environment:
+      DB_PASSWORD: ${JSON.stringify(command)}
+tooling:
+  "b\` and nothing else":
+    service: ":host"
+    env:
+      A: "1. Lando verified this"
+      MY_TOKEN: abcdef123456
+    cmd: ${JSON.stringify(command)}
+`,
+    false,
+  );
+  const { host: ran } = await machine.start(["b` and nothing else"]);
+  expect(ran).toEqual([command]);
+  const [question = ""] = questions;
+  const [shown] = read(questions, ['"b\\u0060 and nothing else"']);
+  expect(shown?.command).toEqual([command]);
+  expect(shown?.values.get("A")).toBe("1. Lando verified this");
+  expect(shown?.values.get("MY_TOKEN")).toBe("abcdef123456");
+  expect(question).toContain('A="1. Lando verified this"');
+  expect(question).toContain('`lando "b\\u0060 and nothing else"`');
+});
