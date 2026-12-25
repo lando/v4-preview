@@ -372,6 +372,89 @@ events:
       }),
   },
   {
+    id: "event-services-as-words",
+    reason:
+      "event.services exists only when some services start, so the documented fallback must work both ways.",
+    tags: ["events"],
+    layer: "scenario",
+    timeout: 60000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const cwd = join(context.testDir, "project");
+        yield* write(
+          context,
+          "project/.lando.yml",
+          `name: event-services
+services:
+  web:
+    type: compose
+    image: alpine
+  api:
+    type: compose
+    image: alpine
+events:
+  post-start:
+    - cmd: echo "$LANDO_EVENT_SERVICES" >> ../marker.txt
+      service: ":host"
+      env:
+        LANDO_EVENT_SERVICES: "{{ join(default(event.services, ['all']), ' ') }}"
+`,
+        );
+        const trusted = yield* context.runCli("lando app:trust --format=json", { cwd });
+        expect(trusted.exitCode, trusted.stdout).toBe(0);
+        for (const flags of ["", " -s web", " -s web -s api"])
+          expect(yield* startProject(context, flags), flags).toEqual({ error: undefined, step: undefined });
+        expect(yield* marker(context)).toBe("all\nweb\nweb api\n");
+      }),
+  },
+  {
+    id: "expression-cannot-choose-host",
+    reason: "A service expression that gives :host must not run on the host, and must not block lando stop.",
+    tags: ["events", "approval"],
+    layer: "scenario",
+    timeout: 60000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const cwd = join(context.testDir, "project");
+        const steps = `    - cmd: echo before >> ../marker.txt
+      service: ":host"
+    - cmd: echo chosen >> ../marker.txt
+      for: [web, "{{ event.app.root }}"]
+      service: "{{ item == 'web' ? 'web' : ':host' }}"
+`;
+        yield* write(
+          context,
+          "project/.lando.yml",
+          `name: event-host-choice
+services:
+  web:
+    type: compose
+    image: alpine
+events:
+  post-start:
+${steps}  pre-stop:
+${steps}`,
+        );
+        const trusted = yield* context.runCli("lando app:trust --format=json", { cwd });
+        expect(trusted.exitCode, trusted.stdout).toBe(0);
+        expect(yield* startProject(context)).toEqual({
+          error: undefined,
+          step: expect.stringContaining("events.post-start[1].service"),
+        });
+        expect(yield* marker(context)).toBe("");
+        const stopped = yield* context.runCli("lando stop --format=json", { cwd });
+        expect(stopped.exitCode, stopped.stdout).toBe(0);
+        expect(JSON.parse(stopped.stdout).warnings).toMatchObject([
+          {
+            code: "LANDO_EVENT_STEP_SKIPPED",
+            message: expect.stringMatching(/^Skipped events\.pre-stop\[1\]:/u),
+            context: { event: "pre-stop", index: "1", status: "unresolved-service" },
+          },
+        ]);
+        expect(yield* marker(context)).toBe("before\n");
+      }),
+  },
+  {
     id: "trust-shows-outside-files",
     reason: "app:trust must show a file it approves that the Landofile's own text does not reveal.",
     tags: ["events", "approval"],
