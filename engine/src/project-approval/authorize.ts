@@ -4,7 +4,7 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { HostApprovalRequiredError, type StateStoreError } from "@lando/sdk/errors";
 import { hostApprovalItemLines, hostApprovalLimits, quoteProjectText } from "@lando/sdk/renderer";
 import { InteractionService, Renderer, StateStore, type StateStoreShape } from "@lando/sdk/services";
-import { Context, Effect, Layer, Option } from "effect";
+import { Array as Arr, Context, Effect, Layer, Option } from "effect";
 import { itemsForDecision, reportApprovals } from "./masking.ts";
 import { ScratchForkApproval, forkCovers, forkRefusal, forkSubject } from "./scratch-fork.ts";
 import { PendingProjectApprovals, makeHostApprovalStore } from "./store.ts";
@@ -108,7 +108,8 @@ export const projectRootChanged = (
     remediation: `Check that nothing else is changing the ${directory}, then run the command again.`,
   });
 
-type Items = readonly [PendingApproval, ...PendingApproval[]];
+type Items = Arr.NonEmptyReadonlyArray<PendingApproval>;
+type Grants = Arr.NonEmptyReadonlyArray<ApprovalGrant>;
 
 /** One thing a project does on this computer. `scope` names it, and `digest` is all an approval of it covers. */
 export interface ApprovalGrant {
@@ -181,12 +182,10 @@ export const ApprovalsSettled = Context.Reference<boolean>("@lando/engine/Approv
   defaultValue: () => false,
 });
 
-const reachedBy = (grant: ApprovalGrant): readonly ApprovalGrant[] => [
-  grant,
-  ...(grant.covers ?? []).flatMap(reachedBy),
-];
-const itemsOf = (grants: readonly ApprovalGrant[]) =>
-  grants.flatMap(({ items }) => items) as unknown as Items;
+const reachedBy = (grant: ApprovalGrant): Grants => [grant, ...(grant.covers ?? []).flatMap(reachedBy)];
+const itemsOf = (grants: Grants): Items => Arr.flatMap(grants, ({ items }) => items);
+const orAll = (some: readonly ApprovalGrant[], all: Grants): Grants =>
+  Arr.isReadonlyArrayNonEmpty(some) ? some : all;
 
 /**
  * Require an approval of the exact content behind every grant before its caller goes on. One question
@@ -198,11 +197,11 @@ export const requireProjectApprovals = Effect.fnUntraced(function* (
   how: DecideProjectApproval | "check" | undefined,
 ) {
   const decide = (yield* ApprovalsSettled) ? "check" : how;
-  const wanted = [
-    ...new Map(grants.flatMap(reachedBy).map((grant) => [`${grant.scope} ${grant.digest}`, grant])).values(),
-  ];
-  const [first] = wanted;
-  if (first === undefined) return;
+  if (!Arr.isReadonlyArrayNonEmpty(grants)) return;
+  const wanted = Arr.dedupeWith(
+    Arr.flatMap(grants, reachedBy),
+    (left, right) => left.scope === right.scope && left.digest === right.digest,
+  );
   const report = yield* reportApprovals;
   const stored = mapFailures(
     (error: StateStoreError | HostApprovalRequiredError): HostApprovalRequiredError =>
@@ -210,14 +209,14 @@ export const requireProjectApprovals = Effect.fnUntraced(function* (
         ? error
         : new HostApprovalRequiredError({
             appRoot: canonicalRoot,
-            items: [{ kind: "approval-store", file: first.items[0].file, path: [] }],
+            items: [{ kind: "approval-store", file: wanted[0].items[0].file, path: [] }],
             message: "Lando could not read or write your saved approvals.",
             remediation: error.remediation,
           }),
   );
   const store = yield* makeHostApprovalStore(stateStore).pipe(stored);
   const missing = yield* store.missing(canonicalRoot, wanted).pipe(stored);
-  const items = () => report(itemsOf(missing.length > 0 ? missing : wanted));
+  const items = () => report(itemsOf(orAll(missing, wanted)));
   const pin = rootPin ?? (yield* ProjectApprovalRootPin);
   const verifyRoot =
     pin === undefined
@@ -241,7 +240,12 @@ export const requireProjectApprovals = Effect.fnUntraced(function* (
   const unapproved = new Set(missing);
   const subject = {
     appRoot: canonicalRoot,
-    items: itemsOf(grants.filter((grant) => reachedBy(grant).some((reached) => unapproved.has(reached)))),
+    items: itemsOf(
+      orAll(
+        grants.filter((grant) => reachedBy(grant).some((reached) => unapproved.has(reached))),
+        wanted,
+      ),
+    ),
   };
   const approved =
     decide !== "check" &&
@@ -307,12 +311,10 @@ export const projectApprovalLayer = (
  * which refuses what is not approved, even with `--trust-project`.
  */
 export const requireApprovals: RequireApprovals = Effect.fnUntraced(function* (request, mode) {
-  if (request.grants.length === 0) return;
+  const { canonicalRoot, grants } = request;
+  if (!Arr.isReadonlyArrayNonEmpty(grants)) return;
   const require = yield* ProjectApprovals;
   if (require !== undefined) return yield* require(request, mode);
   const report = yield* reportApprovals;
-  return yield* missingProjectApproval(
-    request.canonicalRoot,
-    report(itemsOf(request.grants.flatMap(reachedBy))),
-  );
+  return yield* missingProjectApproval(canonicalRoot, report(itemsOf(Arr.flatMap(grants, reachedBy))));
 });
