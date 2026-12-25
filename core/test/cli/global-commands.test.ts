@@ -99,6 +99,7 @@ import { globalInfo } from "../../src/cli/commands/meta/global-info.ts";
 import { followGlobalLogs, globalLogs } from "../../src/cli/commands/meta/global-logs.ts";
 import { globalStatus, renderGlobalStatusResult } from "../../src/cli/commands/meta/global-status.ts";
 import { renderGlobalStopResult } from "../../src/cli/commands/meta/global-stop.ts";
+import { GIT_APP_MOUNT_TRUST } from "../_support/git-mount-trust.ts";
 import { testStateStoreLayer } from "../_support/landofile-layer.ts";
 import { makeLegacyServiceTypeFake } from "../_support/legacy-service-type.ts";
 import { approvedTypeScriptFixtureLayer } from "../_support/project-approval.ts";
@@ -1648,6 +1649,7 @@ describe("meta:global command effects", () => {
       });
       expect(harness.calls.apply[1]?.plan.services[ServiceName.make("proxy")]?.environment).toEqual({
         LANDO_HOST_IP: "host.lando.internal",
+        ...GIT_APP_MOUNT_TRUST,
         TOKEN: { _tag: "SecretRef", reference: "GLOBAL_TOKEN" },
       });
       expect(harness.calls.apply.map(({ plan }) => Object.keys(plan.services))).toEqual([
@@ -4149,6 +4151,7 @@ describe("meta:global command effects", () => {
       });
       expect(harness.calls.apply[1]?.plan.services[ServiceName.make("proxy")]?.environment).toEqual({
         LANDO_HOST_IP: "host.lando.internal",
+        ...GIT_APP_MOUNT_TRUST,
         TOKEN: { _tag: "SecretRef", reference: "GLOBAL_TOKEN" },
       });
       expect(

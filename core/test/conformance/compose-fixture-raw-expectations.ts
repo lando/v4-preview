@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { PortablePath, ServiceName, type ServicePlan } from "@lando/core/schema";
 import { landoAppStoreName } from "@lando/sdk/schema";
 
+import { GIT_APP_MOUNT_TRUST } from "../_support/git-mount-trust.ts";
 import {
   ComposeFixtureOutcomeError,
   type OutcomeContext,
@@ -62,6 +63,7 @@ const expectations = {
     expect(worker.environment).toEqual({
       // Realized for every service from the provider's declared host reachability.
       LANDO_HOST_IP: "host.lando.internal",
+      ...GIT_APP_MOUNT_TRUST,
       APP_ENV: "production",
       QUEUE: "critical",
       US476_WORKER_0: "fixture-0",

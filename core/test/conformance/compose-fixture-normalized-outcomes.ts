@@ -6,6 +6,7 @@ import { ServiceName } from "@lando/core/schema";
 import type { ComposeDispositionMatch } from "@lando/landofile/compose/rejections";
 import { composeServiceDispositions } from "@lando/sdk/landofile";
 import { landoAppStoreName, landoServiceStorageName } from "@lando/sdk/schema";
+import { GIT_APP_MOUNT_TRUST } from "../_support/git-mount-trust.ts";
 import {
   COMPOSE_FIXTURE_ASSERTIONS,
   type ComposePlanAssertion,
@@ -54,6 +55,7 @@ const expectedEnvironment = (serviceName: string, service: ServiceConfig) => ({
   // capability, so the plan carries the host alias variable alongside the
   // authored environment.
   LANDO_HOST_IP: "host.lando.internal",
+  ...GIT_APP_MOUNT_TRUST,
   ...Object.fromEntries((service.env_file ?? []).map((_, index) => fixtureEnvEntry(serviceName, index))),
   ...(service.environment ?? {}),
 });
