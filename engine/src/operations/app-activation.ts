@@ -1,5 +1,5 @@
 import type { StartAppOptions, StartAppResult, StorageResetRequest } from "@lando/sdk/app";
-import { FileSyncStartError, PendingStartScopeError, type ServiceStorageResetError } from "@lando/sdk/errors";
+import { PendingStartScopeError, type ServiceStorageResetError } from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
 import type { AppPlan, AppliedAppPlan, PreparedFileSyncTarget, ServiceName } from "@lando/sdk/schema";
 import { EventService, RouterService, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
@@ -33,6 +33,7 @@ import { validateDesiredFileSyncEngine } from "./file-sync-acquire.ts";
 import { preflightSelectedStartFileSync } from "./file-sync-plan.ts";
 import { requireSelectableRouter } from "./global-consumer-admission.ts";
 import { parkedServiceNames, selectParkedStartPlan } from "./parked-start.ts";
+import { requirePendingStartScope, sameStartSelection } from "./pending-start-scope.ts";
 import { publishRecipeOptionWarnings } from "./recipe-options.ts";
 import { type SecretCheck, makeSecretCheck, usesSecrets } from "./secret-check.ts";
 import { preflightSelectedRelaunch } from "./selected-relaunch.ts";
@@ -256,10 +257,7 @@ function activate<A, E, R, TE, TR>(
           const services = scoped ? Object.values(selectedPlan.services).map(({ name }) => name) : undefined;
           const parked = parkedServiceNames(selectedPlan);
           let resumed: StartAppResult | undefined;
-          const sameSelection =
-            pending !== null &&
-            digest(services ?? null) === digest(pending.record.services ?? null) &&
-            digest(parked) === digest(pending.record.parkedServices ?? []);
+          const sameSelection = pending !== null && sameStartSelection(pending.record, selectedPlan, scoped);
           const sameAttempt = sameSelection && request.operation === "start" && resetSelection === undefined;
           if (
             request.operation === "start" &&
@@ -273,21 +271,8 @@ function activate<A, E, R, TE, TR>(
               remediation: `Run \`${command}\` in the app root to finish that attempt, then retry tooling.`,
             });
           }
-          if (
-            pending &&
-            scoped &&
-            !sameSelection &&
-            resetSelection === undefined &&
-            pending.record.phase === "apply-intent" &&
-            (yield* activationWaves(pending.plan)).length > 1
-          ) {
-            const command = recordedStartCommand(pending.record);
-            return yield* new FileSyncStartError({
-              engineId: pending.record.engineId,
-              message: `The earlier \`${command}\` did not finish. Its prepared sessions cover a different service selection.`,
-              remediation: `Finish that start with \`${command}\`, or run \`lando destroy --keep-data\` before changing the selection.`,
-            });
-          }
+          if (pending !== null && resetSelection === undefined)
+            yield* requirePendingStartScope(pending, selectedPlan, scoped);
           const selectedProvider = yield* registry.select(plan);
           yield* assertParkedServicesSupported(
             plan.provider,

@@ -41,6 +41,11 @@ import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
 import { startApp } from "../../src/operations/start.ts";
 import { makeEnvSecretStore } from "../../src/services/secret-store.ts";
+import {
+  acceleratedPlan,
+  target as recovered,
+  recoveryHarness,
+} from "./accelerated-start-recovery-support.ts";
 import { versionedPlan } from "./data-version-support.ts";
 import { changedPlan, oldPlan, syncPlan } from "./start-file-sync-rotation-support.ts";
 import { web as fixtureWeb, makeHarness, plan } from "./start-progress-topology-support.ts";
@@ -93,7 +98,7 @@ const makeWorld = (
     readonly provider?: Partial<RuntimeProviderShape>;
     readonly records?: Pick<
       NonNullable<Parameters<typeof makeHarness>[0]>,
-      "appliedPlans" | "resourceOwnership" | "resolveAppliedPlan"
+      "appliedPlans" | "locateVolume" | "resourceOwnership" | "resolveAppliedPlan"
     >;
   } = {},
 ) => {
@@ -682,6 +687,49 @@ test("a renamed app lists the containers under its earlier name and the volume t
   expect<unknown>(previewed.removed).toEqual([{ service: "web", earlierApp: "earlier", observed: true }]);
   expect(previewed.volumesLeftUnused).toEqual(["old-data"]);
 });
+
+test("a renamed app with an unfinished start is refused as the real start refuses it", async () => {
+  const old = appWith([web], [], { id: AppId.make("earlier"), name: "earlier" });
+  const { layer } = await Effect.runPromise(
+    recoveryHarness({
+      phase: "apply-intent",
+      harnessOptions: { plannedApp: acceleratedPlan, appliedPlans: [old] },
+    }),
+  );
+  const previewed = await Effect.runPromise(
+    Effect.flip(previewAppChanges({ operation: "start" }, recovered)).pipe(Effect.provide(layer)),
+  );
+  const started = await Effect.runPromise(Effect.flip(startApp({}, recovered)).pipe(Effect.provide(layer)));
+  expect(started._tag).toBe("FileSyncStartError");
+  expect<unknown>(previewed).toEqual(started);
+});
+
+const noted = async (world: ReturnType<typeof makeWorld>) =>
+  Result.getOrThrow(await world.preview({ operation: "start" })).notes.map(({ code }) => code);
+
+test.each([
+  { volume: "present", applied: "nothing", notes: ["data-version-unchecked"] },
+  { volume: "present", applied: "an app without the database", notes: ["data-version-unchecked"] },
+  { volume: "unknown", applied: "nothing", notes: ["data-version-unchecked"] },
+  { volume: "absent", applied: "nothing", notes: [] },
+] as const)(
+  "a database whose stored data no record covers says so: volume $volume, applied $applied",
+  async ({ volume, applied, notes }) => {
+    const planned = versionedPlan(appWith([web]), service("db"), "11.4");
+    const world = makeWorld(planned, {
+      ...(applied === "nothing" ? {} : { applied: appWith([web]) }),
+      records: {
+        locateVolume: ({ store }) =>
+          Effect.succeed({
+            nativeName: store,
+            coordinationKey: store,
+            ...(volume === "unknown" ? {} : { presence: volume }),
+          }),
+      },
+    });
+    expect(await noted(world)).toEqual([...notes]);
+  },
+);
 
 test("a changed database version is left to the real command, which reads the stored data", async () => {
   const before = versionedPlan(appWith([web]), service("db"), "10.6");

@@ -1,15 +1,15 @@
 import { adoptionReceiptsFromSummary } from "@lando/container-runtime/native-ownership";
 import type { PreviewAppOptions } from "@lando/sdk/app";
-import { ProviderUnavailableError } from "@lando/sdk/errors";
-import type {
-  AppPlan,
-  AppPlanBase,
-  AppliedAppPlan,
-  PreviewAppResult,
-  PreviewNote,
-  PreviewedService,
-  ServiceName,
-  ServicePlan,
+import {
+  type AppPlan,
+  type AppPlanBase,
+  type AppliedAppPlan,
+  type PreviewAppResult,
+  type PreviewNote,
+  type PreviewedService,
+  type ServiceName,
+  type ServicePlan,
+  planDataId,
 } from "@lando/sdk/schema";
 import {
   EnvironmentValueResolver,
@@ -46,13 +46,14 @@ import {
 import { resolvePendingAcceleratedStart } from "./accelerated-start-journal.ts";
 import { recordedStartCommand } from "./accelerated-start-record.ts";
 import { reconcileDesiredDataIdentity } from "./data-identity-reconcile.ts";
-import { assessDataVersions } from "./data-version-admission.ts";
+import { storedDataCheck } from "./data-version-admission.ts";
 import { validateDesiredFileSyncEngine } from "./file-sync-acquire.ts";
 import { fileSyncPriorIsCompatibleWithDesired, preflightSelectedStartFileSync } from "./file-sync-plan.ts";
 import { requireSelectableRouter } from "./global-consumer-admission.ts";
 import { mountedStoreNames } from "./mounted-stores.ts";
 import { ownedContainers } from "./owned-containers.ts";
 import { parkedServiceNames, selectParkedStartPlan } from "./parked-start.ts";
+import { requirePendingStartScope } from "./pending-start-scope.ts";
 import { containerNeed, hasBuildSecrets, usesSecrets } from "./secret-check.ts";
 import { preflightSelectedRelaunch } from "./selected-relaunch.ts";
 import { judgeServiceChanges, projectServiceImages } from "./service-change-judgment.ts";
@@ -60,7 +61,7 @@ import { selectRebuildPlan, selectRestartPlan } from "./service-selection.ts";
 import { removedServiceContainers } from "./start-convergence.ts";
 import { prepareStartOverlays, projectStartOverlays } from "./start-overlays.ts";
 import { answeringSidecarVolume } from "./start-ssh-agent.ts";
-import { validateSelectedRename } from "./superseded-realizations.ts";
+import { refuseUnfinishedRename, validateSelectedRename } from "./superseded-realizations.ts";
 
 type Previews = Readonly<Record<string, ServiceChangePreview>>;
 
@@ -171,34 +172,30 @@ const mountedDataVolumes = (plans: readonly AppPlanBase[]): ReadonlySet<string> 
     }),
   );
 
-/** Services whose stored data an earlier version wrote; only the running container can tell which. */
-const uncheckedDataVersions = Effect.fnUntraced(function* (plan: AppPlan, applied: readonly AppPlanBase[]) {
-  const asked: string[] = [];
+/** Services whose stored data the operation checks. A volume the runtime proves absent has none. */
+const uncheckedDataVersions = Effect.fnUntraced(function* (
+  plan: AppPlan,
+  applied: readonly AppPlanBase[],
+  provider: RuntimeProviderShape | undefined,
+) {
+  const unchecked: string[] = [];
   for (const service of Object.values(plan.services)) {
-    if (service.dataVersion === undefined) continue;
-    yield* assessDataVersions(
-      { ...plan, services: { [service.name]: service } },
-      applied,
-      Effect.suspend(() => {
-        asked.push(service.name);
-        return Effect.fail(
-          new ProviderUnavailableError({
-            providerId: String(plan.provider),
-            operation: "previewChanges",
-            message: "A preview does not read the data version.",
-            remediation: "Run the command to check it.",
-          }),
-        );
-      }),
-      new Set(),
-    ).pipe(
-      Effect.catchIf(
-        () => asked.at(-1) === service.name,
-        () => Effect.void,
-      ),
-    );
+    const check = storedDataCheck(plan, service, applied);
+    if (check === undefined) continue;
+    const { store } = check.mount;
+    const scope = plan.stores.find(({ name }) => name === store)?.scope;
+    const located =
+      provider === undefined || check.changed.length > 0
+        ? undefined
+        : yield* provider
+            .locateVolume(
+              { app: planDataId(plan), store, ...(scope === undefined ? {} : { scope }) },
+              { metadataOnly: true },
+            )
+            .pipe(Effect.orElseSucceed(() => undefined));
+    if (located?.presence !== "absent") unchecked.push(service.name);
   }
-  return asked;
+  return unchecked;
 });
 
 const hasActiveStep = (plan: AppPlan, event: string): boolean =>
@@ -288,6 +285,7 @@ const previewTarget = Effect.fnUntraced(function* (options: PreviewAppOptions, t
   const { superseded } = placement;
   yield* validateSelectedRename(target, superseded, scoped);
   const pending = superseded.length === 0 ? yield* resolvePendingAcceleratedStart(target.app, plan) : null;
+  if (pending !== null) yield* requirePendingStartScope(pending, selected, scoped);
   const provider = yield* registry
     .select(plan)
     .pipe(Effect.catchTag("ProviderUnavailableError", () => Effect.succeed(undefined)));
@@ -301,13 +299,14 @@ const previewTarget = Effect.fnUntraced(function* (options: PreviewAppOptions, t
     );
     yield* requireOwningEngine(provider, target.app.kind, [placement.plan, ...superseded]);
   }
+  yield* refuseUnfinishedRename(target.app, superseded);
   let applied: AppliedAppPlan | undefined = placement.plan;
   if (scoped && operation === "start") yield* preflightSelectedStartFileSync(selected, applied);
   yield* validateDesiredFileSyncEngine(operation === "start" ? selected : plan);
   if (scoped && operation !== "start")
     applied = yield* preflightSelectedRelaunch(target, selected, { operation, provider: live });
   const appliedPlans = [...(applied === undefined ? [] : [applied]), ...superseded];
-  const versions = yield* uncheckedDataVersions(selected, appliedPlans);
+  const versions = yield* uncheckedDataVersions(selected, appliedPlans, live);
   const overlays =
     provider === undefined
       ? undefined
@@ -401,7 +400,7 @@ const previewTarget = Effect.fnUntraced(function* (options: PreviewAppOptions, t
       : [
           {
             code: "data-version-unchecked" as const,
-            message: `The version of ${versions.join(", ")} changed. Lando compares it with the stored data at the real command, and refuses if it cannot use that data.`,
+            message: `The preview does not read the stored data of ${versions.join(", ")}. The command compares its version with the planned one, and refuses if it cannot use that data.`,
           },
         ]),
     ...(renewed.length === 0
