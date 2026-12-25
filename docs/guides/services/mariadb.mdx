@@ -161,7 +161,7 @@ lando mariadb -N -e 'SELECT @@global.max_allowed_packet, @@global.sql_mode'
 
 The first column is `268435456`, which is 256M in bytes, and the second is empty.
 
-Values are text, numbers, or `true` and `false`, which the server gets as `ON` and `OFF`. `lando app:config:set` stores a value as text unless you add `--type boolean` or `--type number`. A `.lando.local.yml` that sets `cnf:` changes the options it names and keeps the rest.
+Values are text, numbers, or `true` and `false`, which the server gets as `ON` and `OFF`. A `.lando.local.yml` that sets `cnf:` changes the options it names and keeps the rest.
 
 `lando app:config:lint` and `lando start` refuse a `[mysqld]`-style section under `cnf:`, the options Lando manages (`port`, `socket`, `datadir`, `bind_address`, `skip_networking`, `skip_grant_tables`), and one option under two spellings such as `max_allowed_packet` and `max-allowed-packet`. Lint also warns about options that have to keep the value the database was created with, such as `lower_case_table_names`. The MySQL guide lists [every check and its fix](./mysql.mdx#fix-a-setting-lando-or-the-server-refuses). They're the same here, except that MariaDB doesn't use `MYSQL_HOME`.
 
@@ -191,7 +191,7 @@ Lando doesn't know which options your MariaDB version has. If the server doesn't
     <Hidden reason="log_bin: true turns binary logging on, which MariaDB leaves off by default">
       <Step name="binary-logging">
         <Verify command="lando mariadb -N -e 'SELECT @@log_bin'" expect={{ stdout: { regex: "^0\\s*$" } }} />
-        <Run command="lando app:config:set services.db.cnf.log_bin true --type boolean" />
+        <Run command="lando app:config:set services.db.cnf.log_bin true" />
         <Run command="lando restart" />
         <Verify command="lando mariadb -N -e 'SELECT @@log_bin'" expect={{ stdout: { regex: "^1\\s*$" } }} />
       </Step>
@@ -199,7 +199,7 @@ Lando doesn't know which options your MariaDB version has. If the server doesn't
     <Hidden reason="With binary logging on, the app user gets error 1419 for a trigger until log_bin_trust_function_creators is on">
       <Step name="trigger-with-binary-logging">
         <Verify command={`lando mariadb -e "CREATE TRIGGER kept_after_delete AFTER DELETE ON kept FOR EACH ROW SET @deleted = OLD.id"`} expectExit={1} expect={{ stderr: { regex: "ERROR 1419 \\(HY000\\)" } }} />
-        <Run command="lando app:config:set services.db.cnf.log_bin_trust_function_creators true --type boolean" />
+        <Run command="lando app:config:set services.db.cnf.log_bin_trust_function_creators true" />
         <Run command="lando restart" />
         <Run command={`lando mariadb -e "CREATE TRIGGER kept_after_delete AFTER DELETE ON kept FOR EACH ROW SET @deleted = OLD.id"`} />
       </Step>
@@ -259,7 +259,7 @@ When more than one place sets an option, the later one in this list wins:
 MariaDB starts with binary logging off. To turn it on, set `log_bin: true` under `cnf:` and restart:
 
 ```sh
-lando app:config:set services.db.cnf.log_bin true --type boolean
+lando app:config:set services.db.cnf.log_bin true
 lando restart
 ```
 

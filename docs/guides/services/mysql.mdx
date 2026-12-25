@@ -136,7 +136,7 @@ lando mysql -N -e 'SELECT @@global.max_allowed_packet, @@global.sql_mode'
 
 The first column is `268435456`, which is 256M in bytes, and the second is empty.
 
-Values are text, numbers, or `true` and `false`, which the server gets as `ON` and `OFF`. Text arrives as you wrote it, so `sql_mode: ""` clears the SQL mode. `lando app:config:set` stores a value as text unless you add `--type boolean` or `--type number`.
+Values are text, numbers, or `true` and `false`, which the server gets as `ON` and `OFF`. Text arrives as you wrote it, so `sql_mode: ""` clears the SQL mode.
 
 A `.lando.local.yml` that sets `cnf:` changes the options it names and keeps the rest from `.lando.yml`. See [how layers merge](../landofile/your-landofile.mdx#override-a-list-in-a-local-layer).
 
@@ -305,7 +305,7 @@ The server reports `0`.
 Set `log_bin: true` under `cnf:`, then run `lando restart`:
 
 ```sh
-lando app:config:set services.db.cnf.log_bin true --type boolean
+lando app:config:set services.db.cnf.log_bin true
 lando restart
 ```
 
@@ -320,7 +320,7 @@ ERROR 1419 (HY000): You do not have the SUPER privilege and binary logging is en
 To allow them, turn on the variable the message names and restart:
 
 ```sh
-lando app:config:set services.db.cnf.log_bin_trust_function_creators true --type boolean
+lando app:config:set services.db.cnf.log_bin_trust_function_creators true
 lando restart
 ```
 
@@ -342,7 +342,7 @@ MySQL calls this less safe because it stops checking that a function is safe to 
       <Verify command={`lando mysql -N -e "SELECT account_label('ada')"`} expect={{ stdout: { regex: "^account:ada\\s*$" } }} />
     </Step>
     <Step name="turn-on-binary-logging">
-      <Run command="lando app:config:set services.db.cnf.log_bin true --type boolean" />
+      <Run command="lando app:config:set services.db.cnf.log_bin true" />
       <Run command="lando restart" />
       <Verify command="lando mysql -N -e 'SELECT @@log_bin'" expect={{ stdout: { regex: "^1\\s*$" } }} />
     </Step>
@@ -350,14 +350,14 @@ MySQL calls this less safe because it stops checking that a function is safe to 
       <Verify command={`lando mysql -e "CREATE TRIGGER accounts_after_delete AFTER DELETE ON accounts FOR EACH ROW INSERT INTO audit (account_id, action) VALUES (OLD.id, 'deleted')"`} expectExit={1} expect={{ stderr: { regex: "ERROR 1419 \\(HY000\\)" } }} />
     </Step>
     <Step name="trust-function-creators">
-      <Run command="lando app:config:set services.db.cnf.log_bin_trust_function_creators true --type boolean" />
+      <Run command="lando app:config:set services.db.cnf.log_bin_trust_function_creators true" />
       <Run command="lando restart" />
       <Run command={`lando mysql -e "CREATE TRIGGER accounts_after_delete AFTER DELETE ON accounts FOR EACH ROW INSERT INTO audit (account_id, action) VALUES (OLD.id, 'deleted')"`} />
       <Verify command={`lando mysql -N -e "DELETE FROM accounts WHERE id = 2; SELECT COUNT(*) FROM audit WHERE action = 'deleted'; SELECT @@log_bin;"`} expect={{ stdout: { regex: "^1\\s+1\\s*$" } }} />
     </Step>
     <Hidden reason="log_bin: false turns binary logging off again and a name becomes the log file base name">
       <Step name="off-and-named">
-        <Run command="lando app:config:set services.db.cnf.log_bin false --type boolean" />
+        <Run command="lando app:config:set services.db.cnf.log_bin false" />
         <Run command="lando restart" />
         <Verify command="lando mysql -N -e 'SELECT @@log_bin'" expect={{ stdout: { regex: "^0\\s*$" } }} />
         <Run command="lando app:config:set services.db.cnf.log_bin mysql-bin" />
