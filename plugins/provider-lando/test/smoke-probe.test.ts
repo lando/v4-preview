@@ -18,12 +18,14 @@ interface FakeOptions {
   readonly health?: ReadonlyArray<"healthy" | "starting" | "unhealthy">;
   readonly failBuild?: ProviderUnavailableError;
   readonly failBaseImage?: boolean;
+  /** The body of a pull that Podman answered with a 200 and then could not finish. */
+  readonly brokenPull?: string;
   readonly blockHealthInspect?: Deferred.Deferred<void>;
 }
 
 const fakeApi = (requests: EngineHttpRequest[], options: FakeOptions = {}): PodmanApiClient => {
   let healthInspect = 0;
-  let imageExists = options.failBaseImage !== true;
+  let imageExists = options.failBaseImage !== true && options.brokenPull === undefined;
   return {
     info: Effect.succeed({}),
     ping: Effect.void,
@@ -35,6 +37,7 @@ const fakeApi = (requests: EngineHttpRequest[], options: FakeOptions = {}): Podm
       }
       if (path.startsWith("/libpod/images/pull")) {
         if (options.failBaseImage === true) return { status: 500, body: "registry token=s3cr3t" };
+        if (options.brokenPull !== undefined) return { status: 200, body: options.brokenPull };
         imageExists = true;
         return { status: 200, body: "{}" };
       }
@@ -268,6 +271,21 @@ describe("runSmokeReadinessProbe", () => {
     expect(requests.some((request) => request.path.startsWith("/libpod/images/pull?reference="))).toBe(true);
     expect(JSON.stringify(failure.details)).not.toContain("s3cr3t");
     expect(failure.remediation).toContain("registry");
+  });
+
+  test("says why a pull that Podman already answered did not finish", async () => {
+    const brokenPull = [
+      { stream: "Trying to pull docker.io/library/alpine:3.20.3...\n" },
+      { error: "copying blob: Get https://me:s3cr3t@cdn.example/blob: connection reset by peer" },
+    ];
+
+    const failure = await Effect.runPromise(
+      run([], { brokenPull: brokenPull.map((line) => JSON.stringify(line)).join("\n") }).pipe(Effect.flip),
+    );
+
+    expect(failure.message).toContain("alpine:3.20.3");
+    expect(failure.message).toContain("connection reset by peer");
+    expect(failure.message).not.toContain("s3cr3t");
   });
 
   test("cleans acquired resources when interrupted", async () => {

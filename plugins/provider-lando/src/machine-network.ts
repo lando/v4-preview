@@ -22,7 +22,7 @@ import {
   runtimeNetworkDigest,
 } from "./runtime-network.ts";
 import { MANAGED_MACHINE_NAME, managedMachineCliEnv } from "./setup.ts";
-import { readExistingMachineOwnership } from "./setup-machine-ownership.ts";
+import { recordedMachineCreatedAt } from "./setup-machine-ownership.ts";
 import { wslGuestSystemdScript } from "./windows-guest-systemd.ts";
 
 const DROP_IN = "podman.service.d/lando-network.conf";
@@ -265,11 +265,7 @@ export const makeMachineNetworkSync = (input: {
       configured !== undefined && hasNetworkSettings(configured.settings) ? configured.settings : undefined;
     if (settings === undefined && (yield* read) === null) return;
 
-    const ownership = yield* readExistingMachineOwnership(input.stateDir);
-    const createdAt =
-      ownership !== undefined && "createdByLando" in ownership && ownership.createdByLando
-        ? ownership.createdAt
-        : undefined;
+    const createdAt = yield* recordedMachineCreatedAt(input.stateDir);
     // A record about another machine says nothing about this one, which starts out with no settings.
     const recorded = Effect.map(read, (record) => (record?.createdAt === createdAt ? record : null));
     if (settings === undefined && (yield* recorded) === null) return yield* change("forget", null);

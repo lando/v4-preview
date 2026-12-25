@@ -52,6 +52,7 @@ const makeMachine = async (options: {
   const spawned: ProcessSpawnOptions[] = [];
   let live = CREATED;
   let failGuest = false;
+  let answers = true;
   const machineRunner: PodmanMachineRunner = {
     inspect: Effect.sync(() => status),
     createdAt: Effect.sync(() => live),
@@ -69,6 +70,7 @@ const makeMachine = async (options: {
     }),
     activateApiSocket: Effect.sync(() => {
       calls.push("activate");
+      answers = true;
     }),
     stop: Effect.die("must not stop"),
     upgrade: Effect.die("must not upgrade"),
@@ -87,7 +89,19 @@ const makeMachine = async (options: {
         pidPath: join(root, "podman.pid"),
         podmanApi: {
           info: Effect.succeed({}),
-          ping: Effect.sync(() => calls.push("ping")).pipe(Effect.asVoid),
+          ping: Effect.suspend(() => {
+            calls.push("ping");
+            return answers
+              ? Effect.void
+              : Effect.fail(
+                  new ProviderUnavailableError({
+                    providerId: "lando",
+                    operation: "ping",
+                    message: "no socket",
+                    remediation: "wait",
+                  }),
+                );
+          }),
         },
         stateDir: root,
         serviceRunner: {
@@ -121,6 +135,9 @@ const makeMachine = async (options: {
     spawned,
     calls,
     setupStatePath: providerStatePath(root),
+    stopAnswering: () => {
+      answers = false;
+    },
     remove: () => {
       status = "missing";
     },
@@ -287,6 +304,36 @@ describe("a machine that was deleted and that an ordinary command makes again", 
     await machine.ensure();
     const made = machine.calls.slice(machine.calls.indexOf("create"));
     expect(made).toEqual(["create", "start", "activate", "ping"]);
+  });
+
+  test("has its Windows API socket turned on again when that was cut off, and is left alone once it answers", async () => {
+    await using machine = await makeMachine({ platform: "win32" });
+    machine.stopAnswering();
+    await machine.ensure();
+    expect(machine.calls.filter((call) => call !== "ping")).toEqual(["activate"]);
+    await machine.ensure();
+    expect(machine.calls.filter((call) => call !== "ping")).toEqual(["activate"]);
+  });
+
+  test("is not touched when it does not answer and someone else made it", async () => {
+    await using foreign = await makeMachine({ platform: "win32", createdByLando: false });
+    foreign.stopAnswering();
+    expect(
+      await foreign.ensure().then(
+        () => "ready",
+        (cause) => cause.message,
+      ),
+    ).not.toBe("ready");
+    await using replaced = await makeMachine({ platform: "win32" });
+    replaced.replaceBehindLando("2026-12-27T10:00:00Z");
+    replaced.stopAnswering();
+    expect(
+      await replaced.ensure().then(
+        () => "ready",
+        (cause) => cause.message,
+      ),
+    ).not.toBe("ready");
+    expect([...foreign.calls, ...replaced.calls]).not.toContain("activate");
   });
 });
 
