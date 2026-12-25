@@ -398,13 +398,13 @@ ${services}tooling:
       "a service has an unknown type",
       unknownType,
       "nobody-has-this",
-      ["event:post-start:0", "event:post-start:1"],
+      ["event:post-start", "event:post-start"],
     ],
     [
       "an expression elsewhere has no value",
       `${services}x-broken: "{{ services.nope.port }}"\n`,
       "services.nope.port is not available",
-      ["event:post-start:0", "event:post-start:1"],
+      ["event:post-start", "event:post-start"],
     ],
   ])("trust says its approval is incomplete when %s", async (_name, broken, reason, scopes) => {
     await write({ ".lando.yml": `name: trust-probe\n${broken}${hostStep("echo first")}` });
@@ -1315,7 +1315,7 @@ ${step(`cmd: "echo ${root}"`, host, "if: false")}`,
     };
     expect(await start()).toEqual(refusal);
     await trust();
-    expect(await approved()).not.toContain("event:post-start:0");
+    expect(await approved()).not.toContain("event:post-start");
     expect(await start()).toEqual(refusal);
   });
 

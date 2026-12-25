@@ -34,25 +34,24 @@ import { withAppMutationLock } from "../../src/operations/app-mutation-lock.ts";
 import { compileAuthoredMounts } from "../../src/planner/authored-mounts.ts";
 import * as Registry from "../../src/plugins/registry.ts";
 import {
+  ProjectApprovalPrompt,
   ProjectApprovalRootPin,
-  ProjectApprovalWrites,
-  ReserveProjectApprovalPrompt,
   type RootPin,
   pinProjectApprovalRoot,
+  projectApprovalLayer,
 } from "../../src/project-approval/authorize.ts";
-import { projectEventApprovalLayer, requireProjectEvent } from "../../src/project-approval/events.ts";
 import {
   admitProjectExposures,
   enrollTemplateProjectExposures,
   prepareTemplateProjectExposures,
-  projectExposureApprovalLayer,
   recheckProjectExposure,
   rememberProjectExposure,
   rememberScratchInfrastructureMounts,
-  requireProjectExposure,
+  requireProjectExposures,
 } from "../../src/project-approval/exposure.ts";
 import { rememberGeneratedGlobalDefaults } from "../../src/project-approval/global-defaults.ts";
 import { rememberExplicitScratchCwd } from "../../src/project-approval/scratch-infrastructure.ts";
+import { makeHostApprovalStore } from "../../src/project-approval/store.ts";
 import { prepareProvider } from "../../src/providers/prepared.ts";
 import { pinScratchForkRoot } from "../../src/scratch-app/fork-source.ts";
 import * as ValueResolver from "../../src/services/environment-value-resolver.ts";
@@ -173,7 +172,7 @@ test("global activation exempts exact generated defaults and refuses authored ho
               environment: session,
               applyJournal: { recordIntent: mark("journal"), complete: mark("complete") },
             }).pipe(
-              Effect.provide(projectExposureApprovalLayer()),
+              Effect.provide(projectApprovalLayer()),
               Effect.provideService(StateStore, store),
               Effect.provideService(GlobalAppService, global),
               Effect.provideService(ProjectApprovalRootPin, ambientPin),
@@ -214,11 +213,16 @@ test("global activation exempts exact generated defaults and refuses authored ho
       expect(calls).toEqual([]);
 
       await Effect.runPromise(
-        load.pipe(Effect.flatMap(admitProjectExposures), Effect.provideService(StateStore, store)),
+        load.pipe(
+          Effect.flatMap((landofile) => admitProjectExposures({ landofile })),
+          Effect.provideService(StateStore, store),
+        ),
       );
       expect((await activate())._tag).toBe("Success");
       expect(calls.splice(0)).toEqual(["mount", "journal", "apply", "complete"]);
 
+      // What was approved in one file stays approved in another, so start over.
+      await Effect.runPromise(Effect.flatMap(makeHostApprovalStore(store), ({ revoke }) => revoke(root)));
       await rm(authored);
       await Bun.write(dist, renderGlobalDist({ ...defaults, [web]: { ...config, privileged: true } }));
       expect(await activate()).toMatchObject({
@@ -274,13 +278,8 @@ test("review distinguishes ordinary bind mounts from external sources and privil
         "",
       ].join("\n");
     const verify = Effect.gen(function* () {
-      const authorize = yield* requireProjectExposure;
-      if (authorize === undefined) return yield* Effect.die("missing project exposure policy");
-      yield* authorize({ landofile: yield* loadLandofileFile(file) });
-    }).pipe(
-      Effect.provide(projectExposureApprovalLayer()),
-      Effect.provideService(StateStore, syntheticStore),
-    );
+      yield* requireProjectExposures({ landofile: yield* loadLandofileFile(file) }, "ask");
+    }).pipe(Effect.provide(projectApprovalLayer()), Effect.provideService(StateStore, syntheticStore));
     await Bun.write(file, config("./in-project-fixture", false));
     await Effect.runPromise(verify);
     await symlink(outside, link, "junction");
@@ -288,7 +287,7 @@ test("review distinguishes ordinary bind mounts from external sources and privil
     const refusal = await Effect.runPromise(Effect.flip(verify));
     expect(refusal._tag).toBe("HostApprovalRequiredError");
     await Effect.runPromise(
-      Effect.flatMap(loadLandofileFile(file), admitProjectExposures).pipe(
+      Effect.flatMap(loadLandofileFile(file), (landofile) => admitProjectExposures({ landofile })).pipe(
         Effect.provideService(StateStore, syntheticStore),
       ),
     );
@@ -346,7 +345,7 @@ test.each([
           return secret === undefined ? "" : new TextDecoder().decode(Redacted.value(secret.content));
         }),
       ).pipe(
-        Effect.provide(projectExposureApprovalLayer()),
+        Effect.provide(projectApprovalLayer()),
         Effect.provide(Planner.layer),
         Effect.provide(
           ValueResolver.layer.pipe(
@@ -370,9 +369,9 @@ test.each([
         _tag: "HostApprovalRequiredError",
         items: [{ kind: "secret-file", path: ["secrets", "token", "file"] }],
       };
-      const approve = Effect.flatMap(loadLandofileFile(file), admitProjectExposures).pipe(
-        Effect.provideService(StateStore, store),
-      );
+      const approve = Effect.flatMap(loadLandofileFile(file), (landofile) =>
+        admitProjectExposures({ landofile }),
+      ).pipe(Effect.provideService(StateStore, store));
 
       expect(await Effect.runPromise(readApproved)).toBe("project secret");
 
@@ -391,30 +390,14 @@ test.each([
   },
 );
 
-test("unattended event and container security reviews deny without prompting or recording approval", async () => {
+test("unattended container security reviews deny without prompting or recording approval", async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "lando-unattended-exposures-")));
   const file = join(root, ".lando.yml");
   let prompts = 0;
-  let writes = 0;
   try {
     await Bun.write(file, "name: unattended-exposure\nservices:\n  web:\n    type: lando\n");
     await Effect.runPromise(
       Effect.gen(function* () {
-        const authorizeEvent = yield* requireProjectEvent;
-        if (authorizeEvent === undefined) return yield* Effect.die("missing event approval policy");
-        const eventRefusal = yield* Effect.flip(
-          authorizeEvent({
-            appRoot: root,
-            file,
-            event: "pre-start",
-            index: 0,
-            step: { cmd: ":", service: ":host" },
-            sites: [],
-            shownSites: [],
-          }),
-        );
-        expect(eventRefusal.items[0]?.kind).toBe("event-command");
-
         for (const [key, value] of [
           ["privileged", true],
           ["cap_add", ["NET_BIND_SERVICE"]],
@@ -425,18 +408,16 @@ test("unattended event and container security reviews deny without prompting or 
             root: AbsolutePath.make(root),
             services: { [service.name]: service },
           });
-          const refusal = yield* Effect.flip(recheckProjectExposure(plan));
+          const refusal = yield* Effect.flip(recheckProjectExposure(plan, "ask"));
           expect(refusal.items[0]).toMatchObject({
             kind: "container-security",
             path: ["services", "web", key],
           });
         }
       }).pipe(
-        Effect.provide(projectEventApprovalLayer()),
-        Effect.provide(projectExposureApprovalLayer()),
+        Effect.provide(projectApprovalLayer()),
         Effect.provideService(StateStore, makeTestStateStore().service),
-        Effect.provideService(ReserveProjectApprovalPrompt, () => false),
-        Effect.provideService(ProjectApprovalWrites, () => writes++),
+        Effect.provideService(ProjectApprovalPrompt, { allowed: false }),
         Effect.provideService(InteractionService, {
           id: "test",
           isInteractive: Effect.succeed(true),
@@ -453,7 +434,6 @@ test("unattended event and container security reviews deny without prompting or 
       ),
     );
     expect(prompts).toBe(0);
-    expect(writes).toBe(0);
   } finally {
     await rm(root, { force: true, recursive: true });
   }
@@ -472,7 +452,7 @@ test("retained Compose security, mount includes, and host commands require live 
       recheckProjectExposure(
         makeAppPlanFixture({ root: AbsolutePath.make(root), services: { [service.name]: service } }),
       ).pipe(
-        Effect.provide(projectExposureApprovalLayer()),
+        Effect.provide(projectApprovalLayer()),
         Effect.provideService(StateStore, makeTestStateStore().service),
       );
     const mount = {
@@ -525,8 +505,8 @@ test("the Compose settings selected by the service planner are reviewed with the
     const store = makeTestStateStore().service;
     rememberProjectExposure(plan, { landofile });
     const verify = (decision?: () => Effect.Effect<boolean>) =>
-      recheckProjectExposure(plan).pipe(
-        Effect.provide(projectExposureApprovalLayer(undefined, decision)),
+      recheckProjectExposure(plan, "ask").pipe(
+        Effect.provide(projectApprovalLayer(undefined, decision)),
         Effect.provideService(StateStore, store),
       );
     const denied = await Effect.runPromise(Effect.flip(verify()));
@@ -603,8 +583,8 @@ test.each([
           return true;
         });
       const error = await Effect.runPromise(
-        recheckProjectExposure(plan).pipe(
-          Effect.provide(projectExposureApprovalLayer(undefined, answer)),
+        recheckProjectExposure(plan, "ask").pipe(
+          Effect.provide(projectApprovalLayer(undefined, answer)),
           Effect.provideService(
             StateStore,
             "store" in given
@@ -644,22 +624,10 @@ test.each([
     { root: "gone" },
   ],
   [
-    "a lookup finds no Landofile",
-    /no longer has the Landofile/u,
-    /run the command again/iu,
-    { lookup: true },
-  ],
-  [
-    "a lookup finds a Landofile without its sources",
-    /no longer has the Landofile/u,
-    /run the command again/iu,
-    { lookup: true, landofile: "unsourced" },
-  ],
-  [
-    "a lookup has no approval store",
+    "nothing can approve it",
     /cannot verify project approval/u,
     /runtime with project host approval/u,
-    { lookup: true, landofile: "valid", store: "none" },
+    { landofile: "valid", store: "none" },
   ],
   [
     "the Landofile is invalid",
@@ -667,12 +635,7 @@ test.each([
     /Keep only one mounts/u,
     { landofile: "invalid" },
   ],
-  [
-    "a mount reaches the host",
-    /could not confirm that you approved/u,
-    /run the command again so that Lando reads the project/u,
-    {},
-  ],
+  ["a mount reaches the host", /not approved, or they changed/u, /run `lando app:trust`/u, {}],
 ] as const)("a recheck refused because %s says so", async (_label, says, fix, given) => {
   const temp = await realpath(await mkdtemp(join(tmpdir(), "lando-recheck-refused-")));
   const root = join(temp, "project");
@@ -706,21 +669,16 @@ test.each([
     });
     if ("landofile" in given) {
       const landofile = await Effect.runPromise(loadLandofileFile(file));
-      rememberProjectExposure(plan, {
-        landofile: given.landofile === "unsourced" ? { ...landofile, provenance: undefined } : landofile,
-      });
+      rememberProjectExposure(plan, { landofile });
     }
     if ("root" in given) await rm(root, { recursive: true });
     const store = makeTestStateStore().service;
-    const recheck = recheckProjectExposure(plan, "lookup" in given ? "lookup-only" : undefined);
+    const recheck = recheckProjectExposure(plan);
     const error = await Effect.runPromise(
       Effect.flip(
         "store" in given
           ? recheck
-          : recheck.pipe(
-              Effect.provide(projectExposureApprovalLayer()),
-              Effect.provideService(StateStore, store),
-            ),
+          : recheck.pipe(Effect.provide(projectApprovalLayer()), Effect.provideService(StateStore, store)),
       ),
     );
     expect(error).toMatchObject({
@@ -760,8 +718,8 @@ test("retained activation requires a live exposure receipt before mounting or jo
         }),
       );
       rememberProjectExposure(plan, { landofile });
-      const receive = recheckProjectExposure(plan, "lookup-only").pipe(
-        Effect.provideService(requireProjectExposure, () => mark("ambient approval")),
+      const receive = recheckProjectExposure(plan).pipe(
+        Effect.provide(projectApprovalLayer(undefined, () => mark("asked").pipe(Effect.as(true)))),
         Effect.provideService(StateStore, store),
       );
       const activate = applyActivation({
@@ -785,14 +743,11 @@ test("retained activation requires a live exposure receipt before mounting or jo
       expect(calls).toEqual([]);
 
       await Effect.runPromise(
-        admitProjectExposures(landofile).pipe(Effect.provideService(StateStore, store)),
+        admitProjectExposures({ landofile }).pipe(Effect.provideService(StateStore, store)),
       );
       await Effect.runPromise(receive);
       await Effect.runPromise(
-        activate.pipe(
-          Effect.provide(projectExposureApprovalLayer()),
-          Effect.provideService(StateStore, store),
-        ),
+        activate.pipe(Effect.provide(projectApprovalLayer()), Effect.provideService(StateStore, store)),
       );
       expect(calls).toEqual(["mount", "intent", "apply", "complete"]);
     });
@@ -862,7 +817,8 @@ test("template enrollment requires an exact affirmative decision and durable dec
         scope: currentScope,
         committedLandofile: landofile,
       }).pipe(Effect.provideService(StateStore, store));
-    const receive = recheckProjectExposure(plan, "lookup-only").pipe(
+    const receive = recheckProjectExposure(plan).pipe(
+      Effect.provide(projectApprovalLayer()),
       Effect.provideService(StateStore, store),
     );
     const underLock = <A, E>(effect: Effect.Effect<A, E>) =>
@@ -920,7 +876,7 @@ test("template enrollment requires an exact affirmative decision and durable dec
                 applyJournal: { recordIntent: mark("intent"), complete: mark("complete") },
               }).pipe(
                 Effect.provide(
-                  projectExposureApprovalLayer(undefined, () => Effect.die("Unexpected second consent")),
+                  projectApprovalLayer(undefined, () => Effect.die("Unexpected second consent")),
                 ),
                 Effect.provideService(StateStore, store),
                 Effect.provideService(EnvironmentValueResolver, unusedResolver),
@@ -1003,11 +959,9 @@ test.each([
         services: { [service.name]: service },
       });
       let asked = 0;
-      const start = Effect.flatMap(requireProjectExposure, (authorize) =>
-        authorize === undefined ? Effect.die("Expected the approval layer") : authorize({ landofile, plan }),
-      ).pipe(
+      const start = requireProjectExposures({ landofile, plan }, "ask").pipe(
         Effect.provide(
-          projectExposureApprovalLayer(undefined, () =>
+          projectApprovalLayer(undefined, () =>
             Effect.sync(() => {
               asked += 1;
               return false;
@@ -1073,7 +1027,7 @@ test("scratch retains only exact engine-owned pinned infrastructure binds", asyn
     rememberProjectExposure(plan, { landofile });
     const store = makeTestStateStore().service;
     const receive = (candidate = plan) =>
-      recheckProjectExposure(candidate, "lookup-only").pipe(Effect.provideService(StateStore, store));
+      recheckProjectExposure(candidate).pipe(Effect.provideService(StateStore, store));
     expect((await Effect.runPromise(Effect.flip(receive())))._tag).toBe("HostApprovalRequiredError");
     await Effect.runPromise(
       Effect.gen(function* () {
@@ -1126,10 +1080,13 @@ test("scratch exposure receipts require continuity of both the project and manag
       services: { [service.name]: service },
     });
     const store = makeTestStateStore().service;
-    const recheck = recheckProjectExposure(plan, "lookup-only").pipe(
+    const recheck = recheckProjectExposure(plan).pipe(
+      Effect.provide(projectApprovalLayer()),
       Effect.provideService(StateStore, store),
     );
-    await Effect.runPromise(admitProjectExposures(landofile).pipe(Effect.provideService(StateStore, store)));
+    await Effect.runPromise(
+      admitProjectExposures({ landofile }).pipe(Effect.provideService(StateStore, store)),
+    );
 
     rememberProjectExposure(plan, { landofile });
     expect((await Effect.runPromise(Effect.flip(recheck))).items[0]?.kind).toBe("project-root");
@@ -1181,7 +1138,7 @@ test("an explicit scratch cwd covers only the pinned bind requested by the calle
     const store = makeTestStateStore().service;
     rememberProjectExposure(plan, { landofile });
     const receive = (candidate = plan) =>
-      recheckProjectExposure(candidate, "lookup-only").pipe(Effect.provideService(StateStore, store));
+      recheckProjectExposure(candidate).pipe(Effect.provideService(StateStore, store));
     expect((await Effect.runPromise(Effect.flip(receive())))._tag).toBe("HostApprovalRequiredError");
     const sourcePin = await pinProjectApprovalRoot(cwd);
     const certify = rememberExplicitScratchCwd(plan, mount.target, cwd, sourcePin);

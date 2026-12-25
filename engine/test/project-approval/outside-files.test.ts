@@ -12,11 +12,10 @@ import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect, Result } from "effect";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
 import { withHostStepApproval } from "../../src/operations/event-host-admission.ts";
-import { eventStepSites } from "../../src/planner/invocation-authority.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
-import { projectEventApprovalLayer, requireProjectEvent } from "../../src/project-approval/events.ts";
+import { ProjectApprovals, projectApprovalLayer } from "../../src/project-approval/authorize.ts";
 import { admitProjectHostCode } from "../../src/project-approval/host-code.ts";
-import { HostApprovals } from "../../src/project-approval/store.ts";
+import { HOST_APPROVAL_VERSION, HostApprovals } from "../../src/project-approval/store.ts";
 import type { ResolvedToolingCommandStepLeaf } from "../../src/tooling/step-runner.ts";
 import { planApp } from "../plan-app.ts";
 
@@ -72,10 +71,10 @@ const approvals = () => {
             providerCapabilities: TestRuntimeProvider.capabilities,
           },
           PluginRegistryLayer.layer,
-        );
-        const authorize = yield* requireProjectEvent;
+          // Planning asks too. This is about the step, which looks again when it starts.
+        ).pipe(Effect.provideService(ProjectApprovals, undefined));
         const step = plan.events?.["post-start"]?.[0]?.step;
-        if (authorize === undefined || step === undefined || typeof step === "string" || !("lando" in step))
+        if (step === undefined || typeof step === "string" || !("lando" in step))
           return yield* Effect.die("missing event step");
         return yield* withHostStepApproval(
           plan,
@@ -91,20 +90,10 @@ const approvals = () => {
             args: "args" in step ? (step.args ?? {}) : {},
             raw: [],
           },
-          (index, reached) =>
-            authorize({
-              appRoot: project,
-              file: landofile,
-              event: "post-start",
-              index,
-              step,
-              ...eventStepSites(plan, "post-start", index),
-              ...(reached === undefined ? {} : { reached }),
-            }),
           run,
         ).pipe(Effect.result);
       }).pipe(
-        Effect.provide(projectEventApprovalLayer()),
+        Effect.provide(projectApprovalLayer()),
         Effect.provide(PluginRegistryLayer.layer),
         Effect.provideService(StateStore, store),
       ),
@@ -112,10 +101,17 @@ const approvals = () => {
   return {
     scopes: () =>
       Effect.runPromise(
-        store.open({ root: "userConf", key: "host-approvals.json", version: 1, schema: HostApprovals }).pipe(
-          Effect.flatMap((bucket) => bucket.get),
-          Effect.map((stored) => (stored ?? []).map(({ scope }) => scope)),
-        ),
+        store
+          .open({
+            root: "userConf",
+            key: "host-approvals.json",
+            version: HOST_APPROVAL_VERSION,
+            schema: HostApprovals,
+          })
+          .pipe(
+            Effect.flatMap((bucket) => bucket.get),
+            Effect.map((stored) => (stored ?? []).map(({ scope }) => scope)),
+          ),
       ),
     trust: () =>
       Effect.runPromise(
@@ -430,7 +426,7 @@ events:
     await trust();
     const paths = (await listed()).map(({ path }) => path);
     expect(
-      paths.map((path) => (path[0] === "events" ? ["event", ...path.slice(1)] : path.slice(0, 2)).join(":")),
+      paths.map((path) => (path[0] === "events" ? ["event", path[1]] : path.slice(0, 2)).join(":")),
     ).toEqual(await scopes());
     expect(paths).toEqual(
       expect.arrayContaining([

@@ -12,7 +12,7 @@ import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect, Layer, Result } from "effect";
 import { runAppEvent } from "../../src/operations/events.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
-import { projectEventApprovalLayer } from "../../src/project-approval/events.ts";
+import { projectApprovalLayer } from "../../src/project-approval/authorize.ts";
 import { admitProjectHostCode } from "../../src/project-approval/host-code.ts";
 import { EventCommandExecutor } from "../../src/services/event-command-executor.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
@@ -102,7 +102,7 @@ ${options.step ?? ""}`,
             LandoEventService.layer.pipe(Layer.provide(resolver)),
             Layer.succeed(PrivateFileAccessService, ownerOnlyFileAccess),
             Layer.succeed(RedactionService, redaction),
-            projectEventApprovalLayer(
+            projectApprovalLayer(
               approval === "--trust-project" ? project : undefined,
               approval === "interactive yes" ? () => Effect.succeed(true) : undefined,
             ),

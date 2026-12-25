@@ -5,8 +5,7 @@ import { join } from "node:path";
 import { appConfigLint } from "@lando/engine/operations/app-config-lint";
 import { runAppEvent } from "@lando/engine/operations/events";
 import * as Registry from "@lando/engine/plugins/registry";
-import { requireProjectEvent } from "@lando/engine/project-approval/events";
-import { requireProjectTooling } from "@lando/engine/project-approval/tooling";
+import { ProjectApprovals } from "@lando/engine/project-approval/authorize";
 import { EventCommandExecutor } from "@lando/engine/services/event-command-executor";
 import * as LandoEventService from "@lando/engine/services/event-service";
 import * as Planner from "@lando/engine/services/planner";
@@ -176,12 +175,7 @@ const run = async (root: string, landofile: object) => {
       }).pipe(
         Effect.provideService(EventCommandExecutor, makeEventCommandExecutor(context, builtInCommandEntries)),
       );
-    }).pipe(
-      Effect.provideService(requireProjectEvent, quiet),
-      Effect.provideService(requireProjectTooling, quiet),
-      Effect.provide(runtime),
-      Effect.result,
-    ),
+    }).pipe(Effect.provideService(ProjectApprovals, quiet), Effect.provide(runtime), Effect.result),
   );
 };
 

@@ -550,10 +550,10 @@ describe("meta:doctor combined report", () => {
     }
   });
 
-  test.each(["text", "json"] as const)(
+  test.each(["text", "terminal", "json"] as const)(
     "shows every line of an approval that lint reports in %s",
     async (format) => {
-      // The whole message is one text to the redactor, which joins what follows a masked value to it.
+      // JSON is masked once it is encoded, so a masked value takes along the line break written after it.
       const detail = ["Run when you use `lando go`", "    API_TOKEN=[redacted]", "    ./deploy.sh"];
       const findings = appConfigFindings({
         app: "demo",
@@ -574,20 +574,25 @@ describe("meta:doctor combined report", () => {
         checks: findings.map((finding) => ({ section: "app-config" as const, ...finding })),
         skipped: [],
       });
-      const io = createBufferedRendererIO();
+      const io = createBufferedRendererIO(
+        format === "terminal" ? { isTTY: true, stdoutIsTTY: true, terminalColumns: 100 } : {},
+      );
       await runWithRendererHandling(Effect.succeed(report), {
         runtime: Layer.empty,
-        rendererMode: format === "json" ? "json" : "plain",
-        resultFormat: format,
+        rendererMode: format === "json" ? "json" : format === "text" ? "plain" : "lando",
+        resultFormat: format === "json" ? "json" : "text",
         command: "meta:doctor",
         resultSchema: DoctorReportSchema,
         io,
-        render: (value) => renderDoctorReport(value, undefined, { all: true }),
+        render: (value, context) => renderDoctorReport(value, context, { all: true }),
         formatError: ({ error }) => String(error),
       });
       const output = io.stdoutLines().join("\n");
-      if (format === "text") expect(output).toContain(["message: Lando asks first:", ...detail].join("\n"));
-      else {
+      if (format !== "json") {
+        const lines = stripAnsi(output).split("\n");
+        for (const line of ["message: Lando asks first:", ...detail])
+          expect(lines).toContainEqual(expect.stringMatching(new RegExp(`${RegExp.escape(line)}$`, "u")));
+      } else {
         const [check] = JSON.parse(output).result.checks;
         expect(check.context.message).toBe("Lando asks first:");
         expect(check.details.detail).toEqual(detail);

@@ -150,7 +150,7 @@ const missing = preview.secrets.filter((secret) => secret.status === "missing");
 
 `preview.services` has one entry for each service the operation covers. An entry is `undecided` when only the real operation can tell, for example because Lando has to build an image first. Its `open` field lists what isn't settled. An entry is `unknown` when Lando couldn't look at the container, and `preview.notes` says why. A missing secret is part of the report, not an error, and no field holds a secret's value.
 
-The call fails where the operation would refuse to begin, for example when a service you named doesn't exist. It never asks for approval, starts a runtime, or publishes lifecycle events. [See what a command would change](../tutorial/app-lifecycle.mdx#see-what-a-command-would-change) shows the same report on the command line.
+The call fails where the operation would refuse to begin, for example when a service you named doesn't exist. If the project needs approval, it fails with `HostApprovalRequiredError`, and `items` lists everything the operation would ask about. It never calls `projectHostApproval`, starts a runtime, or publishes lifecycle events. [See what a command would change](../tutorial/app-lifecycle.mdx#see-what-a-command-would-change) shows the same report on the command line.
 
 ## Approve a destructive task or sync
 

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type ConfirmSpec, InteractionService } from "@lando/sdk/services";
 import { Effect } from "effect";
+import { RESERVED_EVENT_NAMES } from "../../src/planner/event-names.ts";
 import {
   type DecideProjectApproval,
   confirmProjectHostApproval,
@@ -199,6 +200,12 @@ const trace = async () => {
   const lines = (await Bun.file(log).exists()) ? (await Bun.file(log).text()).trimEnd().split("\n") : [];
   await rm(log, { force: true });
   return [...new Set(lines)].sort();
+};
+
+const withoutAppEvents = (landofile: string) => {
+  const document = Bun.YAML.parse(landofile) as { events?: Record<string, unknown> };
+  const hooks = Object.entries(document.events ?? {}).filter(([event]) => !RESERVED_EVENT_NAMES.has(event));
+  return Bun.YAML.stringify({ ...document, events: Object.fromEntries(hooks) }, null, 2);
 };
 
 const host = `service: ":host"`;
@@ -459,8 +466,12 @@ events:
   ],
 ])("a reader can predict %s", async (_name, landofile, tasks) => {
   const { questions, machine } = await open(landofile, true);
-  const { refused } = await machine.start(tasks);
-  expect(refused).toEqual([]);
+  const { refused } = await machine.start();
+  // A yes to a step covers its tasks too, so somebody who never saw that step runs them by hand.
+  const alone = await open(withoutAppEvents(landofile), true);
+  const byHand = await alone.machine.start(tasks, { events: false });
+  questions.push(...alone.questions);
+  expect([...refused, ...byHand.refused]).toEqual([]);
   const ran = await trace();
   expect(ran.length).toBeGreaterThan(0);
   const all = read(questions, tasks);

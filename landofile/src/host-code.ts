@@ -15,6 +15,7 @@ import {
 } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 import { canonicalIdFromRelativePath } from "./bun-sh-identity.ts";
+import { replaceSiteValue } from "./compiled-sites.ts";
 import { type CommandApproval, EVENT_COMMAND_APPROVAL } from "./event-commands.ts";
 import {
   type InvocationProgram,
@@ -69,7 +70,12 @@ export interface EventHostTargets {
   readonly outsideFiles: OutsideFiles;
   /** Whether an installed plugin has this command. Asked only for an `app:<name>` no task or script claims. */
   readonly isPluginCommand?: (id: string) => boolean;
+  /** Whether steps of this event get `event.*`. The `pre-` and `post-` hooks of a task don't. */
+  readonly hasData?: (event: string) => boolean;
 }
+
+/** Where a document declares an event step, which is also where `targets.sites` has its expressions. */
+export type EventStepPlace = readonly [section: "events" | "hostEvents", event: string, index: number];
 
 interface EventCommandInput {
   readonly flags?: Readonly<Record<string, unknown>> | undefined;
@@ -78,7 +84,7 @@ interface EventCommandInput {
 }
 
 /** A `task:` or `lando:` step whose templates a run has filled in. */
-type ResolvedEventStep =
+export type ResolvedEventStep =
   | { readonly task: string; readonly lando?: never }
   | (EventCommandInput & { readonly lando: string; readonly task?: never });
 
@@ -245,14 +251,6 @@ const commandSites = (
     : [];
 };
 
-/** The items a written-out `for` repeats a step for. */
-const loopItems = (step: EventStep | ResolvedEventStep): readonly unknown[] | undefined => {
-  if (typeof step === "string" || !("for" in step) || step.for === undefined) return undefined;
-  if ("matrix" in step.for && step.for.matrix !== undefined)
-    return matrixItems(Object.entries(step.for.matrix));
-  return Array.isArray(step.for) ? step.for : undefined;
-};
-
 /** Whether an expression reads only the item and the values that planning stored with it. */
 const readsOnlyItem = ({ template }: InvocationSite): boolean => {
   const { paths, analyzable } = expressionScopeMemberPaths(template, "services");
@@ -265,20 +263,35 @@ const readsOnlyItem = ({ template }: InvocationSite): boolean => {
 
 /**
  * What a field written as an expression says, one text for each item of the step's own loop, computed as
- * the run will. Undefined when only the run can tell, such as for an item that is an expression itself.
+ * the run will. A step without event data has nothing left to wait for, so its `event.*` is missing here as
+ * it is there. Undefined when only the run can tell.
  */
 export const valuesOfItems = (
   step: EventStep | ResolvedEventStep,
-  site: InvocationSite | undefined,
+  field: "task" | "lando" | "service",
+  sites: InvocationProgram,
+  hasData: boolean,
 ): readonly string[] | undefined => {
-  if (site === undefined || !readsOnlyItem(site)) return undefined;
-  if (typeof step !== "string" && "for" in step && isTemplated(JSON.stringify(step.for ?? null)))
-    return undefined;
-  const names = loopItems(step)?.map((item, key) =>
-    Result.try(() => evaluateInvocationSite(site, { item, key })).pipe(Result.getOrUndefined),
-  );
-  return names?.every((name) => typeof name === "string" && !isTemplated(name)) === true
-    ? [...new Set(names.map(String))]
+  const site = sites.find(({ path }) => path[0] === field);
+  if (site === undefined || typeof step === "string" || (hasData && !readsOnlyItem(site))) return undefined;
+  const values = Result.try(() => {
+    const loop: unknown = sites
+      .filter(({ path }) => path[0] === "for" && !hasData)
+      .reduce<unknown>(
+        (value, part) => replaceSiteValue(value, part.path.slice(1), evaluateInvocationSite(part, {})),
+        "for" in step ? step.for : undefined,
+      );
+    if (loop === undefined) return [evaluateInvocationSite(site, {})];
+    if (isTemplated(JSON.stringify(loop))) return [];
+    const matrix =
+      isPlainRecord(loop) && isPlainRecord(loop.matrix) ? Object.entries(loop.matrix) : undefined;
+    const items = matrix?.every((axis): axis is [string, unknown[]] => Array.isArray(axis[1]))
+      ? matrixItems(matrix)
+      : loop;
+    return Array.isArray(items) ? items.map((item, key) => evaluateInvocationSite(site, { item, key })) : [];
+  }).pipe(Result.getOrElse(() => []));
+  return values.length > 0 && values.every((name) => typeof name === "string" && !isTemplated(name))
+    ? [...new Set(values.map(String))]
     : undefined;
 };
 
@@ -290,19 +303,21 @@ export const valuesOfItems = (
  * `task:` runs only the task's own steps. `lando: app:<task>` also fires `pre-<task>` and
  * `post-<task>`, including for a task a service type adds, which `targets` may not hold.
  *
- * `sites` are the step's own compiled expressions, relative to it.
+ * `at` is where the step is declared, for a name written as an expression. A step whose templates a run has
+ * filled in needs none.
  */
 export const eventStepHostSites = (
   step: EventStep | ResolvedEventStep,
   targets: EventHostTargets,
-  sites: InvocationProgram = [],
+  at?: EventStepPlace,
   visited: ReadonlySet<string> = new Set(),
 ): readonly EventHostSite[] => {
   const named = (field: "task" | "lando", resolve: (name: string) => ResolvedEventStep) => {
-    const site = sites.find(({ path }) => path[0] === field);
+    const own = at === undefined ? [] : sitesUnder(targets.sites ?? [], at);
+    const hasData = at !== undefined && targets.hasData?.(at[1]) !== false;
     return (
-      valuesOfItems(step, site)?.flatMap((name) =>
-        eventStepHostSites(resolve(name), targets, [], visited),
+      valuesOfItems(step, field, own, hasData)?.flatMap((name) =>
+        eventStepHostSites(resolve(name), targets, undefined, visited),
       ) ?? [{ kind: "step", reach: "unresolved" } as const]
     );
   };
@@ -334,8 +349,9 @@ export const eventStepHostSites = (
     const hooks = (event: string) =>
       (Object.hasOwn(targets.events, event) ? (targets.events[event] ?? []) : []).flatMap(
         ({ index, step: hook }): readonly EventHostSite[] => {
-          const own = sitesUnder(targets.sites ?? [], ["events", event, index]);
-          const reached = isInactiveEventStep(hook) ? [] : eventStepHostSites(hook, targets, own, seen);
+          const reached = isInactiveEventStep(hook)
+            ? []
+            : eventStepHostSites(hook, targets, ["events", event, index], seen);
           const reach = strongest(reached);
           return reach === undefined
             ? []
@@ -355,8 +371,8 @@ export const eventStepHostSites = (
 export const eventStepHostReach = (
   step: EventStep,
   targets: EventHostTargets,
-  sites?: InvocationProgram,
-): HostReach => strongest(eventStepHostSites(step, targets, sites));
+  at?: EventStepPlace,
+): HostReach => strongest(eventStepHostSites(step, targets, at));
 
 /**
  * The host code an event step has: its own command, a task with any part on the host, or a script or
@@ -365,10 +381,10 @@ export const eventStepHostReach = (
  */
 export const eventStepHostCode = (
   step: EventStep | ResolvedEventStep,
-  { tasks, isScript }: Pick<EventHostTargets, "tasks" | "isScript">,
-  sites?: InvocationProgram,
+  { tasks, isScript, sites }: Pick<EventHostTargets, "tasks" | "isScript" | "sites">,
+  at?: EventStepPlace,
 ): readonly EventHostSite[] =>
-  eventStepHostSites(step, { tasks, isScript, events: {}, outsideFiles: new Map() }, sites).filter(
+  eventStepHostSites(step, { tasks, isScript, sites, events: {}, outsideFiles: new Map() }, at).filter(
     ({ kind }) => kind !== "file",
   );
 
@@ -399,6 +415,7 @@ export const projectHostCode = (
   known: {
     readonly isPluginCommand?: EventHostTargets["isPluginCommand"] | undefined;
     readonly sites?: InvocationProgram | undefined;
+    readonly hasData?: EventHostTargets["hasData"] | undefined;
   } = {},
 ) => {
   const defaults = decodeDefaults(document.toolingDefaults ?? {}, strict);
@@ -429,6 +446,7 @@ export const projectHostCode = (
     isScript: (id) => scriptIds.has(id),
     outsideFiles,
     sites: known.sites,
+    ...(known.hasData === undefined ? {} : { hasData: known.hasData }),
     ...(known.isPluginCommand === undefined ? {} : { isPluginCommand: known.isPluginCommand }),
   };
   return { defaultsValid: Result.isSuccess(defaults), tooling, events, targets };

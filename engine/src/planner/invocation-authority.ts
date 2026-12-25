@@ -46,11 +46,6 @@ export const shownSitesForPlan = (plan: AppPlanBase): InvocationProgram => {
   const authority = invocationAuthorityForPlan(plan);
   return [...(authority?.environmentSites ?? []), ...(authority?.sites ?? [])];
 };
-/** The sites of one project event step, relative to it, for its approval. */
-export const eventStepSites = (plan: AppPlanBase, event: string, index: number) => ({
-  sites: sitesUnder(invocationAuthorityForPlan(plan)?.sites ?? [], ["events", event, index]),
-  shownSites: sitesUnder(shownSitesForPlan(plan), ["events", event, index]),
-});
 export const attachInvocationAuthority = <Plan extends AppPlanBase>(
   plan: Plan,
   authority: typeof Authority.Type,

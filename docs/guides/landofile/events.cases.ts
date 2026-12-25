@@ -275,7 +275,9 @@ ${events.replace("  post-stop:\n", `${copySettings}  post-stop:\n`)}`,
           expect(error._tag, name).toBe("HostApprovalRequiredError");
           expect(error.items[0], name).toMatchObject({
             kind: "event-command",
-            path: ["events", "post-start", 0],
+            path: name.endsWith("active variant")
+              ? ["variants", 0, "config", "events", "post-start", 0]
+              : ["events", "post-start", 0],
           });
           expect(yield* marker(context), name).toBe("");
 
@@ -393,6 +395,60 @@ ${events.replace("  post-stop:\n", `${copySettings}  post-stop:\n`)}`,
         yield* context.runCli("lando app:trust --format=json", { cwd });
         expect(yield* startProject(context)).toEqual(refused);
         expect(yield* startProject(context, " --trust-project")).toEqual(refused);
+      }),
+  },
+  {
+    id: "one-question-before-anything-runs",
+    reason: "A start or stop must list all that needs approval at once, and before it changes anything.",
+    tags: ["events", "approval"],
+    layer: "scenario",
+    timeout: 120000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const cwd = join(context.testDir, "project");
+        const host = (text: string) => `    - cmd: echo ${text} >> ../marker.txt\n      service: ":host"\n`;
+        const app = (start: readonly string[], stop: string) =>
+          `name: one-question\nservices:\n  web:\n    type: compose\n    image: alpine\n    volumes:\n      - ../shared:/shared\nevents:\n  pre-start:\n${start.map(host).join("")}  pre-stop:\n${host(stop)}`;
+        const run = (command: string) =>
+          Effect.map(context.runCli(`lando ${command} --format=json`, { cwd }), ({ exitCode, stdout }) => {
+            const { error } = command.startsWith("start") ? startResult(stdout) : JSON.parse(stdout);
+            return { exitCode, items: error?.items?.map(({ path }: { path: string[] }) => path.join(".")) };
+          });
+        const ran = Effect.gen(function* () {
+          const lines = yield* marker(context);
+          yield* write(context, "marker.txt", "");
+          return lines.split("\n").filter((line) => line !== "");
+        });
+        const done = { exitCode: 0, items: undefined };
+        yield* write(context, "shared/note.txt", "");
+        yield* context.runCli("lando app:trust --revoke --format=json", { cwd });
+
+        yield* write(context, "project/.lando.yml", app(["one", "two"], "stop"));
+        expect(yield* run("start")).toEqual({
+          exitCode: 1,
+          items: ["services.web.volumes.0", "events.pre-start.0", "events.pre-start.1", "events.pre-stop.0"],
+        });
+        expect(yield* ran).toEqual([]);
+        expect(yield* run("start --trust-project")).toEqual(done);
+        expect(yield* ran).toEqual(["one", "two"]);
+
+        yield* write(context, "project/.lando.yml", `# A comment.\n${app(["two", "one"], "stop")}`);
+        expect(yield* run("start")).toEqual(done);
+        expect(yield* ran).toEqual(["two", "one"]);
+
+        yield* write(context, "project/.lando.yml", app(["one", "two"], "changed"));
+        expect(yield* run("stop")).toEqual({ exitCode: 1, items: ["events.pre-stop.0"] });
+        expect(yield* ran).toEqual([]);
+        expect(yield* run("stop --trust-project")).toEqual(done);
+        expect(yield* ran).toEqual(["changed"]);
+
+        // An answer adds to what was approved before. app:trust keeps only what the project needs now.
+        yield* write(context, "project/.lando.yml", app(["one", "two"], "stop"));
+        expect(yield* run("start")).toEqual(done);
+        yield* write(context, "project/.lando.yml", app(["one", "two"], "changed"));
+        yield* context.runCli("lando app:trust --format=json", { cwd });
+        yield* write(context, "project/.lando.yml", app(["one", "two"], "stop"));
+        expect(yield* run("start")).toEqual({ exitCode: 1, items: ["events.pre-stop.0"] });
       }),
   },
   {

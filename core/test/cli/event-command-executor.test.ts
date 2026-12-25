@@ -8,7 +8,7 @@ import { withProjectEvents } from "@lando/engine/planner/effective-events";
 import { attachEffectiveTooling } from "@lando/engine/planner/effective-tooling";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
 import { PluginManifestResolution, resolvePluginManifests } from "@lando/engine/plugins/manifest-resolution";
-import { requireProjectEvent } from "@lando/engine/project-approval/events";
+import { ProjectApprovals } from "@lando/engine/project-approval/authorize";
 import { EventCommandExecutor } from "@lando/engine/services/event-command-executor";
 import * as BunProcessRunner from "@lando/engine/services/process-runner";
 import { makeShellRunnerService } from "@lando/engine/services/shell-runner";
@@ -296,13 +296,14 @@ describe("EventCommandExecutorLayer.layer", () => {
   test("retains the executor when a canonical command enters another command-backed lifecycle event", async () => {
     // Given
     const harness = makeHarness();
-    const plan = withProjectEvents(eventPlan(), {
-      "pre-stop": [{ lando: "meta:test:second" }],
-    });
+    const plan = withProjectEvents(
+      { ...eventPlan(), root: AbsolutePath.make(tmpdir()) },
+      { "pre-stop": [{ lando: "meta:test:second" }] },
+    );
     let secondRan = false;
     const first = {
       ...testSpec(() =>
-        runAppEvent(plan, "pre-stop").pipe(Effect.provideService(requireProjectEvent, () => Effect.void)),
+        runAppEvent(plan, "pre-stop").pipe(Effect.provideService(ProjectApprovals, () => Effect.void)),
       ),
       id: "meta:test:first",
     } satisfies LandoCommandSpec;
@@ -622,14 +623,17 @@ describe("EventCommandExecutorLayer.layer", () => {
         entryFor({ ...testSpec(() => Effect.void), id: "meta:test:quiet" }),
         entryFor(testSpec(() => Effect.die(crash))),
       ]);
-      const plan = withProjectEvents(eventPlan(), {
-        "post-start": [{ lando: "meta:test:quiet" }, { lando: "meta:test:event-command", ...step }],
-      });
+      const plan = withProjectEvents(
+        { ...eventPlan(), root: AbsolutePath.make(tmpdir()) },
+        {
+          "post-start": [{ lando: "meta:test:quiet" }, { lando: "meta:test:event-command", ...step }],
+        },
+      );
       return {
         harness,
         start: runPostAppEvent(plan, "post-start").pipe(
           Effect.provideService(EventCommandExecutor, executor),
-          Effect.provideService(requireProjectEvent, () => Effect.void),
+          Effect.provideService(ProjectApprovals, () => Effect.void),
           Effect.provide(harness.context),
         ),
       };
@@ -2224,7 +2228,7 @@ const importThroughEvent = async (swap: boolean) => {
     const context = makeHarness().context;
     const exit = await Effect.runPromiseExit(
       runAppEvent(plan, "post-start").pipe(
-        Effect.provideService(requireProjectEvent, () =>
+        Effect.provideService(ProjectApprovals, () =>
           Effect.promise(async () => {
             if (!swap) return;
             await unlink(link);
