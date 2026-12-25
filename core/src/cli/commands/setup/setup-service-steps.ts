@@ -125,7 +125,7 @@ export const runShellServiceSetupStep = Effect.fn("SetupCommand.runShellServiceS
       }),
     );
     if (Result.isFailure(setup)) {
-      const { redact } = yield* resolveSecretsRedactor({ sourceEnv: (yield* CliInvocation).env });
+      const { redact } = yield* resolveSecretsRedactor({ hostEnv: (yield* CliInvocation).env });
       const evidence = redact(setup.failure.message);
       const setupCommand =
         selectedProviderId in SYSTEM_RUNTIME_PROVIDERS

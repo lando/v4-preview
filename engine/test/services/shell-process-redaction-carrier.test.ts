@@ -100,7 +100,7 @@ describe("shell/process redaction carriers", () => {
 
   test("host-inherited env coincident with committed bytes stays substring", async () => {
     // Given — secret only on the host, not as an explicit caller override
-    const secret = "wordpress";
+    const secret = "wordpress7";
     const key = "LANDO_TEST_HOST_CARRIER_PASSWORD";
     const previous = process.env[key];
     process.env[key] = secret;
@@ -113,6 +113,31 @@ describe("shell/process redaction carriers", () => {
       expect(stdout).toBe("[redacted]-seo");
     } finally {
       if (previous === undefined) process.env[key] = undefined;
+      else process.env[key] = previous;
+    }
+  });
+
+  test.each([
+    { source: "host", expected: "root-dir" },
+    { source: "caller", expected: "[redacted]-dir" },
+  ])("a weak password from the $source environment leaves $expected", async ({ source, expected }) => {
+    // Given
+    const key = "LANDO_TEST_WEAK_PASSWORD";
+    const previous = process.env[key];
+    if (source === "host") process.env[key] = "root";
+    try {
+      // When
+      const stdout = await Effect.runPromise(
+        shellFailStdout(
+          { substring: [], wholeToken: new Set() },
+          "printf 'root-dir'",
+          source === "caller" ? { [key]: "root" } : undefined,
+        ),
+      );
+      // Then
+      expect(stdout).toBe(expected);
+    } finally {
+      if (previous === undefined) delete process.env[key];
       else process.env[key] = previous;
     }
   });

@@ -21,6 +21,7 @@ import type { OpenSecretConstruct } from "./secret-constructs.ts";
 import {
   SENTINEL,
   countBackslashes,
+  introducerBefore,
   isAssignmentStop,
   isBlank,
   isEncodedInnerQuote,
@@ -46,6 +47,8 @@ export interface QuotedContinuation {
   readonly escapeRun: number;
   /** The suffix rule to skip after the closer (`none` for the colon forms). */
   readonly suffix: ContinuationSuffix;
+  /** True when a YAML key at the start of its line introduced the value. */
+  readonly startsLine: boolean;
   /** Trailing backslashes carried across a contiguous fragment boundary. */
   readonly backslashes: number;
 }
@@ -90,7 +93,14 @@ export const startSecretContinuation = (
   let backslashes = 0;
   if (boundary === "fragment")
     while (text.charCodeAt(text.length - 1 - backslashes) === BACKSLASH) backslashes += 1;
-  return { kind: "quoted", quote: construct.quote, escapeRun, suffix, backslashes };
+  return {
+    kind: "quoted",
+    quote: construct.quote,
+    escapeRun,
+    suffix,
+    startsLine: construct.startsLine === true,
+    backslashes,
+  };
 };
 
 /**
@@ -122,6 +132,10 @@ const isSpaceOnly = (content: string): boolean => {
     if (!isSpaceCode(content.charCodeAt(index))) return false;
   return true;
 };
+
+/** True when text follows the quote at `quoteAt` directly, as it does an opener; a closer mostly ends its word. */
+const opensValue = (content: string, quoteAt: number): boolean =>
+  quoteAt + 1 < content.length && !isAssignmentStop(content.charCodeAt(quoteAt + 1));
 
 /** Read the token a released `Bearer` introducer introduced on this line or fragment. */
 const continueBearer = (
@@ -195,8 +209,14 @@ export const continueSecretValue = (
     if (code === QUOTE_DOUBLE && quote === code && isEncodedInnerQuote(state.escapeRun, backslashes)) {
       if (innerQuote === -1) innerQuote = index;
     } else if (code === quote && (quote !== QUOTE_DOUBLE || state.escapeRun > 0 || backslashes % 2 === 0)) {
+      // A value whose closer never came runs on to the opener of the next one, so read that one as well.
+      const next = opensValue(content, index) ? introducerBefore(content, index) : undefined;
+      if (next !== undefined)
+        return { state: { ...state, backslashes: 0 }, closedAt: next, replacement: "", prose: false };
       closer =
-        quote === QUOTE_SINGLE && state.escapeRun === 0 ? singleQuotedEnd(content, index, isStop) : index + 1;
+        quote === QUOTE_SINGLE && state.escapeRun === 0
+          ? (singleQuotedEnd(content, index, isStop, state.startsLine) ?? -1)
+          : index + 1;
       if (innerQuote !== -1 && isStop && runsIntoSecret(content, closer, isStop)) closer = innerQuote + 1;
       break;
     }

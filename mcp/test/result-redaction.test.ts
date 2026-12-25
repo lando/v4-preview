@@ -60,8 +60,8 @@ test.each([true, false])("masks overlap without retaining tokens (ok=%j)", async
   // Given: neither token alone covers the entire overlapping value.
   const service = makeRedactionService();
   await Effect.runPromise(service.registerValues(["abcdef"]));
-  const sourceEnv = { API_SECRET: "environment-canary" };
-  const redactor = await Effect.runPromise(service.forProfile("secrets", { sourceEnv }));
+  const hostEnv = { API_SECRET: "environment-canary" };
+  const redactor = await Effect.runPromise(service.forProfile("secrets", { hostEnv }));
   const entry = {
     kind: "command" as const,
     spec: {
@@ -83,7 +83,7 @@ test.each([true, false])("masks overlap without retaining tokens (ok=%j)", async
         effective: new Set([entry.spec.id]),
         allowlistSource: "defaults",
         redactor,
-        resultRedactor: (tokens) => service.forProfile("secrets", { sourceEnv, authoritativeTokens: tokens }),
+        resultRedactor: (tokens) => service.forProfile("secrets", { hostEnv, authoritativeTokens: tokens }),
         execute: () =>
           Effect.succeed(
             resolveCommandCompletion(entry.spec.id, { value: "abcdefghi environment-canary" }, () => ({

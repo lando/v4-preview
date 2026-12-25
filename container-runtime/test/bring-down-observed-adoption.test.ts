@@ -61,7 +61,7 @@ const stopLegacy = async (receipted: boolean) => {
     capabilities: { volumeSnapshot: "native" as const },
     redactor: {
       redactString: (value: string) => value,
-      redactPrefix: (value: string) => value,
+      redactPrefix: (value: string) => ({ text: value, open: undefined }),
       redactValue: (value: unknown) => value,
     },
     userDataRoot: dataRoot,

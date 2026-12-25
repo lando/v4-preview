@@ -90,7 +90,7 @@ test("a host secret behind an innocuous build argument is masked where BuildKit 
                 request,
                 stream: () => Stream.make(encoder.encode(steps.map(stepFrame).join(""))),
               },
-              sourceEnv: process.env,
+              hostEnv: process.env,
             },
           );
           yield* output.end;
