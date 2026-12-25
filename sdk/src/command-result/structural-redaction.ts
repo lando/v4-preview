@@ -35,6 +35,8 @@ import {
 } from "@lando/sdk/secrets";
 import { SchemaAST as AST, type Schema } from "effect";
 import { SchemaNotCredentialAnnotationId } from "../schema/environment-value.ts";
+import { SchemaExpressionSlotAnnotationId } from "../schema/landofile-authoring-expression.ts";
+import { isMergeDirectiveMemberAst } from "../schema/landofile-directive.ts";
 import {
   type ObjectDiscriminatorIndex,
   type StructuralRedactionSide,
@@ -74,6 +76,10 @@ interface ChildEntry {
 const isNotCredentialAst = (ast: AST.AST): boolean =>
   ast.annotations?.[SchemaNotCredentialAnnotationId] === true ||
   ast.context?.annotations?.[SchemaNotCredentialAnnotationId] === true;
+
+/** An expression stands in for the value beside it, so on its own it says nothing about the position. */
+const isExpressionSlotAst = (ast: AST.AST): boolean =>
+  ast.annotations?.[SchemaExpressionSlotAnnotationId] === true;
 
 const compiled = new WeakMap<AST.AST, Map<StructuralRedactionSide, StructuralRedactionNode>>();
 
@@ -232,6 +238,9 @@ const makeNode = (raw: readonly AST.AST[], side: StructuralRedactionSide): Struc
       // event without every field), so keep the discriminator-selected set
       // rather than dropping every candidate and losing the literals it proves.
       if (describers.length > 0 && describers.length < selected.length) live = describers;
+      // Encoding escapes a mapping that only looks like a directive, so the record beside it is ruled out.
+      const directives = live.filter(isMergeDirectiveMemberAst);
+      if (directives.length > 0 && describers.length > 0) live = directives;
     }
     if (byObject === undefined) byObject = new WeakMap();
     byObject.set(value, live);
@@ -255,6 +264,9 @@ const makeNode = (raw: readonly AST.AST[], side: StructuralRedactionSide): Struc
   const numberIsExempt = (value: number): boolean => {
     let proven = false;
     for (const candidate of candidates()) {
+      if (isExpressionSlotAst(candidate)) continue;
+      // Where free text is accepted too, the number is that text written without quotes.
+      if (acceptsKind(candidate, "string") && finiteStringSet(candidate) === undefined) return false;
       if (AST.isNumber(candidate)) {
         proven = true;
         continue;
@@ -275,7 +287,8 @@ const makeNode = (raw: readonly AST.AST[], side: StructuralRedactionSide): Struc
    * Every live candidate that accepts this value's JSON kind must be annotated
    * as holding no credential bytes. Objects narrow by discriminator first, so a
    * descriptor in a union proves only the value it selects; a position no
-   * candidate accepts proves nothing.
+   * candidate accepts proves nothing, and neither does an object with a key the
+   * schema does not know. A merge directive is as harmless as what it carries.
    */
   const holdsNoCredential = (value: unknown): boolean => {
     let live: readonly AST.AST[];
@@ -287,10 +300,20 @@ const makeNode = (raw: readonly AST.AST[], side: StructuralRedactionSide): Struc
         return false;
       }
       live = array ? arrays() : forObject(value);
+      if (!array) {
+        if (live.length > 0 && live.every(isMergeDirectiveMemberAst))
+          return Object.entries(value).every(
+            ([key, entry]) =>
+              key === "_tag" || childEntry(key, value).child?.holdsNoCredential(entry) === true,
+          );
+        if (Object.keys(value).some((key) => childEntry(key, value).child === undefined)) return false;
+      }
     } else {
       const kind = jsonKind(value);
       if (kind === undefined) return false;
-      live = candidates().filter((candidate) => acceptsKind(candidate, kind));
+      live = candidates().filter(
+        (candidate) => acceptsKind(candidate, kind) && !isExpressionSlotAst(candidate),
+      );
     }
     return live.length > 0 && live.every(isNotCredentialAst);
   };

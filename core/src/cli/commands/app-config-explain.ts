@@ -8,11 +8,12 @@ import {
   registerLandofileRedaction,
 } from "@lando/engine/services/app-plan-redaction";
 import { parseLandofile } from "@lando/landofile/parser";
+import { structuralRedaction } from "@lando/sdk/command-result";
 import { type LandofileNotFoundError, LandofileParseError } from "@lando/sdk/errors";
 import { encodeLandofileSourceValue } from "@lando/sdk/landofile";
 import { isBareRecipeReference, validateLandofileRecipeProvenance } from "@lando/sdk/recipes";
 import type { LandofileRecipeProvenance, RecipeOptionValue, RecipeSnapshot } from "@lando/sdk/schema";
-import { sameRecipeVersion } from "@lando/sdk/schema";
+import { LandofileSourceTree, sameRecipeVersion } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
 import { lookupRecipeSnapshot } from "../../recipes/builtin/snapshots.ts";
 import { CliInvocation } from "../../runtime/invocation-context";
@@ -183,7 +184,13 @@ const compareAgainstSnapshot = (
     const shown =
       path === undefined
         ? undefined
-        : Result.getOrUndefined(selectConfigValue(document, path, filePath, { read: readMasked }));
+        : Result.getOrUndefined(
+            selectConfigValue(document, path, filePath, {
+              read: readMasked,
+              policy: structuralRedaction(LandofileSourceTree),
+              native: true,
+            }),
+          );
     for (const option of site.options) {
       const entries = takenOver.get(option) ?? [];
       entries.push({

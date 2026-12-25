@@ -1,4 +1,3 @@
-import type { StructuralRedactionNode } from "@lando/sdk/command-result";
 import type { LandofileWriteValidationError } from "@lando/sdk/errors";
 import {
   type ValidationIssue,
@@ -17,7 +16,13 @@ import {
 import { getAtPath } from "./dot-path.ts";
 import { prepareConfigEdit, replacementSuggestion } from "./prepare-edit";
 import { selectedEntryRefusal } from "./selected-entry.ts";
-import { type ConfigReader, parseConfigPath, resolveSetPath, resolveWriteTarget } from "./selector.ts";
+import {
+  type ConfigMasking,
+  type ConfigReader,
+  parseConfigPath,
+  resolveSetPath,
+  resolveWriteTarget,
+} from "./selector.ts";
 import type { UnsupportedEdit } from "./unsupported-edit.ts";
 import { type variantTarget, variantUnsetPath } from "./variant-target.ts";
 import { type ValueType, writeValidationErrorFromIssues } from "./write-core";
@@ -57,7 +62,7 @@ export const runSetVerb = Effect.fnUntraced(function* <
     readonly type?: ValueType | undefined;
     readonly dryRun: boolean;
     readonly read?: ConfigReader | undefined;
-    readonly policy?: StructuralRedactionNode;
+    readonly masking?: ConfigMasking;
   },
 ) {
   const parsedPath = parseConfigPath(input.key, input.file, "set");
@@ -128,7 +133,7 @@ export const runSetVerb = Effect.fnUntraced(function* <
         });
         return Result.succeed({
           key,
-          value: (input.read ?? getAtPath)(candidate.next, path, input.policy),
+          value: (input.read ?? getAtPath)(candidate.next, path, input.masking),
           changed,
           affectedPaths: paths.map(formatValidationIssuePath),
           dryRun: input.dryRun,

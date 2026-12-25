@@ -193,15 +193,19 @@ export const resolveSetPath = (
   });
 
 /**
- * How a command reads the value at a path a selector resolved to; the default is {@link getAtPath}. The CLI and
- * MCP read it from a masked copy of the document instead. `policy` is the redaction policy of the document's
- * schema, absent for authored data.
+ * How a document's schema masks it. `native` marks authored data that holds merge directives in memory, where the
+ * policy describes their encoded form.
  */
-export type ConfigReader = (
-  document: unknown,
-  path: ValidationIssuePath,
-  policy?: StructuralRedactionNode,
-) => unknown;
+export interface ConfigMasking {
+  readonly policy?: StructuralRedactionNode | undefined;
+  readonly native?: boolean | undefined;
+}
+
+/**
+ * How a command reads the value at a path a selector resolved to; the default is {@link getAtPath}. The CLI and
+ * MCP read it from a masked copy of the document instead.
+ */
+export type ConfigReader = (document: unknown, path: ValidationIssuePath, masking?: ConfigMasking) => unknown;
 
 /**
  * The value a read selects, or `undefined` when nothing is there. An unmatched `[field=value]` reads as
@@ -211,15 +215,12 @@ export const selectConfigValue = (
   tree: unknown,
   key: string,
   file: string,
-  {
-    read = getAtPath,
-    policy,
-  }: { readonly read?: ConfigReader | undefined; readonly policy?: StructuralRedactionNode | undefined } = {},
+  { read = getAtPath, ...masking }: ConfigMasking & { readonly read?: ConfigReader | undefined } = {},
 ): Result.Result<unknown, LandofileWriteValidationError> => {
   const resolution = resolveSelector(tree, key);
   switch (resolution._tag) {
     case "Resolved":
-      return Result.succeed(read(tree, resolution.path, policy));
+      return Result.succeed(read(tree, resolution.path, masking));
     case "Ambiguous":
       return Result.fail(ambiguousSelectorError(key, file, resolution));
     case "Malformed":

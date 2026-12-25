@@ -8,7 +8,7 @@ import { findAppRoot } from "@lando/landofile/discovery";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import { isPlainRecord } from "@lando/sdk/landofile";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
-import { LandofileShape, LandofileSourceValue } from "@lando/sdk/schema";
+import { LandofileShape, LandofileSourceProjection, LandofileSourceTree } from "@lando/sdk/schema";
 import {
   type UiBlock,
   type UiKvItem,
@@ -165,7 +165,11 @@ const presentAppConfigView = (
       if (layer.document === undefined) {
         blocks.push(uiText("(not set in this layer)", { dim: true }));
       } else {
-        const yaml = formatConfigValueYaml(layer.document, LandofileSourceValue, redact);
+        const yaml = formatConfigValueYaml(
+          layer.document,
+          path === undefined ? LandofileSourceTree : LandofileSourceProjection.fields.document,
+          redact,
+        );
         lines += yaml.split("\n", 24).length;
         blocks.push(uiCode(yaml, { language: "yaml" }));
       }
@@ -219,7 +223,7 @@ const presentAppConfigView = (
     const yaml =
       result.source === "resolved"
         ? formatResolvedLandofileYaml(result.landofile, redact)
-        : formatConfigValueYaml(result.landofile, LandofileSourceValue, redact);
+        : formatConfigValueYaml(result.landofile, LandofileSourceTree, redact);
     if (yaml.length > 0) {
       lines = yaml.split("\n", 24).length;
       sections.push(uiSection("Landofile", [uiCode(yaml, { language: "yaml" })]));

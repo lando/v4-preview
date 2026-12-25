@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { configEditRecoveryDir } from "@lando/paths";
+import { structuralRedaction } from "@lando/sdk/command-result";
 import {
   type AppLockTimeoutError,
   ConfigError,
@@ -7,7 +8,12 @@ import {
   type StateStoreError,
 } from "@lando/sdk/errors";
 import { encodeLandofileSourceValue } from "@lando/sdk/landofile";
-import { LandofileSourceValue, type ValidationIssue, validationIssue } from "@lando/sdk/schema";
+import {
+  LandofileSourceTree,
+  LandofileSourceValue,
+  type ValidationIssue,
+  validationIssue,
+} from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Result, Schema } from "effect";
@@ -142,6 +148,7 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
         type,
         dryRun,
         read: options.read,
+        masking: { policy: structuralRedaction(LandofileSourceTree), native: true },
       });
     }),
   );

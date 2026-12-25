@@ -85,11 +85,10 @@ export const normalizeCandidates = (
       pending.push(side === "encoded" ? AST.toEncoded(ast) : AST.toType(ast));
       continue;
     }
-    // A custom declaration hides its input shape; read the one it publishes.
-    const declaredInput = AST.isDeclaration(ast)
-      ? (ast.annotations?.[SchemaDeclarationInputAnnotationId] ??
-        ast.context?.annotations?.[SchemaDeclarationInputAnnotationId])
-      : undefined;
+    // A custom declaration or an opaque value hides its input shape; read the one it publishes.
+    const declaredInput =
+      ast.annotations?.[SchemaDeclarationInputAnnotationId] ??
+      ast.context?.annotations?.[SchemaDeclarationInputAnnotationId];
     if (AST.isAST(declaredInput)) {
       pending.push(declaredInput);
       continue;

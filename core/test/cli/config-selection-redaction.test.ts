@@ -19,7 +19,7 @@ import {
 } from "../../src/cli/command-specs/app-config.ts";
 import { metaConfigSpec } from "../../src/cli/command-specs/meta-basic.ts";
 import { metaGlobalConfigSetSpec, metaGlobalConfigSpec } from "../../src/cli/command-specs/meta-global.ts";
-import { appConfig } from "../../src/cli/commands/app-config.ts";
+import { appConfig, renderAppConfigResult } from "../../src/cli/commands/app-config.ts";
 import { renderBuiltInHumanResult } from "../../src/cli/human-result-render.ts";
 import { type RenderContext, renderUiResult } from "../../src/cli/renderer-boundary.ts";
 import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
@@ -511,4 +511,63 @@ test("the library result keeps the selected value, which a host uses as data", a
     );
     expect(result).toMatchObject({ value: 80_000_001 });
   });
+});
+
+test.each(["raw", "merged", "resolved"] as const)(
+  "the %s view and what it selects show definitions whose names look secret",
+  async (source) => {
+    await withRoot(async (root) => {
+      const service = { image: "node:22", command: "npm start" };
+      const task = { service: "web", description: "Reset it", cmd: "drush upwd admin" };
+      await writeDocument(root, {
+        services: {
+          web: { type: "node:22", secrets: ["db_password"] },
+          "auth-token": { ...service, environment: { DB_PASSWORD: "literalsecret77" } },
+        },
+        secrets: { db_password: { file: "./db.txt" } },
+        tooling: { "reset-password": { ...task, env: { API_TOKEN: "literalsecret78" } } },
+      });
+      const redaction = makeRedactionService();
+      const select = async (key: string) => {
+        const input = { args: { subcommand: "get", key }, flags: { source } };
+        const { value } = await envelope(root, redaction, appConfigSpec, input);
+        return source === "raw" ? layerDocument(value) : value;
+      };
+      const view = { flags: { source } };
+      const shown = await envelope(root, redaction, appConfigSpec, view);
+      const whole = source === "raw" ? layerDocument(shown.layers) : shown.landofile;
+      expect(whole).toMatchObject({
+        services: {
+          web: { secrets: [source === "resolved" ? { source: "db_password" } : "db_password"] },
+          "auth-token": { ...service, environment: { DB_PASSWORD: "[redacted]" } },
+        },
+        secrets: { db_password: { file: "./db.txt" } },
+        tooling: { "reset-password": { ...task, env: { API_TOKEN: "[redacted]" } } },
+      });
+      for (const path of [
+        ["services"],
+        ["services", "auth-token"],
+        ["tooling"],
+        ["services", "web", "secrets"],
+      ])
+        expect(await select(formatValidationIssuePath(path))).toEqual(at(whole, path));
+      expect(await select("tooling.reset-password.cmd")).toBe("drush upwd admin");
+      const panel = (await texts(root, redaction, appConfigSpec, view))[0];
+      for (const text of ["npm start", "drush upwd admin", "db_password\n"]) expect(panel).toContain(text);
+      expect(panel).not.toContain("literalsecret");
+    });
+  },
+);
+
+test("a host that renders a library result masks secret names inside the selected value", () => {
+  const services = { web: { environment: { DB_PASSWORD: 80_000_001, TEAM: "web" } } };
+  const layer = { layer: "canonical", file: "/app/.lando.yml", form: "yaml", document: services } as const;
+  for (const text of [
+    renderAppConfigResult({ source: "merged", subcommand: "get", key: "services", value: services }),
+    renderAppConfigResult({ source: "raw", subcommand: "get", key: "services", value: [layer] }),
+    renderAppConfigResult({ source: "raw", path: "services", layers: [layer] }),
+  ]) {
+    expect(text).toContain("web");
+    expect(text).not.toContain("80000001");
+  }
 });

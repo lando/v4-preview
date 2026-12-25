@@ -13,7 +13,7 @@ import {
   NotImplementedError,
   StateStoreError,
 } from "@lando/sdk/errors";
-import { ConfigAffectedPaths, GlobalConfigView, validationIssue } from "@lando/sdk/schema";
+import { ConfigAffectedPaths, GlobalConfigView, maskedWhenRead, validationIssue } from "@lando/sdk/schema";
 import { withAdvisoryLockUsing } from "@lando/state-store/lock";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Result, Schema } from "effect";
@@ -110,7 +110,7 @@ const ConfigProjectionResultSchema = Schema.Struct({
   ...ConfigReadFields,
   subcommand: Schema.Literals(["get", "view"]),
   key: Schema.String,
-  value: Schema.optionalKey(Schema.Unknown),
+  value: Schema.optionalKey(Schema.Unknown.annotate(maskedWhenRead)),
   config: Schema.optionalKey(Schema.Never),
   raw: Schema.optionalKey(Schema.Never),
   format: ConfigValueResultSchema.fields.format,
@@ -130,6 +130,7 @@ const ConfigReadResultSchema = Schema.Union([
 const ConfigMutationResultSchema = Schema.Struct({
   ...ConfigValueResultSchema.fields,
   subcommand: Schema.Literals(["set", "unset"]),
+  value: Schema.optionalKey(Schema.Unknown.annotate(maskedWhenRead)),
   affectedPaths: ConfigAffectedPaths,
 });
 export const ConfigResultSchema = Schema.Union([
@@ -294,7 +295,7 @@ const metaConfigSet = Effect.fnUntraced(function* (
       type: options.type,
       dryRun,
       read: options.read,
-      policy: structuralRedaction(GlobalConfigView),
+      masking: { policy: structuralRedaction(GlobalConfigView) },
     }),
   );
   return {

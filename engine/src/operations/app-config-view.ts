@@ -12,6 +12,7 @@ import { ConfigError, LandofileWriteValidationError } from "@lando/sdk/errors";
 import { encodeLandofileSourceValue } from "@lando/sdk/landofile";
 import {
   LandofileShape,
+  LandofileSourceTree,
   LandofileSourceValue,
   parseConfigSelector,
   validationIssue,
@@ -101,6 +102,7 @@ export const appConfigView = Effect.fn("AppOperation.configView")(function* (opt
       : options.subcommand === "get"
         ? { subcommand: "get" as const, key: selector }
         : { path: selector };
+  const authoredPolicy = structuralRedaction(LandofileSourceTree);
   switch (source) {
     case "raw":
     case "merged": {
@@ -115,7 +117,13 @@ export const appConfigView = Effect.fn("AppOperation.configView")(function* (opt
             const selected =
               selector === undefined
                 ? tree
-                : yield* Effect.fromResult(selectConfigValue(tree, selector, source.file, { read }));
+                : yield* Effect.fromResult(
+                    selectConfigValue(tree, selector, source.file, {
+                      read,
+                      policy: authoredPolicy,
+                      native: variant,
+                    }),
+                  );
             const document =
               selected === undefined
                 ? undefined
@@ -175,7 +183,7 @@ export const appConfigView = Effect.fn("AppOperation.configView")(function* (opt
           layerFiles: composed.sources.map(({ source }) => basename(source.file)),
         };
       const selected = yield* Effect.fromResult(
-        selectConfigValue(landofile, selector, canonicalFile, { read }),
+        selectConfigValue(landofile, selector, canonicalFile, { read, policy: authoredPolicy }),
       );
       return {
         source,

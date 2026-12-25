@@ -1,11 +1,7 @@
 import { getAtPath } from "@lando/engine/config-write/dot-path";
-import type { ConfigReader } from "@lando/engine/config-write/selector";
+import type { ConfigMasking, ConfigReader } from "@lando/engine/config-write/selector";
 import { collectSecretEnvValues, collectSecretStructuralValues } from "@lando/redaction/service";
-import {
-  type StructuralRedactionNode,
-  redactValueWithPolicy,
-  structuralRedaction,
-} from "@lando/sdk/command-result";
+import { redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
 import { decodeLandofileSourceValue, encodeLandofileSourceValue } from "@lando/sdk/landofile";
 import {
   type ValidationIssuePath,
@@ -62,27 +58,22 @@ export const configRedactionTokens = (result: unknown): readonly string[] => {
   ];
 };
 
-/**
- * Applies the secret-named-field rule to a whole document; the output boundary masks secrets inside text. Without a
- * `policy` the document is authored data, whose native merge directives masking sees in their encoded form.
- */
-const maskDocument = (document: unknown, policy?: StructuralRedactionNode): unknown => {
-  const mask = (value: unknown, node: StructuralRedactionNode) =>
-    redactValueWithPolicy({ redactString: (text) => text }, node, value);
-  return policy === undefined
-    ? decodeLandofileSourceValue(
-        mask(encodeLandofileSourceValue(document), structuralRedaction(Schema.Unknown)),
-      )
-    : mask(document, policy);
+/** Applies the secret-named-field rule to a whole document; the output boundary masks secrets inside text. */
+const maskDocument = (
+  document: unknown,
+  { policy = structuralRedaction(Schema.Unknown), native = false }: ConfigMasking = {},
+): unknown => {
+  const mask = (value: unknown) => redactValueWithPolicy({ redactString: (text) => text }, policy, value);
+  return native ? decodeLandofileSourceValue(mask(encodeLandofileSourceValue(document))) : mask(document);
 };
 
 /**
  * Reads the value at a path from the masked document, so it is what the whole-document view shows there. A value
  * below a field that is masked whole reads as that mask, and a value the original lacks stays missing.
  */
-export const readMasked: ConfigReader = (document, path, policy) => {
+export const readMasked: ConfigReader = (document, path, masking) => {
   if (getAtPath(document, path) === undefined) return undefined;
-  let node = maskDocument(document, policy);
+  let node = maskDocument(document, masking);
   for (const segment of path) {
     if (typeof node !== "object" || node === null) return node;
     node = getAtPath(node, [segment]);
@@ -99,9 +90,9 @@ export const withMaskedSelection = <A extends object, E, R>(
 ): Effect.Effect<A, E, R> =>
   Effect.suspend(() => {
     let selected: { readonly key: string; readonly value: unknown } | undefined;
-    const read: ConfigReader = (document, path, policy) => {
+    const read: ConfigReader = (document, path, masking) => {
       selected = { key: formatValidationIssuePath(path), value: getAtPath(document, path) };
-      return readMasked(document, path, policy);
+      return readMasked(document, path, masking);
     };
     return run(read).pipe(
       Effect.map((result) =>
@@ -117,14 +108,15 @@ export const maskNamedField = <A>(name: string, value: A): A => readMasked({ [na
 
 /**
  * For a host that renders a library result, which holds the selected value but not its document. A secret name
- * anywhere on the path masks the value, so this can hide a reference the CLI would show.
+ * anywhere on the path or inside the value masks what it names, so this can hide a definition the CLI would show.
  */
 export const maskSelectionByName = <A extends object>(result: A): A => {
   const path = "key" in result ? result.key : "path" in result ? result.path : undefined;
-  const name = (typeof path === "string" ? parseConfigSelector(path) : undefined)
-    ?.flatMap((segment) => (segment._tag === "Key" ? [segment.key] : []))
-    .find(isSecretFieldName);
-  if (name === undefined) return result;
+  if (typeof path !== "string") return result;
+  const name =
+    parseConfigSelector(path)
+      ?.flatMap((segment) => (segment._tag === "Key" ? [segment.key] : []))
+      .find(isSecretFieldName) ?? "value";
   const entries = Object.entries(result).map(([field, value]) => {
     if (field !== "value" && field !== "layers") return [field, value];
     if (!("source" in result && result.source === "raw" && Array.isArray(value)))

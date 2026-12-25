@@ -9,7 +9,7 @@ import type { GlobalMutationServices } from "@lando/engine/global-app/placement"
 import { registerResolvedLandofileRedaction } from "@lando/engine/services/app-plan-redaction";
 import { structuralRedaction } from "@lando/sdk/command-result";
 import { LandofileWriteValidationError } from "@lando/sdk/errors";
-import { LandofileShape, validationIssue } from "@lando/sdk/schema";
+import { LandofileShape, LandofileSourceTree, validationIssue } from "@lando/sdk/schema";
 import { GlobalAppService } from "@lando/sdk/services";
 import { type UiKvItem, type UiSection, uiCode, uiDocument, uiKv, uiSection } from "@lando/sdk/ui";
 import { Effect } from "effect";
@@ -113,6 +113,7 @@ export const globalConfigSet = Effect.fn("GlobalConfig.set")(function* (
         type: options.type,
         dryRun,
         read: options.read,
+        masking: { policy: structuralRedaction(LandofileSourceTree), native: true },
       }),
   );
   return {

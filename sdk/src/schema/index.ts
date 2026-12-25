@@ -185,6 +185,7 @@ export * from "./log-level.ts";
 export * from "./log-source.ts";
 export * from "./machine-output.ts";
 export * from "./managed-file.ts";
+export * from "./masked-value.ts";
 export * from "./mcp.ts";
 export * from "./mounts.ts";
 export * from "./networking.ts";

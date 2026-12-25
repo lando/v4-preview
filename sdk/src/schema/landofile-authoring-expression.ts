@@ -90,6 +90,9 @@ export const classifyAuthoringSource = (source: string): AuthoringSourceClass =>
 export const isPlainAuthoringString = (source: string): boolean =>
   classifyAuthoringSource(source) === "plain";
 
+/** Marks the string an expression is written as, which stands in for the value its site declares. */
+export const SchemaExpressionSlotAnnotationId = "lando/schema/ExpressionSlot" as const;
+
 // ==== Memoized wire-to-expression slots enforce the site's static constraints.
 const slots = new Map<string, Schema.Codec<AuthoringExpression, string>>();
 
@@ -110,63 +113,65 @@ export const authoringExpressionSlot = (
         ? secretCompositeTemplatePattern
         : compositeTemplatePattern
       : wholeTemplatePattern;
-  const slot = Schema.String.check(
-    Schema.makeFilter(() => true, {
-      "~structural": true,
-      toJsonSchema: () => ({
-        pattern: pattern.source,
+  const slot = Schema.String.annotate({ [SchemaExpressionSlotAnnotationId]: true })
+    .check(
+      Schema.makeFilter(() => true, {
+        "~structural": true,
+        toJsonSchema: () => ({
+          pattern: pattern.source,
+        }),
       }),
-    }),
-  ).pipe(
-    Schema.decodeTo(
-      Schema.toType(AuthoringExpression),
-      SchemaTransformation.transformEffect<AuthoringExpression, string>({
-        decode: (source, options) => {
-          const fail = (message: string, annotations: Record<string, unknown>) =>
-            Effect.fail(new SchemaIssue.InvalidValue({ message, ...annotations }, source, options));
-          const parsed = parseAuthoringSource(source);
-          if (Result.isFailure(parsed)) return fail(parsed.failure.message, {});
-          const template = parsed.success;
-          if (!hasExpression(template))
-            return fail("Expected an expression, not plain text.", { [PLAIN_TEXT_SLOT_REJECTION]: true });
-          const admission = admitExpression(
-            template,
-            landofileFragmentPolicy(expectedType, {
-              secretReferences: admitSecrets ? "admit" : "reject",
-            }),
-          );
-          if (admission._tag === "Rejected") {
-            const [cause] = admission.causes;
-            const { message, suggestion } = expressionCauseText(cause);
-            const reason =
-              cause._tag === "ShellParameter"
-                ? "unsupported-expression"
-                : cause._tag === "SecretNotAdmitted"
-                  ? "unsupported-secret-reference"
-                  : undefined;
-            return fail(message, {
-              [EXPRESSION_CAUSE]: JSON.stringify(cause),
-              [EXPRESSION_CAUSE_SUGGESTION]: suggestion,
-              // Lint uses the shared reason to attach site-specific advice.
-              ...(reason === undefined ? {} : { "lando/issue-reason": reason }),
+    )
+    .pipe(
+      Schema.decodeTo(
+        Schema.toType(AuthoringExpression),
+        SchemaTransformation.transformEffect<AuthoringExpression, string>({
+          decode: (source, options) => {
+            const fail = (message: string, annotations: Record<string, unknown>) =>
+              Effect.fail(new SchemaIssue.InvalidValue({ message, ...annotations }, source, options));
+            const parsed = parseAuthoringSource(source);
+            if (Result.isFailure(parsed)) return fail(parsed.failure.message, {});
+            const template = parsed.success;
+            if (!hasExpression(template))
+              return fail("Expected an expression, not plain text.", { [PLAIN_TEXT_SLOT_REJECTION]: true });
+            const admission = admitExpression(
+              template,
+              landofileFragmentPolicy(expectedType, {
+                secretReferences: admitSecrets ? "admit" : "reject",
+              }),
+            );
+            if (admission._tag === "Rejected") {
+              const [cause] = admission.causes;
+              const { message, suggestion } = expressionCauseText(cause);
+              const reason =
+                cause._tag === "ShellParameter"
+                  ? "unsupported-expression"
+                  : cause._tag === "SecretNotAdmitted"
+                    ? "unsupported-secret-reference"
+                    : undefined;
+              return fail(message, {
+                [EXPRESSION_CAUSE]: JSON.stringify(cause),
+                [EXPRESSION_CAUSE_SUGGESTION]: suggestion,
+                // Lint uses the shared reason to attach site-specific advice.
+                ...(reason === undefined ? {} : { "lando/issue-reason": reason }),
+              });
+            }
+            const { scopes, secretReferences } = admission.analysis;
+            const scopeHeads = new Set(scopes);
+            if (secretReferences.length > 0) scopeHeads.add("secrets");
+            return Effect.succeed({
+              _tag: "AuthoringExpression" as const,
+              form: template.whole ? "whole" : "composite",
+              expectedType,
+              source,
+              template,
+              scopes: [...scopeHeads].sort(),
             });
-          }
-          const { scopes, secretReferences } = admission.analysis;
-          const scopeHeads = new Set(scopes);
-          if (secretReferences.length > 0) scopeHeads.add("secrets");
-          return Effect.succeed({
-            _tag: "AuthoringExpression" as const,
-            form: template.whole ? "whole" : "composite",
-            expectedType,
-            source,
-            template,
-            scopes: [...scopeHeads].sort(),
-          });
-        },
-        encode: (expression) => Effect.succeed(expression.source),
-      }),
-    ),
-  );
+          },
+          encode: (expression) => Effect.succeed(expression.source),
+        }),
+      ),
+    );
   slots.set(cacheKey, slot);
   return slot;
 };
