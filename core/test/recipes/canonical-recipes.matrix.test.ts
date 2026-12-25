@@ -124,7 +124,6 @@ const providerCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native" as const,
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none" as const,
   serviceFileCopy: "none" as const,

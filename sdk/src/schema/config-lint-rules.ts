@@ -232,6 +232,13 @@ export const CONFIG_LINT_RULES = {
       },
     ],
   },
+  "landofile.secret": {
+    stages: ["resolve", "planning"],
+    severities: ["error"],
+    summary:
+      "A top-level `secrets:` entry has a usable name, is not `external`, sets exactly one of `content`, `file`, and `environment`, and has no literal `content`.",
+    examplePaths: ["secrets.api_key", "secrets.api_key.content"],
+  },
   "landofile.network": {
     stages: ["resolve", "planning"],
     severities: ["error"],
@@ -487,6 +494,7 @@ export const CONFIG_LINT_RULES = {
       { id: "script", summary: "Lando discovered a project Bun Shell script." },
       { id: "typescript", summary: "A Landofile layer is TypeScript, which runs on the host." },
       { id: "bind-mount", summary: "A mount's source is outside the project." },
+      { id: "secret-file", summary: "A secret reads a file outside the project." },
     ],
   },
   "landofile.host-shell": {

@@ -125,6 +125,19 @@ test("an inherited variant's positional argument precedes the child's argument",
   expect(Object.keys(tooling.run.args)).toEqual(["first", "second"]);
 });
 
+test("a child's config entry replaces an inherited variant's entry whole", () => {
+  const layers: readonly RecipeConfigLayer[] = [
+    { config: {} },
+    { when: "{{ true }}", config: { configs: { ini: { content: "variant" } } } },
+    { config: { configs: { ini: { file: "./child.ini" } } } },
+  ];
+  const { snapshot } = Result.getOrThrow(compileRecipeSource(base, { ...context, configLayers: layers }));
+  const output = Result.getOrThrow(renderRecipeSnapshot(snapshot, {}));
+  expect(Result.getOrThrow(selectRecipeVariants(output, {}))).toEqual({
+    configs: { ini: { file: "./child.ini" } },
+  });
+});
+
 test("consumes reset and override before emitting authored expression literals", () => {
   // Given
   const child = encodeLandofileSourceValue({

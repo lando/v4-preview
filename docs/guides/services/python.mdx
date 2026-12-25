@@ -198,6 +198,30 @@ Lando lists the volume before asking for confirmation. It recreates each service
 
 If only the named service uses the environment, `lando storage:reset -s app` resets it along with that service's other resettable volumes. To reset only the environment, or to reset a shared environment, name the path. See [Reset the volume at one path](../cli/storage.mdx#reset-the-volume-at-one-path).
 
+### Install from a private index
+
+Stock Python installs `requirements.txt` with uv, which reads its index settings from the file that `UV_CONFIG_FILE` names. Give the service that file as a [secret file](../config/secret-stores.mdx#put-a-secret-in-a-file). Add these two blocks to your Landofile, with your own index in place of `pypi.example.com`:
+
+```yaml
+secrets:
+  uv_toml:
+    content: |
+      [[index]]
+      url = "https://ci:${secret:PYPI_TOKEN}@pypi.example.com/simple"
+      default = true
+services:
+  app:
+    type: python:3.12
+    environment:
+      UV_CONFIG_FILE: /run/secrets/uv_toml
+    secrets:
+      - uv_toml
+```
+
+Export `LANDO_SECRET_PYPI_TOKEN` on your host, then run `lando start`. The `python-env` job and your own `uv` commands use the index, and the token stays out of the service's environment. While the variable is set, uv uses this file in place of any other uv configuration file it would find.
+
+uv doesn't read pip's settings. If you run `pip` yourself, declare a second secret that holds a `pip.conf`, with `index-url` under `[global]`, and set `PIP_CONFIG_FILE` to its path the same way.
+
 ## Serve FastAPI
 
 Declare `fastapi` and `uvicorn` as project dependencies in `pyproject.toml`, and put `main.py` with an ASGI object named `app` in your app root. Set `command` in the Landofile so Lando starts Uvicorn through the project environment:

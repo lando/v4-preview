@@ -1,7 +1,7 @@
 import { expect } from "bun:test";
 import { resolve } from "node:path";
 
-import { PortablePath, ServiceName, type ServicePlan } from "@lando/core/schema";
+import { AbsolutePath, PortablePath, ServiceName, type ServicePlan } from "@lando/core/schema";
 import { landoAppStoreName } from "@lando/sdk/schema";
 
 import {
@@ -198,8 +198,19 @@ const expectations = {
     ).toEqual([["mynetwork", ["entry", "target"]]]);
   },
   "upstream/simple_secretfile.compose.yaml": (context) => {
-    expect(valueAt(servicePlan(context, "entry").extensions.compose, "secrets")).toEqual([
-      { source: "test_secret", target: "/volumes/test_secret.txt" },
+    expect(servicePlan(context, "entry").secretFiles).toEqual([
+      {
+        name: "test_secret",
+        target: PortablePath.make("/volumes/test_secret.txt"),
+        uid: 0,
+        gid: 0,
+        mode: 0o444,
+        source: {
+          kind: "file",
+          path: AbsolutePath.make(resolve(context.appRoot, "test_secret.txt")),
+          relativeTo: "app",
+        },
+      },
     ]);
   },
   "upstream/simple_volume.compose.yaml": (context) => {

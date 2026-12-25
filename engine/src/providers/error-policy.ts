@@ -42,6 +42,7 @@ export const withProviderErrorRedaction = (
     observeVolume,
     observeBoundVolume,
     adoptVolume,
+    readSecretFiles,
     runEphemeralService,
   } = runtime;
   const adapters = {
@@ -128,6 +129,9 @@ export const withProviderErrorRedaction = (
       ? {}
       : { quiesceForFileSync: (target) => effect(quiesceForFileSync.call(runtime, target)) }),
     readAppEnvironment: (target, names) => effect(runtime.readAppEnvironment(target, names)),
+    ...(readSecretFiles === undefined
+      ? {}
+      : { readSecretFiles: (target, targets) => effect(readSecretFiles.call(runtime, target, targets)) }),
     exec: (target, command) => effect(runtime.exec(target, command)),
     execStream: (target, command) => stream(runtime.execStream(target, command)),
     ...(runEphemeralService === undefined
