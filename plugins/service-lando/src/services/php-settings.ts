@@ -126,18 +126,22 @@ const phpSizeBytes = (value: string): number | undefined => {
 
 /**
  * Advice for size limits that work against each other once `ini` is laid over the
- * image's own values. Each finding points at a limit the author set.
+ * image's own values. Each finding points at a limit the author set. A
+ * `configFiles.php` can set any limit `ini` leaves out, and planning does not read
+ * it, so those limits are then unknown rather than the image's.
  */
 export const phpIniWarnings = (
-  ini: ServiceConfig["ini"],
+  { ini, configFiles }: Pick<ServiceConfig, "ini" | "configFiles">,
   policy: PhpRuntimePolicy,
 ): ReadonlyArray<ServiceConfigWarning> => {
   const limit = (key: PhpSizeKey) => {
     const authored = ini?.[key];
     const inherited =
-      policy.artifactSource === "stock"
-        ? PHP_DEVELOPMENT_DEFAULTS.find(({ setting }) => setting === key)?.value
-        : PHP_BUILT_IN_SIZES[key];
+      configFiles?.php !== undefined
+        ? undefined
+        : policy.artifactSource === "stock"
+          ? PHP_DEVELOPMENT_DEFAULTS.find(({ setting }) => setting === key)?.value
+          : PHP_BUILT_IN_SIZES[key];
     const text = String(authored ?? inherited);
     return {
       key,
