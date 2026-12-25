@@ -33,8 +33,7 @@ import { PrivateFileAccessService } from "@lando/state-store/private-file-access
 import { DateTime, Effect, Option } from "effect";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
 import { effectiveToolingForPlan } from "../planner/effective-tooling.ts";
-import { eventStepSites, invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
-import { missingEventApproval, requireProjectEvent } from "../project-approval/events.ts";
+import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
 import { admitRecordedApp, planAppKind } from "../providers/app-placement.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { EventCommandExecutor } from "../services/event-command-executor.ts";
@@ -48,7 +47,6 @@ import { eventExpressionContext } from "../tooling/event-expression-context.ts";
 import { EventStepCompileError, compileEventStepProgram } from "../tooling/step-compiler.ts";
 import type { ToolingCommandStepLeaf } from "../tooling/step-program.ts";
 import { runToolingStepProgram } from "../tooling/step-runner.ts";
-import type { ApproveHostEvent } from "./event-host-admission.ts";
 import { EventInvocationSignal, runCanonicalCommand, withinEventInvocation } from "./event-invocation.ts";
 import { isEphemeralStep, isTeardownPreEvent } from "./event-step-availability.ts";
 import { eventStepFailure, eventStepFailureSource, rememberEventStepSource } from "./event-step-failure.ts";
@@ -511,11 +509,13 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
                     });
                   const detail = cause instanceof Error ? cause.message : String(cause);
                   const remediation = (cause as { readonly remediation?: unknown } | null)?.remediation;
-                  const suffix =
-                    typeof remediation === "string" && remediation.length > 0 ? ` ${remediation}` : "";
                   return new ToolingCompileError({
-                    message: `Failed to validate canonical command ${leaf.command}: ${detail}${suffix}`,
+                    message: `Failed to validate ${leaf.command}: ${detail}`,
                     tool: leaf.command,
+                    remediation:
+                      typeof remediation === "string" && /\S/u.test(remediation)
+                        ? remediation
+                        : `Correct the ${leaf.command} event step, then retry the command.`,
                     cause,
                   });
                 }),
@@ -539,24 +539,6 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
       const environmentResolver = yield* Effect.serviceOption(EnvironmentValueResolver);
       const processRunner = yield* Effect.serviceOption(ProcessRunner);
       const builds = yield* Effect.serviceOption(BuildOrchestrator);
-      const authorize = yield* requireProjectEvent;
-      const approveHostEvent: ApproveHostEvent = (index, reached) => {
-        const entry = runnable.find(
-          (candidate) => candidate.source === "project" && candidate.sourceIndex === index,
-        );
-        const at = {
-          appRoot: String(plan.root),
-          file: eventStepFile("project", plan.metadata.source),
-          event,
-          index,
-          ...eventStepSites(plan, event, index),
-          ...(reached === undefined ? {} : { reached }),
-        };
-        return authorize === undefined || entry === undefined
-          ? missingEventApproval({ ...at, step: entry?.step })
-          : authorize({ ...at, step: entry.step });
-      };
-
       yield* runToolingStepProgram(
         program,
         context,
@@ -577,7 +559,6 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
           ...(Option.isSome(shellRunner) ? { hostRunner: shellRunner.value } : {}),
           redactor,
           redactorFor,
-          approveHostEvent,
           runCanonical: (leaf, redactionTokens) => runCanonicalCommand(plan, leaf, redactionTokens, signal),
         }),
         // Event steps have no defaults expansion, so a site's authored path is its effective path.

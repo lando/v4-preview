@@ -102,7 +102,7 @@ Retained runtimes and calls dispatched through SDK, event, nested command, or MC
 
 An explicitly requested full managed fork MAY use the source project's approval (§7.9) to evaluate an exact reviewed TypeScript snapshot in the managed copy. Before evaluating, Lando MUST verify the original native directory identities of both the source root and the managed copy, the source approval for the exact reviewed digest, and equality of the covered bytes and resolved import graph in the verified copy projection. A missing or mismatched input MUST prevent evaluation. A static `import.meta.dir` in the reviewed module MUST identify that module’s verified directory in the managed copy. The decision applies only to this copied evaluation during the fork invocation. It MUST NOT write an approval for the copy or carry any other authority from the source, including scripts, tooling, events, or Git credentials. Host exposures follow the rule below.
 
-A fork, in every isolation mode, uses the source project's approvals (§7.9) for the host exposures of its plan: bind mounts, mounted config files, secret files, container security settings, router binds, host agents, and host readiness commands. An exposure is approved when the source holds an approval for the same scope and the same covered content: the setting, the physical host path it reaches, and the bytes of the Landofile that declares it. Any other exposure, such as one that only the copied Landofile, a flag, or an omitted override brings in, needs its own approval.
+A fork, in every isolation mode, uses the source project's approvals (§7.9) for the host exposures of its plan: bind mounts, mounted config files, secret files, container security settings, router binds, host agents, and host readiness commands. An exposure is approved when the source holds an approval for the same scope and the same covered content: the setting and the physical host path it reaches. Any other exposure, such as one that only the copied Landofile, a flag, or an omitted override brings in, needs its own approval.
 
 - Lando MUST pin the native directory identities of the source and, in `full` mode, the managed copy before copying. Every check verifies both identities and resolves every host path again. The checks run after mounts are isolated, before apply, and for each later operation on the fork in the invocation. A replaced directory, a link that leads elsewhere, or a revoked approval MUST stop the operation.
 - A path inside the source app needs no approval in a fork, because the app itself needs none for it.
@@ -114,6 +114,8 @@ A fork, in every isolation mode, uses the source project's approvals (§7.9) for
 #### 21.4.2 Scratch mode
 
 `apps:scratch:start --from <recipe-ref>` materializes through the standard recipe pipeline (§8.8). `<recipe-ref>` is a `SourceLocator` (§23.3); a local path resolves against the invocation's working directory, never the scratch root. A local `recipe.ts` follows the §8.8.14 consent rule, so `--trust` applies to `apps:scratch:start` and `apps:scratch:run`.
+
+A recipe scratch has a new root and no source app, so no saved approval (§7.9) applies to it. An interactive answer, or `--trust-project` on `apps:scratch:start` or `apps:scratch:run`, covers that one scratch app for the invocation. It MUST NOT be saved, and MUST NOT approve another project, such as the one in the working directory. A prompt or `HostApprovalRequiredError` names the recipe as the caller gave it. The remediation names `--trust-project` and MUST NOT name `app:trust`. A scratch app started by an MCP tool or a Landofile event step cannot use the flag. `--trust` does not approve host access, and `--trust-project` does not let a local `recipe.ts` run.
 
 Recipe resolution, prompt precedence, validation, fragments, and assets follow §8.8. Missing non-interactive answers fail through the recipe error contract and follow acquisition-failure cleanup (§21.10.1). The generated Landofile uses the scratch id. Scratch mode defaults to `baked` isolation (§21.7).
 
@@ -262,7 +264,7 @@ Every command uses `scratch` bootstrap. `apps:list --include-scratch` adds runni
 
 #### 21.10.1 `apps:scratch:start` flags
 
-Behavior-defining flags are `--fork`, `--from`, `--source`, `--isolate=full|baked|cwd`, `--mount-cwd=<path>`, `--share-global-storage`, `--no-hostname-suffix`, `--hostname`, `--name`, `--exclude`, `--no-local-overrides`, recipe-answer and interaction flags, `--trust`, `--trust-project` for `--fork` (§21.4.1), `--detach`, `--keep-volumes`, and `--keep-on-failure`.
+Behavior-defining flags are `--fork`, `--from`, `--source`, `--isolate=full|baked|cwd`, `--mount-cwd=<path>`, `--share-global-storage`, `--no-hostname-suffix`, `--hostname`, `--name`, `--exclude`, `--no-local-overrides`, recipe-answer and interaction flags, `--trust`, `--trust-project` (§21.4.1, §21.4.2), `--detach`, `--keep-volumes`, and `--keep-on-failure`.
 
 `--exclude` is repeatable, takes one pattern per occurrence, adds to the rules in `.lando/fork-ignore`, and is valid only for a full fork (§21.4.1). An occurrence with no value is a usage error from the flag parser. An explicitly empty value (`--exclude=`) reaches the shared check and fails with `ScratchAppError`, operation `acquire`, and exit code 1.
 

@@ -34,11 +34,9 @@ import { runTooling } from "../../src/operations/tooling.ts";
 import { effectiveToolingForPlan } from "../../src/planner/effective-tooling.ts";
 import { RESERVED_EVENT_NAMES } from "../../src/planner/event-names.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
-import type { DecideProjectApproval } from "../../src/project-approval/authorize.ts";
-import { projectEventApprovalLayer } from "../../src/project-approval/events.ts";
+import { type DecideProjectApproval, projectApprovalLayer } from "../../src/project-approval/authorize.ts";
 import { admitProjectHostCode } from "../../src/project-approval/host-code.ts";
-import { HostApprovals } from "../../src/project-approval/store.ts";
-import { projectToolingApprovalLayer } from "../../src/project-approval/tooling.ts";
+import { HOST_APPROVAL_VERSION, HostApprovals } from "../../src/project-approval/store.ts";
 import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import { EventCommandExecutor } from "../../src/services/event-command-executor.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
@@ -92,7 +90,12 @@ const realShell = BunShellRunner.layer(() => {
   throw new Error("unexpected shell");
 }).pipe(Layer.provide(BunProcessRunner.layer));
 
-const config = Schema.decodeUnknownSync(GlobalConfig)({});
+const capabilities = {
+  ...TestRuntimeProvider.capabilities,
+  privilegedServices: true,
+  agentSocket: { delivery: "bind-directory" },
+  composeKnobs: { supported: ["cap_add", "devices", "privileged"] },
+} as const;
 
 export interface MachineOptions {
   readonly broken?: "data identity" | "plugin list" | undefined;
@@ -100,15 +103,38 @@ export interface MachineOptions {
   readonly from?: string;
   /** Decides on what a run asks for. Without it, a run is refused. */
   readonly decide?: DecideProjectApproval;
+  /** Plans the app as if nothing had to be asked about. */
+  readonly skipsGate?: boolean;
+  /** Runs with `--trust-project`. */
+  readonly trustsProject?: boolean;
+  /** Happens after the question, before anything runs. */
+  readonly meanwhile?: () => Promise<void>;
+  /** The user's own steps, from their config. */
+  readonly hostEvents?: GlobalConfig["hostEvents"];
   /** Really runs a host command. Without it, every command succeeds and prints nothing. */
   readonly runs?: boolean;
+}
+
+interface StartOptions {
+  /** Whether each event step runs by itself before the tasks do. */
+  readonly events?: boolean;
 }
 
 /** One user's machine with a project on it: the approvals it stored, and what it ran on the host. */
 export const makeMachine = (
   project: string,
-  { broken, from = project, decide, runs = false }: MachineOptions = {},
+  {
+    broken,
+    from = project,
+    decide,
+    skipsGate,
+    trustsProject,
+    meanwhile,
+    runs = false,
+    hostEvents,
+  }: MachineOptions = {},
 ) => {
+  const config = Schema.decodeUnknownSync(GlobalConfig)(hostEvents === undefined ? {} : { hostEvents });
   const working = makeTestStateStore().service;
   const store: typeof working =
     broken === "data identity"
@@ -151,11 +177,22 @@ export const makeMachine = (
   const everything: unknown[] = [];
   const printed: string[] = [];
   const load = loadLandofileLayers(project, join(project, ".lando.yml"));
-  const start = Effect.fnUntraced(function* (loaded: LoadScopedLandofile, tasks: readonly string[]) {
-    const plan = yield* planApp(
-      { purpose: "create", landofile: loaded, providerCapabilities: TestRuntimeProvider.capabilities },
-      base,
+  const start = Effect.fnUntraced(function* (
+    loaded: LoadScopedLandofile,
+    tasks: readonly string[],
+    { events = true }: StartOptions,
+  ) {
+    const approvals = projectApprovalLayer(trustsProject === true ? project : undefined, decide).pipe(
+      Layer.provide(base),
     );
+    const plan = yield* planApp(
+      { purpose: "create", landofile: loaded, providerCapabilities: capabilities },
+      // Without somebody to ask, planning would stop at the first thing that needs an approval.
+      skipsGate === true || (decide === undefined && trustsProject !== true)
+        ? base
+        : Layer.merge(base, approvals),
+    );
+    yield* Effect.promise(async () => meanwhile?.());
     const host: string[] = [];
     /** The service of each step that ran in a container. */
     const containers: string[] = [];
@@ -207,8 +244,7 @@ export const makeMachine = (
           return Effect.succeed({ tool, service, exitCode: 0, stdout: "", stderr: "" });
         },
       }),
-      projectEventApprovalLayer(undefined, decide).pipe(Layer.provide(base)),
-      projectToolingApprovalLayer(undefined, decide).pipe(Layer.provide(base)),
+      approvals,
     );
     const executor = EventCommandExecutor.of({
       run: ({ command, flags, args, argv }) => {
@@ -248,7 +284,7 @@ export const makeMachine = (
       );
     yield* Effect.gen(function* () {
       // One step at a time, so a refused step cannot hide the ones after it.
-      for (const [event, steps] of Object.entries(plan.events ?? {}))
+      for (const [event, steps] of events ? Object.entries(plan.events ?? {}) : [])
         for (const step of steps)
           yield* attempt(
             `${event}:${step.sourceIndex}`,
@@ -331,13 +367,20 @@ export const makeMachine = (
     },
     approved: () =>
       inProject(
-        store.open({ root: "userConf", key: "host-approvals.json", version: 1, schema: HostApprovals }).pipe(
-          Effect.flatMap((bucket) => bucket.get),
-          Effect.map((stored) => (stored ?? []).map(({ scope }) => scope).sort()),
-        ),
+        store
+          .open({
+            root: "userConf",
+            key: "host-approvals.json",
+            version: HOST_APPROVAL_VERSION,
+            schema: HostApprovals,
+          })
+          .pipe(
+            Effect.flatMap((bucket) => bucket.get),
+            Effect.map((stored) => (stored ?? []).map(({ scope }) => scope).sort()),
+          ),
       ),
-    start: (tasks: readonly string[] = []) =>
-      inProject(Effect.flatMap(load, (loaded) => start(loaded, tasks))),
+    start: (tasks: readonly string[] = [], options: StartOptions = {}) =>
+      inProject(Effect.flatMap(load, (loaded) => start(loaded, tasks, options))),
   };
 };
 

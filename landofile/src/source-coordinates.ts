@@ -93,7 +93,7 @@ export const sourceCoordinates = (
       while (node?.kind === "tagged" && node.mode === "wrap") node = node.payload;
       offset = node?.anchor?.valueStart ?? node?.start;
     } else {
-      offset = "keySpan" in child ? child.keySpan.start : child.marker?.start;
+      offset = "keySpan" in child ? child.keySpan.start : (child.marker ?? child.value).start;
     }
   }
   if (offset === undefined) return {};

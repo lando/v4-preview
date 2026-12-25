@@ -1,10 +1,15 @@
 import type { DestroyAppError, DestroyAppResult } from "@lando/sdk/app";
 import { PostDestroyEvent } from "@lando/sdk/events";
+import type { AppPlan, AppRef } from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
 import { DateTime, Effect, Exit } from "effect";
 import { runAllAndMergeFailures } from "../lifecycle/failure-compensation.ts";
 import type { TeardownPlan } from "./destroy-plan.ts";
 import { runPostAppEvent } from "./events.ts";
+
+/** Whether the `post-destroy` steps of `authored` run for this app. */
+export const completesDestroy = (authored: AppPlan, app: AppRef): boolean =>
+  app.id === authored.id && app.root === authored.root;
 
 export const publishDestroyCompletion = Effect.fnUntraced(function* (
   plan: TeardownPlan & { readonly evidence: NonNullable<TeardownPlan["evidence"]> },
@@ -26,7 +31,7 @@ export const publishDestroyCompletion = Effect.fnUntraced(function* (
           outcome: result.outcome,
           timestamp: DateTime.nowUnsafe(),
         });
-        if (authored !== undefined && app.id === authored.id && app.root === authored.root) {
+        if (authored !== undefined && completesDestroy(authored, app)) {
           steps = yield* Effect.exit(runPostAppEvent(authored, "post-destroy", post));
           if (Exit.hasInterrupts(steps)) return;
         }

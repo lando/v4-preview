@@ -1,8 +1,5 @@
-import type {
-  ObserveProjectApprovalWrite,
-  PendingApprovals,
-  ProjectApprovalRootPin,
-} from "@lando/engine/project-approval/authorize";
+import type { ProjectApprovalPrompt, ProjectApprovalRootPin } from "@lando/engine/project-approval/authorize";
+import type { PendingApprovals } from "@lando/engine/project-approval/store";
 import type { ColdConfigSnapshot } from "@lando/paths";
 import type { RendererIO } from "@lando/renderer/io";
 import { createStdioRendererIO } from "@lando/renderer/io";
@@ -26,13 +23,12 @@ export interface CliInvocationContext {
   readonly coldConfig?: ColdConfigSnapshot;
   readonly cwd: string;
   readonly explicitlyTrustedProjectRoot?: string;
-  /** `--trust-project` approves the scratch fork this command starts, and saves nothing. */
-  readonly trustScratchFork?: true;
+  /** `--trust-project` approves the scratch app this command starts, and saves nothing. */
+  readonly trustScratch?: true;
   readonly projectApprovalRootPin?: NonNullable<typeof ProjectApprovalRootPin.Service>;
   /** Holds approvals in memory until routing knows which command they are for. */
   readonly heldProjectApprovals?: PendingApprovals;
-  readonly observeProjectApprovalWrite?: ObserveProjectApprovalWrite;
-  readonly reserveProjectApprovalPrompt?: () => boolean;
+  readonly projectApprovalPrompt?: NonNullable<typeof ProjectApprovalPrompt.Service>;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly io: RendererIO;
   readonly setExitCode: (code: number) => void;

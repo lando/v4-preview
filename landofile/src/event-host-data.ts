@@ -205,10 +205,8 @@ const unknownName = (id: string, field: "task" | "command", tasks: EventHostTarg
 };
 
 /** `isScript` says if some other code may own an `app:` name that no task has. */
-type EventHostChoiceTargets = Pick<EventHostTargets, "tasks" | "events" | "isScript"> & {
-  /** Whether steps of this event get `event.*`. The `pre-` and `post-` hooks of a task don't. */
-  readonly hasData: (event: string) => boolean;
-};
+type EventHostChoiceTargets = Pick<EventHostTargets, "tasks" | "events" | "isScript"> &
+  Required<Pick<EventHostTargets, "hasData">>;
 
 const stepChoices = (
   targets: EventHostChoiceTargets,
@@ -221,13 +219,14 @@ const stepChoices = (
   const inStep = (choices: readonly EventHostChoice[]) =>
     choices.map((choice) => ({ ...choice, path: [...at, ...choice.path] }));
 
+  const hasData = targets.hasData(at[1]);
   const service = own.find(({ path }) => path[0] === "service");
   if (service !== undefined && isTemplated(service.expression))
-    if (valuesOfItems(step, service)?.includes(":host") === true)
+    if (valuesOfItems(step, "service", own, hasData)?.includes(":host") === true)
       return inStep([{ path: ["service"], message: HOST_BY_EXPRESSION, suggestion: HOST_AS_TEXT }]);
 
-  if (!targets.hasData(at[1])) return [];
-  const reached = eventStepHostCode(step, targets, own);
+  if (!hasData) return [];
+  const reached = eventStepHostCode(step, { ...targets, sites }, at);
   if (reached.length === 0) return [];
   const field = step.task !== undefined ? "task" : step.command !== undefined ? "command" : undefined;
   if (field !== undefined && reached.some(({ kind, reach }) => kind === "step" && reach === "unresolved"))

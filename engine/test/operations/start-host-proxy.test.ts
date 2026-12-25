@@ -125,6 +125,7 @@ beforeEach(() => {
     bundledPluginModules: [],
     builtInCommands: { ids: [], aliases: [], topics: [] },
     builtInEventCommands: { refused: new Map(), asks: new Set<string>() },
+    recordedCommandInputs: async () => new Map(),
     landofileRuntimeInputs,
     landofileSourcePorts: () => landofileRuntimeInputs.ports,
     hostProxyWorkerEntry: () => ({

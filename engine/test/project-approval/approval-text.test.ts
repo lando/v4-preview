@@ -44,7 +44,7 @@ const approved = async (content: string): Promise<Readonly<Record<string, readon
   const items = await Effect.runPromise(
     Effect.gen(function* () {
       const landofile = yield* loadLandofileFile(file);
-      return [...(yield* admitProjectHostCode(landofile)), ...(yield* admitProjectExposures(landofile))];
+      return [...(yield* admitProjectHostCode(landofile)), ...(yield* admitProjectExposures({ landofile }))];
     }).pipe(
       Effect.provide(PluginRegistryLayer.layer),
       Effect.provideService(StateStore, makeTestStateStore().service),
@@ -220,6 +220,7 @@ events:
     "    echo {{ flags.to }}",
     HERE,
     ...inputs,
+    "  Approving this also lets you run `lando deploy` yourself, from any folder.",
   ]);
   expect(items["events.post-start.1"]).toEqual([
     "Run this Lando command after the app starts",
@@ -240,12 +241,14 @@ events:
     "  A step runs before `lando deploy`:",
     "    echo hook",
     "  in the app's folder",
+    "  Approving this also lets you run `lando deploy` yourself, from any folder.",
   ]);
   expect(items["events.post-start.2"]).toEqual([
     "Run this Lando command after the app starts",
     "    app:seed",
     "  It runs the script behind `lando seed` in .lando/scripts.",
     "  A change to that script asks again.",
+    "  Approving this also lets you run `lando seed` yourself, from any folder.",
   ]);
   expect(items["events.post-start.3"]).toEqual([
     "Run this Lando command after the app starts",
@@ -583,8 +586,10 @@ events:
   const machine = makeMachine(root, {
     decide: ({ items }) =>
       Effect.sync(() => {
-        asked.push(...writeApprovals(items).map(({ detail }) => detail?.[1] ?? ""));
-        return false;
+        asked.push(
+          ...writeApprovals(items).flatMap(({ detail }) => (detail ?? []).map((line) => line.trim())),
+        );
+        return true;
       }),
   });
   await machine.start(["more", "go", "any"]);
@@ -625,5 +630,5 @@ events:
   });
   // The run asks from its plan, and says the same.
   for (const path of ["tooling.more.cmd", "tooling.go.cmd", "tooling.any.cmd", "events.post-start.0"])
-    expect(asked).toContain(String(shown[path]));
+    expect(asked).toContain(String(shown[path]).trim());
 });

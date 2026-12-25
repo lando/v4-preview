@@ -588,7 +588,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "engine/src/operations/event-host-admission.ts",
       "engine/src/planner/event-host-choices.ts",
       "engine/src/planner/planned-host-code.ts",
-      "engine/src/project-approval/events.ts",
+      "engine/src/project-approval/plan-exposure.ts",
       "engine/src/project-approval/host-code-lint.ts",
       "engine/src/project-approval/host-code.ts",
       "engine/src/project-approval/outside-files.ts",
@@ -952,7 +952,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "scratch-fork",
     guide: "docs/guides/scratch/fork-existing-app.mdx",
     sources: [
-      "engine/src/project-approval/scratch-fork.ts",
+      "engine/src/project-approval/scratch-approval.ts",
       "engine/src/scratch-app/fork-author-dependencies.ts",
       "engine/src/scratch-app/fork-author-layout.ts",
       "engine/src/scratch-app/fork-copy.ts",

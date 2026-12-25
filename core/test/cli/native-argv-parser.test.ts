@@ -45,6 +45,7 @@ import {
   splitCommandTokens,
   toolingPolicy,
 } from "../../src/cli/invocation-parse";
+import { pluginFlagDefinitions } from "../../src/cli/plugin-flag-definitions.ts";
 import { compiledCommandInputFromArgv, normalizeCompiledCommandArgv } from "../../src/cli/run.ts";
 
 const appserver = ServiceName.make("appserver");
@@ -63,7 +64,7 @@ const compiledInput = (
 describe("registry short-option differential", () => {
   const commands = [
     ...BUILT_IN_COMMAND_META.map((spec) => ({ spec, definitions: flagDefinitionsForCommand(spec) })),
-    ...BUNDLED_COMMAND_DESCRIPTORS.map((spec) => ({ spec, definitions: spec.flags })),
+    ...BUNDLED_COMMAND_DESCRIPTORS.map((spec) => ({ spec, definitions: pluginFlagDefinitions(spec) })),
   ];
   for (const { spec, definitions } of commands) {
     const policy = specOwnerPolicy(spec, definitions);

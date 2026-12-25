@@ -398,16 +398,16 @@ export const COMMAND_WARNING_CODES = {
   },
   LANDO_EVENT_TARGET_INVALID: {
     summary:
-      "A project event step names a service, task, or command the app does not have, or a task that is disabled or needs approval, so the step will fail when its event runs.",
+      "A project event step names a service, task, or command the app does not have, a task that is disabled or needs approval, or input its command refuses, so the step will fail when its event runs.",
     remediation:
       "Change the step as the warning says. Run `lando app:config:lint` to see each finding with its file and line.",
     context: {
       path: "Landofile that declares the step.",
       event: "Event name.",
       index: "Zero-based step index in the Landofile event.",
-      target: "Service, task, or command the step names.",
+      target: "Service, task, or command the step names, or the flag or argument its command refuses.",
       reason:
-        "Why the step will fail: unknown-service, unknown-task, unknown-command, disabled-task, refused-command, or needs-yes.",
+        "Why the step will fail: unknown-service, unknown-task, unknown-command, disabled-task, refused-command, needs-yes, unknown-input, missing-input, input-type, input-option, or raw-input.",
     },
     owner: "@lando/engine",
   },

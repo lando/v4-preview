@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { podmanDoctor, podmanSocketUnavailable } from "@lando/container-runtime/podman/socket-guidance";
 import { ContainerTransportError, runtimeRemediation } from "@lando/container-runtime/transport";
+import { rememberDeclined } from "@lando/engine/project-approval/declined";
 import {
   HealthcheckTargetUnsupportedError,
   HostApprovalRequiredError,
@@ -41,6 +42,30 @@ test("approval refusals retain location lists in plain and JSON diagnostics", ()
     ].join("\n"),
   );
   expect(JSON.parse(renderJsonBugReport(report)).items).toEqual(items);
+});
+
+test("a terminal leaves out the items somebody just said no to, and JSON keeps them", () => {
+  const error = new HostApprovalRequiredError({
+    appRoot: "/fixture",
+    items: [
+      { kind: "tooling-command", file: "/fixture/.lando.yml", path: ["tooling"], detail: ["Run echo one"] },
+    ],
+    message: "You didn't approve this, so Lando didn't do it.",
+    remediation: "Run the command again if you change your mind.",
+  });
+  const report = (rendererMode: "plain" | "json") =>
+    formatBugReport({
+      error,
+      additionalErrors: [{ role: "cleanup", error }],
+      context: { commandId: "app:start" },
+      rendererMode,
+      hostEnv: {},
+    });
+  expect(report("plain")).toContain("Run echo one");
+  rememberDeclined(error.items);
+  expect(report("plain")).toContain("You didn't approve this");
+  expect(report("plain")).not.toContain("Run echo one");
+  expect(JSON.parse(report("json")).items).toEqual(error.items);
 });
 
 test("an unreachable runtime renders runtime guidance once without a bug-report instruction", () => {

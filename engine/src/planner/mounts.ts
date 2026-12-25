@@ -6,7 +6,6 @@ import {
   type ProviderCapabilities,
   type ServiceConfig,
   type ServicePlan,
-  canonicalMountEntry,
   duplicateMountTarget,
   landoServiceShadowStoreName,
   orderMounts,
@@ -19,6 +18,7 @@ import { readStorageOwnership } from "../services/storage-ownership.ts";
 import type { MountAuthoringContext } from "./authored-mount-entry.ts";
 import {
   type CompiledAuthoredMounts,
+  canonicalBind,
   compileAuthoredMounts,
   excludeDestination,
   literalIncludeError,
@@ -76,19 +76,7 @@ export const prepareServiceMounts = <S extends PreFinalizationServicePlan>(input
     storageOwnership: dataTrees,
     servicePlan: {
       ...service,
-      mounts: mounts.map((mount) =>
-        mount.type === "bind"
-          ? {
-              ...mount,
-              ...(mount.excludes === undefined
-                ? {}
-                : { excludes: [...new Set(mount.excludes.map(canonicalMountEntry))] }),
-              ...(mount.includes === undefined
-                ? {}
-                : { includes: [...new Set(mount.includes.map(canonicalMountEntry))] }),
-            }
-          : mount,
-      ),
+      mounts: mounts.map((mount) => (mount.type === "bind" ? canonicalBind(mount) : mount)),
       extensions: { ...service.extensions, [SERVICE_FEATURES_EXTENSION_KEY]: { ...extension, dataTrees } },
     },
   };

@@ -55,7 +55,8 @@ export type SqlCommandDeps = SqlMover &
     readonly desiredDataVersion?: (service: string) => Effect.Effect<ServiceDataVersion | undefined>;
     readonly desiredImageRef?: (service: string) => Effect.Effect<string | undefined>;
     readonly failedSeedResetTarget?: (service: string, store: string) => Effect.Effect<string | undefined>;
-    readonly waitForReady: (service: string) => Effect.Effect<void, unknown>;
+    /** Without a service it waits for nothing, and only fails when a wait would not be allowed. */
+    readonly waitForReady: (...services: readonly string[]) => Effect.Effect<void, unknown>;
     readonly findAppliedSource?: (
       selector: { readonly id: string } | { readonly root: AbsolutePath },
     ) => Effect.Effect<
