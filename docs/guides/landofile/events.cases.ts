@@ -246,7 +246,7 @@ export const cases: readonly GuideCase[] = [
             expect.objectContaining({
               rule: "landofile.host-access",
               path: step.path,
-              message: expect.stringContaining(name),
+              detail: expect.arrayContaining([expect.stringContaining(name)]),
             }),
           );
           expect((yield* start).error, name).toMatchObject({
@@ -621,7 +621,7 @@ secrets:
               expect.objectContaining({
                 rule: "landofile.host-access",
                 reason: kind,
-                message: expect.stringContaining(text),
+                detail: expect.arrayContaining([expect.stringContaining(text)]),
               }),
             );
 

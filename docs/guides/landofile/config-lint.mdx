@@ -152,12 +152,14 @@ JSON output is a stable `ConfigLintResult` for editor integrations:
 ```
 {
   app, file, landofile, valid,
-  violations: [{ rule, reason?, severity, path, message, scopes?, source?, suggestion?, related?, line?, column? }],
+  violations: [{ rule, reason?, severity, path, message, detail?, scopes?, source?, suggestion?, related?, line?, column? }],
   skipped?: [{ stage, reason, path?, source?: { file, layer, path }, message }]
 }
 ```
 
 `file` is the primary finding's file: the first non-script error's source file when errors exist, otherwise the first non-script warning's file, or the discovered Landofile. `landofile` is always the discovered root Landofile path. When findings span more than one file, text output notes the distinct file count in the header (for example, `(across 3 files)`). Each finding extends `ValidationIssue` with a stable `rule` and a `severity` of `error` or `warning`. `valid` means there are no error-severity findings; warnings alone leave it true. `path` is an array of keys and indexes, `["services", "web", "ports", 0, "target"]`, so a consumer walks it without splitting on dots or guessing whether `0` was a key or an index. `message` says what is wrong. `suggestion`, when present, says how to fix it. A `landofile.load` finding also carries `reason`, a stable id for the cause: the failing issue's own rule, such as `unsupported-secret-reference` or `unsupported-expression`, or the failure's error tag, such as `LandofileIncludeError`. A [tooling declaration finding](#read-tooling-declaration-findings) carries one too, such as `alias-collision`. Match on `reason` instead of parsing `message`. `related`, when present, lists the other declarations that explain a conflict. It holds locations only, never the values written there.
+
+`detail` holds more lines about the finding. A `landofile.host-access` finding lists there what Lando would ask you to approve, with each line of a command as its own entry.
 
 `skipped` lists checks lint couldn't run. Match on `stage` and `reason`, not on `message`. For missing content, `effective` / `load-failure` means full effective validation, service resolution and planning were skipped, even if a proven literal produced a finding. An isolated failure can skip checks on one entry (`resolve` / `unavailable`). If an expression error stops the resolve pass, lint reports the expression finding and records the remaining resolve checks as skipped (`resolve` / `earlier-errors`). Follow `path` to the effective value and `source`, when present, to the authored failure. Final planning can be skipped because of `earlier-errors`, a `diagnostic-document`, or `capabilities-undeclared`. An absent or empty list means lint recorded no omissions. Skips don't change `valid`.
 

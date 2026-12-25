@@ -42,7 +42,7 @@ Host commands use Lando's embedded Bun Shell, not Bash, zsh, or the container's 
 
 Lando asks for your approval before a step reaches your host, including through a host task, a project script, a hook it fires, or a Lando command that runs your project's code, such as `meta:bun`. It also asks before a command uses another app's data, or copies data to or from a file outside the project. That includes a direct path, such as `db:import` with `file: ../dump.sql`, and a path in the project that leads out through a link. Approving a task to run by hand doesn't approve an event that runs it, so review a new or changed step, then run `lando app:trust`.
 
-The question shows each step as it will run: the command with your project's values filled in, its folder, and the environment variables it sets. A step that runs a host task also shows that task's commands.
+The question shows each step as it will run: the command with your project's values filled in, its folder, and the environment variables it sets. A step that runs a host task shows the values it gives the task, then the task's own commands and defaults.
 
 ```yaml
 events:
@@ -59,7 +59,7 @@ For this step, Lando asks about these lines, then says which file and step they 
 ```text
 Run before the app starts
     ./setup.sh my-app
-  in scripts, inside the folder you run Lando from
+  in scripts, starting from the folder you run Lando from
   with API_URL=https://example.com
 ```
 
@@ -67,7 +67,7 @@ Your approval covers the command, not the files it runs. Lando asks again if the
 
 A `cmd` or `task` step starts in the folder you run Lando from, and `dir` is relative to that folder. In a subfolder of your app, the step above looks for `scripts` there. A `command` step runs everything in the app's folder instead. The question always says which one applies.
 
-A value from your own environment, such as `{{ env.HOME }}`, stays as you wrote it. Lando shows any other project value that is known before the step runs.
+A value from your own environment, such as `{{ env.HOME }}`, stays as you wrote it. The exception is a value that a `.lando.ts` file or a [whole-file template](./template-engines.mdx) puts into your Landofile: Lando shows what came out. Lando shows any other project value that is known before the step runs.
 
 `lando app:trust` prints the same text for everything it approves, including each file outside the project and where a link leads. In that output, in errors, and in lint findings, Lando masks text that looks like a password or token. If that hides part of a command, the item says so and names the file to read. The question itself never hides your project's text. It masks only secret values from your own environment.
 
