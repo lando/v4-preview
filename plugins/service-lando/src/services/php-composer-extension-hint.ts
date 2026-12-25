@@ -94,7 +94,7 @@ export const PHP_COMPOSER_EXTENSION_HINT = String.raw`(static function (): void 
                 if ($service) {
                     $commands = array_map($add, $installable);
                     if ($xdebug) {
-                        $commands[] = "  lando app:config:set '$key.xdebug' true --type boolean";
+                        $commands[] = "  lando app:config:set '$key.xdebug' true";
                     }
                     if ($commands !== []) {
                         array_push($lines, 'Run this on your host, then run Composer again:', '', ...$commands);

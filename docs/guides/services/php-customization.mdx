@@ -559,7 +559,7 @@ Separate checks build the extension examples on real containers.
     </Step>
     <Step name="running-app">
       <Verify command="lando composer require 'wsdltophp/packagebase:^5'" expectExit={2} expect={{ stderr: { regex: "\\n  lando app:config:set 'services\\.app\\.extensions\\[\\+\\]' soap\\r?\\n  lando start\\r?\\n" } }} />
-      <Verify command="lando composer require 'ext-xdebug:*'" expectExit={2} expect={{ stderr: { regex: "\\n  lando app:config:set 'services\\.app\\.xdebug' true --type boolean\\r?\\n  lando start\\r?\\n" } }} />
+      <Verify command="lando composer require 'ext-xdebug:*'" expectExit={2} expect={{ stderr: { regex: "\\n  lando app:config:set 'services\\.app\\.xdebug' true\\r?\\n  lando start\\r?\\n" } }} />
       <Run command="lando composer require --no-update 'ext-soap:*'" />
       <Run command="lando exec app -- rm composer.lock" />
       <Verify command="lando composer install" expectExit={2} expect={{ stderr: { regex: "\\n  lando app:config:set 'services\\.app\\.extensions\\[\\+\\]' soap\\r?\\n  lando start\\r?\\n" } }} />
@@ -567,7 +567,7 @@ Separate checks build the extension examples on real containers.
       <Run command="lando start" />
       <Run command="lando composer install" />
       <Run command="lando composer require 'wsdltophp/packagebase:^5'" />
-      <Run command="lando app:config:set 'services.app.xdebug' true --type boolean" />
+      <Run command="lando app:config:set 'services.app.xdebug' true" />
       <Run command="lando start" />
       <Run command="lando composer require 'ext-xdebug:*'" />
       <Verify command="lando app:config --jq .result.landofile.services.app.extensions" expect={{ stdout: "[\"redis\",\"soap\"]\n" }} />
