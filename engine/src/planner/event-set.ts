@@ -35,7 +35,7 @@ import {
 import { compileEffectiveTooling, resolveEffectiveTooling } from "./effective-tooling.ts";
 import { requireServiceProjection } from "./endpoint-availability.ts";
 import { projectEndpoints } from "./endpoint-projection.ts";
-import { planningHostChoiceIssues } from "./event-host-choices.ts";
+import { eventHostChoiceIssues } from "./event-host-choices.ts";
 import { validEventNames } from "./event-names.ts";
 import { planningHostShellIssues } from "./host-shell-issues.ts";
 import { effectiveInvocationSites, withRouteCaptures } from "./invocation-authority.ts";
@@ -422,7 +422,7 @@ const knownEventSetChecked = Effect.fnUntraced(function* (
     ...resolutionIssues,
     ...toolingAndEventIssues(resolution),
     ...planningHostShellIssues(resolution, invocationSites),
-    ...planningHostChoiceIssues(resolution, invocationSites),
+    ...eventHostChoiceIssues(resolution, invocationSites),
   ];
   const { capabilityRefusals } = resolution;
   // Alone, a refusal keeps its type so a caller can retry with live capabilities; beside other

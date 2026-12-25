@@ -26,7 +26,6 @@ import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-s
 import { Clock, type Context, Effect, Option, Result } from "effect";
 import { resolveConnectionClientTask } from "../planner/connection-client-task.ts";
 import { effectiveToolingForPlan, toolingSourcePathForPlan } from "../planner/effective-tooling.ts";
-import { hostByExpressionError } from "../planner/event-host-choices.ts";
 import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
 import { missingEventApproval } from "../project-approval/events.ts";
 import { inlineScratchInvocation } from "../services/event-command-executor.ts";
@@ -43,7 +42,12 @@ import type {
 import { runEphemeralEventInvocations } from "./event-ephemeral-step.ts";
 import { type ApproveHostEvent, withHostStepApproval } from "./event-host-admission.ts";
 import { publishEventOutputProgress } from "./event-output-progress.ts";
-import { eventStepFailure, rememberEventStepSource, stepRetryRemediation } from "./event-step-failure.ts";
+import {
+  eventStepFailure,
+  hostByExpressionError,
+  rememberEventStepSource,
+  stepRetryRemediation,
+} from "./event-step-failure.ts";
 import { eventStepLabel } from "./event-step-identity.ts";
 import {
   type EventStepOutputTail,

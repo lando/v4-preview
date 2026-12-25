@@ -73,8 +73,11 @@ import { destroyApp, destroyAppAtRoot, destroyAppForTarget } from "../../src/ope
 import { stopApp, stopAppForTarget } from "../../src/operations/stop.ts";
 import { withProjectEvents } from "../../src/planner/effective-events.ts";
 import { attachEffectiveTooling } from "../../src/planner/effective-tooling.ts";
+import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import { TeardownProvider } from "../../src/providers/app-placement.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
+import * as LandofileLive from "../../src/services/landofile-live.ts";
+import * as Planner from "../../src/services/planner.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { approvedToolingFixture } from "../_support/project-tooling-approval.ts";
@@ -1791,6 +1794,53 @@ describe("Landofile events on applied-state teardown", () => {
         ]);
         expect(result.landofileEvents).toEqual({ status: "skipped", reason });
         expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
+      });
+    },
+  );
+
+  // The step that never runs shows that nothing else in this Landofile is wrong.
+  test.each([
+    ["stop", true, "skipped"],
+    ["destroy", true, "skipped"],
+    ["stop", false, "ran"],
+    ["destroy", false, "ran"],
+  ] as const)(
+    "%s still tears down when the current Landofile has a host step Lando refuses (it can run: %s)",
+    async (operation, runs, status) => {
+      await withTempRoot(async (root) => {
+        // Given an applied app whose Landofile now lets the event into a host command
+        await Bun.write(
+          join(root, ".lando.yml"),
+          `name: applied-teardown
+services: {}
+events:
+  pre-${operation}:
+    - cmd: "echo {{ event.app.root }}"
+      service: ":host"
+      if: ${runs}
+`,
+        );
+        const executed: string[] = [];
+        const appliedPlan = withWeb(planAt(root));
+        const harness = makeLayer({ appliedPlan });
+        const current = Layer.mergeAll(
+          Planner.layer.pipe(Layer.provide(Layer.mergeAll(PluginRegistryLayer.layer, harness.layer))),
+          LandofileLive.layerDefault.pipe(Layer.provide(harness.layer)),
+        );
+        // When
+        const result = await Effect.runPromise(
+          withResolvedCwd(
+            root,
+            teardown(operation).pipe(
+              Effect.provide(Layer.mergeAll(eventRuntime(executed), harness.layer, current)),
+            ),
+          ),
+        );
+        // Then
+        expect(result.outcome).toBe(operation === "stop" ? "stopped" : "destroyed");
+        expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
+        expect(executed).toEqual([]);
+        expect(result.landofileEvents?.status).toBe(status);
       });
     },
   );

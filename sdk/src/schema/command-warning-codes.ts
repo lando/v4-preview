@@ -913,12 +913,9 @@ export const COMMAND_WARNING_CODES = {
   },
   LANDO_TRUST_INCOMPLETE: {
     summary:
-      "`lando app:trust` did not approve everything. Either it could not resolve the whole project, so the approval lacks the tasks that service types add, or the project has an event step that lets `event.*` or an item choose what runs on your computer, which Lando refuses to run.",
+      "`lando app:trust` approved the project's own host code but could not resolve the whole project, so the approval lacks the tasks that service types add.",
     remediation: "Run `lando app:config:lint`, fix the errors it lists, then run `lando app:trust` again.",
-    context: {
-      appRoot: "Root of the approved project.",
-      reason: "What Lando could not resolve, or why it refuses the step.",
-    },
+    context: { appRoot: "Root of the approved project.", reason: "What Lando could not resolve." },
     owner: "@lando/engine",
   },
   LANDO_URL_UNREACHABLE: {

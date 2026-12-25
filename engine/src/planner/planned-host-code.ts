@@ -5,12 +5,14 @@ import { Effect, Result } from "effect";
 import { resolveAppIdentity } from "./app-identity.ts";
 import { declaredCapabilitiesFrom } from "./capability-source.ts";
 import { readAppDataIdentity } from "./data-identity.ts";
+import { eventHostChoiceIssues } from "./event-host-choices.ts";
 import {
   type ResolvedLandofile,
   invocationSitesOf,
   plannerServices,
   resolveLandofileForLint,
 } from "./event-set.ts";
+import type { PlannerIssue } from "./resolved-validation.ts";
 import { toolingIssueSource } from "./tooling-provenance.ts";
 
 /** Tooling and events to approve, and where a declaration was authored when the origins do not say. */
@@ -48,6 +50,8 @@ export const plannedHostCode = (
  */
 interface ResolvedHostCode {
   readonly document: HostCodeDocument;
+  /** Event steps that Lando refuses to run, so nobody can approve them. */
+  readonly refused: readonly PlannerIssue[];
   readonly unresolved?: { readonly paths: readonly ValidationIssuePath[]; readonly reason: string };
 }
 
@@ -67,6 +71,7 @@ export const resolveHostCode = Effect.fnUntraced(function* (landofile: LoadScope
   );
   const loaded = (messages: readonly string[]): ResolvedHostCode => ({
     document: { value: landofile.document, sites: [] },
+    refused: [],
     unresolved: { paths: landofile.pendingSites.map(({ path }) => path), reason: sentences(messages) },
   });
   const resolved = yield* resolveLandofileForLint({
@@ -93,15 +98,17 @@ export const resolveHostCode = Effect.fnUntraced(function* (landofile: LoadScope
   const sites = yield* Effect.result(invocationSitesOf(resolution));
   if (Result.isFailure(sites)) return loaded([sites.failure.message]);
   const document = plannedHostCode(resolution, sites.success);
-  if (outcome._tag === "Resolved") return { document } satisfies ResolvedHostCode;
+  const refused = eventHostChoiceIssues(resolution, sites.success);
+  if (outcome._tag === "Resolved") return { document, refused } satisfies ResolvedHostCode;
   const known = new Set(resolution.services.map(({ name }) => name));
   const complete = Object.entries(resolution.landofile.services ?? {}).every(([name, service]) =>
     known.has(service.from ?? name),
   );
-  if (complete && resolution.blocked === undefined) return { document } satisfies ResolvedHostCode;
+  if (complete && resolution.blocked === undefined) return { document, refused } satisfies ResolvedHostCode;
   const causes = [...resolution.unavailable.values()].flat();
   return {
     document,
+    refused,
     unresolved: {
       paths: resolution.blocked ?? [],
       reason: sentences((causes.length > 0 ? causes : outcome.issues).map(({ message }) => message)),

@@ -11,8 +11,7 @@ import {
 import type { HostApprovalRequiredError } from "@lando/sdk/errors";
 import type { AppPlan, LandofileEventName } from "@lando/sdk/schema";
 import { Effect } from "effect";
-import { toolingSourceResolverForPlan } from "../planner/effective-tooling.ts";
-import { hostChoiceError, planEventTargets, planHostChoices } from "../planner/event-host-choices.ts";
+import { effectiveToolingForPlan, toolingSourceResolverForPlan } from "../planner/effective-tooling.ts";
 import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
 import { installedPluginCommands } from "../plugins/contribution-graph.ts";
 import type { ReachedHostCode } from "../project-approval/events.ts";
@@ -86,7 +85,15 @@ export const withHostStepApproval = Effect.fnUntraced(function* <
 ) {
   // `hostEvents` in config.yml belong to the installation, not the project.
   if (leaf.source === "host") return yield* run(leaf);
-  const { tasks, events } = planEventTargets(plan);
+  const tasks = effectiveToolingForPlan(plan) ?? {};
+  const events = Object.fromEntries(
+    Object.entries(plan.events ?? {}).map(([name, steps]) => [
+      name,
+      steps.flatMap(({ source, sourceIndex: index, step }) =>
+        source === "project" ? [{ index, step }] : [],
+      ),
+    ]),
+  );
   const scripts = new Map(
     (yield* bunShellScriptPaths(String(plan.root))).flatMap(({ absolutePath, relativePath }) => {
       const id = projectScriptId(absolutePath);
@@ -106,15 +113,10 @@ export const withHostStepApproval = Effect.fnUntraced(function* <
     tasks,
     events,
     outsideFiles,
-    scriptIds: new Set(scripts.keys()),
+    isScript: (id) => scripts.has(id),
     // Without the plugin list, a command nobody else claims may be one of theirs.
     isPluginCommand: (id) => pluginCommands?.has(id) ?? true,
   });
-  // `app:trust` gives no approval for a hook that Lando refuses, so asking for one would never end.
-  const refused = planHostChoices(plan).find(({ event, index }) =>
-    sites.some((site) => site.kind === "event" && site.event === event && site.index === index),
-  );
-  if (refused !== undefined) return yield* hostChoiceError(refused);
   const files = yield* coveredEventFiles({
     appRoot: String(plan.root),
     writable: Object.values(plan.services).flatMap(({ mounts }) =>
