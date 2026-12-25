@@ -318,6 +318,7 @@ Tooling fast path emits `cli-<canonical-id>-init`, `pre-<tool>`, optional `tooli
 
 - Subscriber errors at `pre-*` abort the lifecycle step with the tagged error.
 - Subscriber errors at `post-*` log at warn and do not abort unless the manifest sets `abortOnError: true`.
+- A dry run of `app:start`, `app:restart`, or `app:rebuild` (§6.15) MUST NOT publish `cli-*` events: a subscriber would take them for the real command.
 - Subscriber errors at `cli-*` log at debug and MUST NOT change exit status.
 
 ---
