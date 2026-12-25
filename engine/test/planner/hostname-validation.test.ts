@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadLandofileLayers } from "@lando/landofile/service";
 import { LandofileValidationError } from "@lando/sdk/errors";
-import { LandofileShape, ServiceName } from "@lando/sdk/schema";
+import { AbsolutePath, LandofileShape, ServiceName } from "@lando/sdk/schema";
 import { FileSystem, PluginRegistry } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { emitYamlDocument } from "@lando/sdk/yaml";
@@ -41,7 +41,7 @@ const planning = (root: string) =>
       fileSystem,
       pathsService: undefined,
       placement: placedAs(TestRuntimeProvider.capabilities),
-      appRoot: root,
+      appRoot: AbsolutePath.make(root),
       file: join(root, ".lando.yml"),
     });
   }).pipe(Effect.provide(PluginRegistryLayer.layer), Effect.provide(BunFileSystem.layer));

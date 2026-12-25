@@ -7,7 +7,7 @@ import {
 } from "@lando/sdk/expressions";
 import { isPlainRecord } from "@lando/sdk/landofile";
 import { SNAPSHOT_RENDER_BUDGET } from "@lando/sdk/recipes";
-import { AuthoringExpression, type GlobalConfig, type RouterConfig } from "@lando/sdk/schema";
+import { AbsolutePath, AuthoringExpression, type GlobalConfig, type RouterConfig } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 import type { RecipeInitReview } from "../../recipes/prepared-init";
 
@@ -17,7 +17,7 @@ export const INIT_REVIEW_LIMIT = 64;
 
 /** Evaluate only existing authored sites; strings produced by options stay inert. */
 export const reviewSites = (review: RecipeInitReview, config: InitReviewConfig | undefined) => {
-  const slug = normalizeAppSlug(review.appName, review.appRoot);
+  const slug = normalizeAppSlug(review.appName, AbsolutePath.make(review.appRoot));
   const recipe = "recipe" in review.source ? review.source.recipe : undefined;
   const context: ExpressionContext = {
     app: { name: slug, slug },

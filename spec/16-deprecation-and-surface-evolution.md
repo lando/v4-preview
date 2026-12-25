@@ -36,6 +36,8 @@ The optional `LandofileEventStepFailedError.cause` is an additive unreleased dia
 
 `encodeExpressionLiteral` (§7.3.1) is an additive pre-release surface.
 
+One settled app name (§7.4) changes unreleased contracts. Additive: `AppIdCollisionError` in the start, restart, rebuild, and storage-reset error channels, the `NamedLandofile` schema, `asciiAppSlug`, and the `LANDO_APP_FOLDER_RENAMED` warning code. Breaking for plugins and hosts: `appName` is required in the service-feature and service-type contexts, a loaded Landofile's `document.name` and `AppConfigResult.app` are always present, `AppIdReservedError.suggested` is required, and `normalizeAppSlug` takes the absolute app root. The change requires refreshed public-surface fixtures and schema artifacts, with no adapter and no deprecation cycle.
+
 Recognizing `${{ … }}` as literal text in value templates (§7.3.1) is an additive pre-release authoring change. Existing valid escapes and whole-file interpolation retain their behavior without a migration or deprecation.
 
 Offline GitHub Actions inspection replaces the unreleased `yaml-alias` diagnostic with `yaml-alias-key`, `yaml-alias-unresolved`, `yaml-alias-cycle`, and `yaml-expansion-limit`, without a compatibility alias or deprecation cycle.

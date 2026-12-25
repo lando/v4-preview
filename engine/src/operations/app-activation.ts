@@ -5,6 +5,7 @@ import type {
   AppPlan,
   AppPlanBase,
   AppliedAppPlan,
+  LandoCommandWarning,
   PreparedFileSyncTarget,
   ServiceName,
 } from "@lando/sdk/schema";
@@ -28,6 +29,8 @@ import { ensureAppPlacementState, requireOwningEngine } from "../providers/app-p
 import { type PreparedRuntimeProvider, prepareProvider } from "../providers/prepared.ts";
 import { withArtifactOutcomes } from "../services/build-artifact-outcomes.ts";
 import { registerBuildRedaction } from "../services/build-redaction.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
+import { realizesApp } from "../services/execution-identity.ts";
 import {
   acquireDatabaseImages,
   retryDatabaseImages,
@@ -35,6 +38,7 @@ import {
 } from "../services/source-artifact.ts";
 import { resolvePendingAcceleratedStart } from "./accelerated-start-journal.ts";
 import { recordedStartCommand } from "./accelerated-start-record.ts";
+import { refuseTakenAppId, withIdCollisionAdvice } from "./app-id-collision.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
 import { claimAppDataIdentity, claimDataIdentityBeforeRetirement } from "./data-identity-claim.ts";
 import { reconcileDesiredDataIdentity } from "./data-identity-reconcile.ts";
@@ -47,6 +51,7 @@ import { requireSelectableRouter } from "./global-consumer-admission.ts";
 import { parkedServiceNames, selectParkedStartPlan } from "./parked-start.ts";
 import { requirePendingStartScope, sameStartSelection } from "./pending-start-scope.ts";
 import { publishRecipeOptionWarnings } from "./recipe-options.ts";
+import { renamedFolderWarnings } from "./renamed-folder-warning.ts";
 import { type SecretCheck, makeSecretCheck, usesSecrets } from "./secret-check.ts";
 import { preflightSelectedRelaunch } from "./selected-relaunch.ts";
 import { selectRebuildPlan, selectRestartPlan } from "./service-selection.ts";
@@ -267,7 +272,8 @@ function activate<A, E, R, TE, TR>(
           const routeError = routeUrlRouterError(plan, yield* RouterService);
           if (routeError !== undefined) return yield* routeError;
           const registry = yield* RuntimeProviderRegistry;
-          const previouslyAppliedPlan = yield* registry.readAppliedPlanStrict(plan);
+          const recorded = yield* registry.readAppliedPlanStrict(plan);
+          const previouslyAppliedPlan = recorded && realizesApp(recorded, plan) ? recorded : undefined;
           let placement = yield* ensureAppPlacementState(target.app, plan.provider);
           yield* validateSelectedRename(target, placement.superseded, scoped);
           const pending =
@@ -352,8 +358,15 @@ function activate<A, E, R, TE, TR>(
             withTargetPlan(target, selectedPlan),
             selectedProvider,
           );
-          // Before any volume lock: a pull can take minutes, and nothing has stopped yet.
           const provider = yield* prepare;
+          // Our own applied record already proves the id is ours, so a warm start asks the engine nothing.
+          let folderWarnings: readonly LandoCommandWarning[] = [];
+          if (placement.plan === undefined) {
+            yield* refuseTakenAppId(target, provider, recorded);
+            // A folder that applied under another name is not new here, so its data comes along.
+            if (placement.superseded.length === 0) folderWarnings = yield* renamedFolderWarnings(target);
+          }
+          // Before any volume lock: a pull can take minutes, and nothing has stopped yet.
           const sourceOptions = {
             refresh: request.operation === "rebuild",
             stateStore,
@@ -371,7 +384,10 @@ function activate<A, E, R, TE, TR>(
           target = withTargetPlan(target, plan);
           // Retiring a name and rotating file sync can replace containers while keeping their data.
           const assessment = yield* assess(selectedPlan);
-          if (!scoped) yield* claimDataIdentityBeforeRetirement(target, placement.superseded, provider);
+          if (!scoped)
+            yield* claimDataIdentityBeforeRetirement(target, placement.superseded, provider).pipe(
+              withIdCollisionAdvice(target, provider),
+            );
           const secrets = makeSecretCheck({ provider, app: plan, scope: activationScope });
           const checkAllSecrets = yield* Effect.cached(
             request.operation === "start" && startCanWriteFiles(plan, waves)
@@ -424,7 +440,9 @@ function activate<A, E, R, TE, TR>(
           const judgedLater = Object.values(selectedPlan.services).some(awaitsImage);
           const capture =
             (hasAppliedState && (offlineChecks.length > 0 || judgedLater)) || dataUpgrades.length > 0;
-          const retiredBeforeCapture = capture ? undefined : yield* prepareTransitions(Effect.void);
+          const retiredBeforeCapture = capture
+            ? undefined
+            : yield* prepareTransitions(Effect.void).pipe(withIdCollisionAdvice(target, provider));
           const withRestorePoints = withUpgradeRestorePoints({
             plan: selectedPlan,
             desiredPlan: plan,
@@ -440,6 +458,8 @@ function activate<A, E, R, TE, TR>(
             Effect.fnUntraced(function* ({ prepareUpgrade, judgeAcquired, openData, changes, upgrades }) {
               const retired = capture ? yield* prepareTransitions(prepareUpgrade) : retiredBeforeCapture;
               yield* claimAppDataIdentity(target);
+              // The claim makes the next start look like any other, so the warning cannot wait for this one.
+              yield* publishCommandWarnings(folderWarnings);
               let preparedTargets: readonly PreparedFileSyncTarget[] | undefined;
               switch (request.operation) {
                 case "start":
@@ -569,7 +589,11 @@ function activate<A, E, R, TE, TR>(
                   (request.operation !== "start" || resetSelection !== undefined) &&
                   offlineChecks.length === 0,
               }).pipe(Effect.andThen(launch())),
-          }).pipe(withPrefetchedSourceArtifacts(images.acquired), withAuthoredServices);
+          }).pipe(
+            withIdCollisionAdvice(target, provider),
+            withPrefetchedSourceArtifacts(images.acquired),
+            withAuthoredServices,
+          );
         }),
       ),
     ),

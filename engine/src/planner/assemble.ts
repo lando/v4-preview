@@ -1,9 +1,10 @@
+import { landofileNameSource } from "@lando/landofile/app-name";
 import { versionConstraintsFor } from "@lando/landofile/provenance";
 import { hasSkippedUnsatisfiedVersionConstraint } from "@lando/landofile/version-constraint";
 import { makeLandoPaths } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
 import {
-  AbsolutePath,
+  type AbsolutePath,
   AppId,
   type AppIdentity,
   type AppRef,
@@ -97,7 +98,7 @@ interface AssembleInput {
   readonly dataName?: string;
   readonly kind?: AppRef["kind"];
   readonly landofile: LoadScopedLandofile;
-  readonly appRoot: string;
+  readonly appRoot: AbsolutePath;
   readonly mode?: "validate";
   readonly readOnly?: boolean;
   readonly purpose: AppPlanPurpose;
@@ -508,7 +509,7 @@ function* assemblePlan(
         valueModel: 1,
         name: appName,
         slug: appSlug,
-        root: input.identity?.appRoot ?? AbsolutePath.make(appRoot),
+        root: input.identity?.appRoot ?? appRoot,
         ...(input.identity === undefined ? {} : { identity: input.identity }),
         provider,
         router: router.field(finalized.routes.length),
@@ -525,6 +526,7 @@ function* assemblePlan(
           sshAgent: sshAgentExtension,
           gpgForward: gpgAgentIntent.forward,
           capabilities: providerCapabilities,
+          folderNamed: landofileNameSource(authoredLandofile).kind === "folder",
         }),
         ...(requiredGlobalServices.length === 0
           ? {}

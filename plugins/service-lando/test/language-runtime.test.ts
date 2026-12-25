@@ -138,6 +138,7 @@ const FeatureConfig = Schema.Struct({
 });
 
 const inputFor = (serviceType: ServiceType) => ({
+  appName: "myapp",
   name: "web",
   service: { type: serviceType.id },
   appRoot: "/srv/apps/myapp",

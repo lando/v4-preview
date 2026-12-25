@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import { ExpressionTemplate } from "../expressions/ast.ts";
-import { LandofileShape } from "./landofile.ts";
+import { NamedLandofile } from "./landofile.ts";
 import { LandofileSourceValue } from "./landofile-source.ts";
 import { AbsolutePath } from "./primitives.ts";
 import { ValidationIssuePath, ValidationIssueSource } from "./validation-issue.ts";
@@ -52,8 +52,8 @@ const shared = {
 };
 const prepared = {
   ...shared,
-  document: Schema.toType(LandofileShape).annotate({
-    description: "Strictly decoded canonical Landofile document.",
+  document: NamedLandofile.annotate({
+    description: "Strictly decoded canonical Landofile document, always named.",
   }),
 };
 const partial = {

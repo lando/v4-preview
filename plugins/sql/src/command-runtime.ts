@@ -103,7 +103,7 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
   const authored = toSqlLandofile(landofile.document);
   const noAppliedPlan = () =>
     new PlanReplanRequiredError({
-      app: landofile.document.name ?? landofile.context.appRoot,
+      app: landofile.document.name,
       providerId: "unobserved",
       operation: "database connection",
       message: "No applied database plan is available for this app.",

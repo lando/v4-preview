@@ -10,6 +10,7 @@ import {
   type AppPlan,
   GlobalConfig,
   LandofileShape,
+  type NamedLandofile,
   PortablePath,
   type ProviderCapabilities,
   ProviderId,
@@ -260,7 +261,7 @@ const withTempToolingApp = async <T>(run: (root: string, cacheRoot: string) => P
 };
 
 const cachedPlanKey = async (
-  landofile: LandofileShape,
+  landofile: NamedLandofile,
   appRoot: string,
   provider: RuntimeProviderShape,
 ): Promise<string> =>
@@ -479,7 +480,7 @@ describe("runTooling — CLI rendering", () => {
         root: AbsolutePath.make(root),
       };
       const { provider, calls } = makeProvider([{ exitCode: 0, stdout: "fresh\n" }]);
-      const landofile: LandofileShape = {
+      const landofile: NamedLandofile = {
         name: "scenario",
         tooling: { composer: { service: "appserver", cmd: "composer" } },
       };
@@ -562,7 +563,7 @@ describe("runTooling — CLI rendering", () => {
       };
       const freshPlan = { ...makePlan([makeService("fresh")], "fresh"), root: AbsolutePath.make(root) };
       const { provider, calls } = makeProvider([{ exitCode: 0, stdout: "fresh\n" }]);
-      const staleLandofile: LandofileShape = {
+      const staleLandofile: NamedLandofile = {
         name: "scenario",
         services: { [ServiceName.make("web")]: { type: "node", environment: { NODE_ENV: "stale" } } },
         tooling: { test: { cmd: "bun test" } },

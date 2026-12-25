@@ -171,6 +171,7 @@ describe("bare node version inference", () => {
     ];
     const resolution = await Effect.runPromise(
       nodeServiceType.resolve({
+        appName: "myapp",
         name: "web",
         service: { type: "node", packageRoot: "apps/web" },
         appRoot: "/app",
@@ -204,6 +205,7 @@ describe("bare node version inference", () => {
     const result = await Effect.runPromise(
       Effect.result(
         nodeServiceType.resolve({
+          appName: "myapp",
           name: "web",
           service: { type: "node", globals: { "../escape": "1.0.0" } },
           appRoot: "/app",
@@ -223,6 +225,7 @@ describe("bare node version inference", () => {
     const result = await Effect.runPromise(
       Effect.result(
         nodeServiceType.resolve({
+          appName: "myapp",
           name: "web",
           service: { type: "node" },
           appRoot: "/app",
@@ -263,6 +266,7 @@ describe("bare node version inference", () => {
       const result = await Effect.runPromise(
         Effect.result(
           nodeServiceType.resolve({
+            appName: "myapp",
             name: "web",
             service: { type: "node" },
             appRoot: "/app",
@@ -291,6 +295,7 @@ describe("bare node version inference", () => {
     const result = await Effect.runPromise(
       Effect.result(
         nodeServiceType.resolve({
+          appName: "myapp",
           name: "web",
           service: { type: "node" },
           appRoot: "/app",
@@ -312,6 +317,7 @@ describe("bare node version inference", () => {
     const result = await Effect.runPromise(
       Effect.result(
         nodeServiceType.resolve({
+          appName: "myapp",
           name: "web",
           service: { type: "node", packageRoot: "apps/web" },
           appRoot: "/app",
