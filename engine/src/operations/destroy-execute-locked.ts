@@ -429,9 +429,22 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
       event,
     );
   });
-  const failedPostStop = teardownEvents === undefined ? undefined : yield* runPostStop(teardownEvents);
+  // The app is already gone, so a crash in post-stop does not keep post-destroy from running.
+  const postStop = yield* Effect.exit(
+    teardownEvents === undefined ? Effect.succeed(undefined) : runPostStop(teardownEvents),
+  );
+  if (Exit.hasInterrupts(postStop)) yield* postStop;
+  const postDestroy = Exit.isSuccess(buildOutput)
+    ? yield* Effect.exit(publishDestroyCompletion({ ...plan, evidence }, result))
+    : Exit.succeed(undefined);
+  yield* runAllAndMergeFailures<DestroyAppError, never>([
+    Exit.asVoid(postStop),
+    Exit.asVoid(buildOutput),
+    Exit.asVoid(postDestroy),
+  ]);
+  const failedPostStop = yield* postStop;
   const builtImages = yield* buildOutput;
-  const completion = yield* publishDestroyCompletion({ ...plan, evidence }, result);
+  const completion = yield* postDestroy;
   const [firstFailure, ...laterFailures] = [failedPostStop, completion].flatMap((outcome) =>
     outcome?.status === "failed" ? [outcome] : [],
   );

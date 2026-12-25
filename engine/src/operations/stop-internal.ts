@@ -33,7 +33,7 @@ import {
   type StateStore,
 } from "@lando/sdk/services";
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { DateTime, Effect, Option } from "effect";
+import { DateTime, Effect, Exit, Option } from "effect";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
 import { acceleratedStartStopError } from "./accelerated-start-disposal.ts";
@@ -365,6 +365,16 @@ export const runStopPlan = Effect.fnUntraced(function* (
   };
 });
 
+export interface StoppedRuntime {
+  readonly result: StopAppResult;
+  readonly plan: AppPlanBase;
+  /**
+   * How the steps after the app went down ended. The caller raises a failure once it has finished its
+   * own part of the stop.
+   */
+  readonly completion?: Exit.Exit<void, SdkStopAppError>;
+}
+
 /** Stop phase under the caller's app lock. */
 export const stopAppWithPlanUnlocked = Effect.fnUntraced(function* <E>(
   target: ResolvedAppTarget,
@@ -380,11 +390,7 @@ export const stopAppWithPlanUnlocked = Effect.fnUntraced(function* <E>(
      */
     readonly eventTarget?: ResolvedAppTarget;
   },
-): Effect.fn.Return<
-  { readonly result: StopAppResult; readonly plan: AppPlanBase },
-  SdkStopAppError | E,
-  StopAppServices
-> {
+): Effect.fn.Return<StoppedRuntime, SdkStopAppError | E, StopAppServices> {
   const events = yield* EventService;
   const plan = target.plan;
   const ref = target.app;
@@ -446,28 +452,33 @@ export const stopAppWithPlanUnlocked = Effect.fnUntraced(function* <E>(
   });
   const { servicesStopped, containers: receipts, shutdownObservations } = stopped;
 
-  for (const service of services) {
-    yield* events.publish(
-      PostServiceStopEvent.make({
-        eventName: "post-service-stop",
-        appRef: ref,
-        serviceName: service.name,
-        providerId: plan.provider,
-        timestamp: now(),
-      }),
-    );
-  }
+  const completion = yield* Effect.exit(
+    Effect.gen(function* () {
+      for (const service of services) {
+        yield* events.publish(
+          PostServiceStopEvent.make({
+            eventName: "post-service-stop",
+            appRef: ref,
+            serviceName: service.name,
+            providerId: plan.provider,
+            timestamp: now(),
+          }),
+        );
+      }
 
-  yield* events.publish(
-    PostAppStopEvent.make({
-      eventName: "post-app-stop",
-      appRef: ref,
-      providerId: plan.provider,
-      timestamp: now(),
+      yield* events.publish(
+        PostAppStopEvent.make({
+          eventName: "post-app-stop",
+          appRef: ref,
+          providerId: plan.provider,
+          timestamp: now(),
+        }),
+      );
+      const postStop = PostStopEvent.make({ _tag: "post-stop", scope: "app", app: ref, timestamp: now() });
+      return yield* publishAndRunPostAppEvent(eventPlan, "post-stop", postStop);
     }),
   );
-  const postStop = PostStopEvent.make({ _tag: "post-stop", scope: "app", app: ref, timestamp: now() });
-  const failedPostEvent = yield* publishAndRunPostAppEvent(eventPlan, "post-stop", postStop);
+  if (Exit.hasInterrupts(completion)) yield* completion;
 
   return {
     result: {
@@ -476,9 +487,10 @@ export const stopAppWithPlanUnlocked = Effect.fnUntraced(function* <E>(
       outcome: servicesStopped.length > 0 ? "stopped" : "unchanged",
       servicesStopped,
       ...(receipts === undefined ? {} : { containers: receipts }),
-      landofileEvents: failedPostEvent ?? landofileEvents,
+      landofileEvents: (Exit.isSuccess(completion) ? completion.value : undefined) ?? landofileEvents,
       ...(shutdownObservations === undefined ? {} : { shutdownObservations }),
     },
     plan,
+    completion: Exit.asVoid(completion),
   };
 });

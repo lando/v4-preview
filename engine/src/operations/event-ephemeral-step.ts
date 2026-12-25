@@ -38,6 +38,7 @@ import { runEphemeralToolingInvocation } from "../services/tooling-engine.ts";
 import { gpgAgentEligibleServices } from "../subsystems/gpg-agent/overlay.ts";
 import { cleanupAppWorkers } from "./destroy-provider.ts";
 import { GPG_HOME_SEED_SCRIPT } from "./start-gpg-agent.ts";
+import { markStepVolume } from "./start-incomplete-notice.ts";
 import { prepareStartOverlays, projectDebuggerOverlay, withStartOverlays } from "./start-overlays.ts";
 import { StepRelayHandoffRef } from "./step-relay-handoff.ts";
 
@@ -263,7 +264,9 @@ export const runEphemeralEventInvocations = Effect.fnUntraced(function* (input: 
           service,
           provider,
           Effect.flatMap(volumeCreationRecorder(provider, overlaid), (recorder) =>
-            runEphemeralToolingInvocation(overlaidInvocation, overlaid, provider, run, recorder),
+            runEphemeralToolingInvocation(overlaidInvocation, overlaid, provider, run, (fact) =>
+              markStepVolume(overlaid, fact).pipe(Effect.andThen(recorder(fact))),
+            ),
           ),
         ),
     );

@@ -188,13 +188,6 @@ export class ScratchInitAppPort extends Context.Service<ScratchInitAppPort, Scra
   "@lando/engine/ScratchInitAppPort",
 ) {}
 
-const RECIPE_RESOLUTION_ERROR_TAGS = new Set([
-  "RecipeManifestNotFoundError",
-  "RecipeManifestParseError",
-  "RecipeManifestValidationError",
-  "NotImplementedError",
-]);
-
 const RECIPE_PROMPT_ERROR_TAGS = new Set([
   "RecipeMissingAnswerError",
   "RecipePromptValidationError",
@@ -315,9 +308,7 @@ const mapInitError = (
 ): ScratchSourceUnresolvedError | ScratchAppError => {
   if (cause instanceof ScratchAppError) return cause;
   const tag = causeTag(cause);
-  if (tag !== undefined && RECIPE_RESOLUTION_ERROR_TAGS.has(tag)) {
-    return scratchSourceUnresolvedError(input);
-  }
+  if (tag === "RecipeManifestNotFoundError") return scratchSourceUnresolvedError(input);
   if (tag !== undefined && RECIPE_PROMPT_ERROR_TAGS.has(tag)) {
     return promptInitError(input, cause);
   }

@@ -1373,6 +1373,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "sdk/src/landofile/shell-dialect.ts",
       "landofile/src/tooling-shell-binding.ts",
       "landofile/src/tooling-raw-placement.ts",
+      "engine/src/tooling/argument-placement.ts",
       "engine/src/tooling/task-shape.ts",
       "engine/src/tooling/step-runner.ts",
     ],
