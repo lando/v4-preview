@@ -1,5 +1,6 @@
 import { type SchemaAST as AST, Result, Schema } from "effect";
 import { withDefaultKey } from "./default-key.ts";
+import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
 import { SEMVER_CORE_PATTERN, patternString } from "./string-forms.ts";
 
 type Semver = {
@@ -97,6 +98,7 @@ export const DeprecationNoticeJsonShape = Schema.Struct({
   identifier: "DeprecationNotice",
   title: "Deprecation Notice",
   description: "A structured deprecation declaration attached to a public surface.",
+  [SchemaNotCredentialAnnotationId]: true,
 });
 
 const isRemovalLaterThanSince = (notice: typeof DeprecationNoticeJsonShape.Type): boolean => {

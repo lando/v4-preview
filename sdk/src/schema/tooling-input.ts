@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { DeprecationNotice } from "./deprecation.ts";
+import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
 import { ToolingVarLiteral } from "./primitives.ts";
 
 // ==== Authored input declarations
@@ -8,10 +9,17 @@ const PROMPT_DESCRIPTION =
 const prompt = Schema.Struct({
   message: Schema.String.annotate({ description: "Question shown when the value is asked for." }),
 }).annotate({ description: PROMPT_DESCRIPTION });
-const promptKey = Schema.optionalKey(prompt).annotateKey({ description: PROMPT_DESCRIPTION });
+const promptKey = Schema.optionalKey(prompt).annotateKey({
+  description: PROMPT_DESCRIPTION,
+  [SchemaNotCredentialAnnotationId]: true,
+});
 
+// A secret-named input keeps its help text readable; `default` and `choices` can hold the secret itself.
 export const ToolingFlagShape = Schema.Struct({
-  alias: Schema.optionalKey(Schema.String).annotateKey({ description: "Optional single-token flag alias." }),
+  alias: Schema.optionalKey(Schema.String).annotateKey({
+    description: "Optional single-token flag alias.",
+    [SchemaNotCredentialAnnotationId]: true,
+  }),
   choices: Schema.optionalKey(Schema.Array(Schema.String)).annotateKey({
     description: "Allowed flag values.",
   }),
@@ -26,6 +34,7 @@ export const ToolingFlagShape = Schema.Struct({
   }),
   description: Schema.optionalKey(Schema.String).annotateKey({
     description: "Help text shown for this flag.",
+    [SchemaNotCredentialAnnotationId]: true,
   }),
   default: Schema.optionalKey(ToolingVarLiteral).annotateKey({
     description: "Value used when the caller omits this flag.",
@@ -49,6 +58,7 @@ export const ToolingArgShape = Schema.Struct({
   }),
   description: Schema.optionalKey(Schema.String).annotateKey({
     description: "Help text shown for this positional argument.",
+    [SchemaNotCredentialAnnotationId]: true,
   }),
   required: Schema.optionalKey(Schema.Boolean).annotateKey({
     description: "Whether the caller must supply this positional argument.",

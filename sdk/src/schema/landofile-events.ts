@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { ToolingEnvironment } from "./environment-input.ts";
+import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
 import { EventCommandInputValue, EventForSelector } from "./event-plan.ts";
 import { executionSite, executionSiteKey } from "./execution-site.ts";
 import { layerMerge } from "./layer-merge.ts";
@@ -314,7 +315,12 @@ export const LandofileEvents = Schema.StructWithRest(
     "pre-destroy": lifecycleEventSteps("before app destroy"),
     "post-destroy": lifecycleEventSteps("after app destroy"),
   }),
-  [Schema.Record(Schema.String, layerMerge(Schema.Array(EventStep), REPLACE))],
+  [
+    Schema.Record(
+      Schema.String,
+      layerMerge(Schema.Array(EventStep), REPLACE).annotate({ [SchemaNotCredentialAnnotationId]: true }),
+    ),
+  ],
 ).annotate({
   identifier: "LandofileEvents",
   description: "Ordered tasks keyed by lifecycle or tooling event name, validated after tooling resolution.",

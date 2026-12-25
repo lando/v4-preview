@@ -414,7 +414,7 @@ const ComposeNetworkAttachment = Schema.StructWithRest(
     }),
   }),
   [ExtensionRecord],
-);
+).annotate({ [SchemaNotCredentialAnnotationId]: true });
 
 const ComposeNetworkAttachmentRecord = Schema.Record(Schema.String, ComposeNetworkAttachment);
 
@@ -642,6 +642,9 @@ export const ServiceFileConfig = Schema.Struct({
 });
 export type ServiceFileConfig = typeof ServiceFileConfig.Type;
 
+/** Keyed by a package name, which can look secret (`auth-token`); the version itself never is. */
+const PackageVersion = Schema.String.annotate({ [SchemaNotCredentialAnnotationId]: true });
+
 /**
  * The additive object form of `services.<name>.composer`, selecting a Composer
  * release and the global Composer packages installed alongside it.
@@ -651,7 +654,7 @@ export const PhpComposerConfig = Schema.Struct({
     description:
       "Composer major channel or exact checksum-pinned version; omitted selects the bundled release.",
   }),
-  packages: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)).annotate({
+  packages: Schema.optionalKey(Schema.Record(Schema.String, PackageVersion)).annotate({
     description: "Global Composer packages installed at build time, package name to version constraint.",
   }),
 }).annotate({
@@ -848,7 +851,7 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
       description:
         "PHP Composer selection: a major channel, an exact checksum-pinned version, false to skip install, or an object carrying a version and global packages.",
     }),
-    globals: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)).annotate({
+    globals: Schema.optionalKey(Schema.Record(Schema.String, PackageVersion)).annotate({
       description:
         "Global npm packages installed at build time, package name to version specifier; authored order is normalized.",
     }),
@@ -979,6 +982,7 @@ export const ServiceConfig = Object.assign(
   ServiceConfigWithExtensions.annotate({
     description:
       "Configuration of one named Landofile service, including its type, image and build inputs, mounts, endpoints, dependencies and supported extension fields.",
+    [SchemaNotCredentialAnnotationId]: true,
   }),
   {
     fields: ServiceConfigWithExtensions.schema.fields,
@@ -1151,6 +1155,7 @@ export const ToolingTaskShape = Schema.Struct({
 })
   .annotate({
     description: "Structured tooling task declaration in a Landofile or tooling include.",
+    [SchemaNotCredentialAnnotationId]: true,
   })
   .pipe(Schema.annotateEncoded({ landoAuthoredInput: "ToolingTaskShape" }));
 export type ToolingTaskShape = typeof ToolingTaskShape.Type;
@@ -1161,7 +1166,12 @@ const TOOLING_TASK_FORMS = {
 };
 const ToolingTaskShorthand = Schema.Union([
   Schema.Literal(false),
-  executionSite(admitsSecretReference(Schema.String, "lowered-command"), "tooling-task").check(
+  executionSite(
+    admitsSecretReference(Schema.String, "lowered-command").annotate({
+      [SchemaNotCredentialAnnotationId]: true,
+    }),
+    "tooling-task",
+  ).check(
     Schema.isMinLength(toolingTaskStringConstraints.minLength, {
       message: "Expected a non-empty command string; use false to disable a task",
     }),
@@ -1302,7 +1312,7 @@ const ComposeNamedResourceConfig = Schema.Struct({
   driver: Schema.optionalKey(Schema.String).annotateKey({
     description: "Runtime storage or network driver to use when creating the resource.",
   }),
-});
+}).annotate({ [SchemaNotCredentialAnnotationId]: true });
 
 const ComposeNamedNetworkConfig = Schema.Union([ComposeNamedResourceConfig, Schema.Null]).pipe(
   Schema.decodeTo(
@@ -1321,7 +1331,7 @@ const ComposeConfigConfig = Schema.Struct({
   name: Schema.optionalKey(Schema.String).annotateKey({
     description: "Runtime config name, independent of the key services use to reference it.",
   }),
-});
+}).annotate({ [SchemaNotCredentialAnnotationId]: true });
 
 const primaryServiceDescription =
   "Default service for exec (including ssh), tooling and event steps without a service, and share. If omitted, use the only service or, in a multi-service app, the service named web if present.";
@@ -1419,7 +1429,10 @@ const LandofileShapeBase = Schema.Struct({
     ),
   ).annotateKey({ description: "Services to build and run, keyed by service name." }),
   proxy: Schema.optionalKey(
-    Schema.Record(ServiceName, layerMerge(Schema.Array(RouteInput), ROUTE_MERGE)),
+    Schema.Record(
+      ServiceName,
+      layerMerge(Schema.Array(RouteInput), ROUTE_MERGE).annotate({ [SchemaNotCredentialAnnotationId]: true }),
+    ),
   ).annotateKey({ description: "Router routes keyed by the names of their target services." }),
   router: Schema.optionalKey(RouterConfig).annotate({
     description: "App-authored shared-router bind address and port policy.",

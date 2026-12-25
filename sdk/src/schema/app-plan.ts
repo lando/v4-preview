@@ -6,7 +6,7 @@ import { DatabaseConnection, KeyValueEndpoint, ServiceCreds } from "./database-c
 import { ServiceDotenvPlan } from "./dotenv-plan.ts";
 import { EngineIdentity } from "./engine-identity.ts";
 import { EQUALS_IN_ENVIRONMENT_NAME, isAssignableEnvironmentName } from "./environment-name.ts";
-import { Environment } from "./environment-value.ts";
+import { Environment, SchemaNotCredentialAnnotationId } from "./environment-value.ts";
 import { EventsPlan } from "./event-plan.ts";
 import { FileSyncSessionSpec } from "./file-sync-engine.ts";
 import { FileSyncPolicy } from "./file-sync-policy.ts";
@@ -198,7 +198,7 @@ export const ServicePlan = Schema.Union([
     nonSqlCreds: Schema.optionalKey(Schema.Never).annotate({
       description: "Non-SQL credentials cannot coexist with a database connection.",
     }),
-  }),
+  }).annotate({ [SchemaNotCredentialAnnotationId]: true }),
   Schema.Struct({
     ...ServicePlanFields,
     sqlite: Schema.optionalKey(Schema.Never).annotate({
@@ -208,7 +208,7 @@ export const ServicePlan = Schema.Union([
     nonSqlCreds: ServiceCreds.annotate({
       description: "Published non-SQL credentials, mutually exclusive with a database connection.",
     }),
-  }),
+  }).annotate({ [SchemaNotCredentialAnnotationId]: true }),
   Schema.Struct({
     ...ServicePlanFields,
     sqlite: SqliteTargetConfig.annotate({
@@ -216,7 +216,7 @@ export const ServicePlan = Schema.Union([
     }),
     connection: Schema.optionalKey(Schema.Never),
     nonSqlCreds: Schema.optionalKey(Schema.Never),
-  }),
+  }).annotate({ [SchemaNotCredentialAnnotationId]: true }),
 ]).annotate({
   description:
     "Resolved description of one service in an application plan. Includes its selected type, artifact, mounts, listeners, dependencies and configuration; it does not report whether the service is running.",

@@ -2,6 +2,7 @@ import { Schema } from "effect";
 
 import { AppPlanBase } from "./app-plan.ts";
 import { DataEndpoint, SnapshotHandle, VolumeRef } from "./data-transfer.ts";
+import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
 import { AppId, PortablePath, ServiceName } from "./primitives.ts";
 
 export const RemoteEnvId = Schema.String;
@@ -24,7 +25,9 @@ export const RemoteConfig = Schema.Struct({
   source: Schema.String.annotateKey({
     description: "Remote source specifier; the selected source plugin interprets its scheme and options.",
   }),
-}).pipe((self) => Schema.StructWithRest(self, [Schema.Record(Schema.String, Schema.Unknown)]));
+})
+  .pipe((self) => Schema.StructWithRest(self, [Schema.Record(Schema.String, Schema.Unknown)]))
+  .annotate({ [SchemaNotCredentialAnnotationId]: true });
 export type RemoteConfig = typeof RemoteConfig.Type;
 
 // ==== App remote results
@@ -59,7 +62,7 @@ export const DatasetBinding = Schema.Struct({
   path: Schema.optionalKey(PortablePath).annotateKey({
     description: "Portable path to the dataset within the target service.",
   }),
-});
+}).annotate({ [SchemaNotCredentialAnnotationId]: true });
 export type DatasetBinding = typeof DatasetBinding.Type;
 
 export const RemoteEnvironment = Schema.Struct({
