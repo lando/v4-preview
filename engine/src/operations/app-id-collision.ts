@@ -100,17 +100,18 @@ const nameEdit = Effect.fnUntraced(function* (target: DesiredAppTarget, name: st
   const { source } = target;
   const yaml = `name: ${yamlScalarText(name)}`;
   const typescript = `name: ${JSON.stringify(name)},`;
+  // A `!reset` leaves the app unnamed but keeps its `name:` key, and a second key would not load.
+  const named = target.landofile && landofileNameSource(target.landofile);
+  const verb = named?.kind === "folder" && named.reset !== true ? "add" : "change";
   if (source !== undefined) {
-    const verb = appIsUnnamed(target) ? "add" : "change";
     const file = source.kind === "file" ? source.name : "the Landofile you passed";
     return { verb, file, line: file.endsWith(".ts") ? typescript : yaml } satisfies NameEdit;
   }
   const provenance = provenanceOf(target.landofile);
-  // An override that already has a `name:` key, even one that resets it, is the line to change.
   const origin = provenance === undefined ? undefined : valueOriginAt(provenance.origins, ["name"]).source;
   if (origin !== undefined && (origin.layer === "local" || origin.layer === "user")) {
     const file = basename(origin.file);
-    return { verb: "change", file, line: file.endsWith(".ts") ? typescript : yaml } satisfies NameEdit;
+    return { verb, file, line: file.endsWith(".ts") ? typescript : yaml } satisfies NameEdit;
   }
   // The YAML and TypeScript forms of one layer cannot exist together.
   const local = yield* pathExists(join(target.root, ".lando.local.ts"), false);

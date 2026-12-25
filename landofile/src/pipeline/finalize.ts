@@ -267,12 +267,10 @@ export const finalizeLandofile = Effect.fn("Landofile.finalize")(function* (
       document = { ...decoded, name: context.folderName ?? (yield* folderAppName(context.appRoot)) };
       origins = {
         ...origins,
-        children: new Map(origins.children).set("name", {
-          source:
-            reset === undefined ? folderNameOrigin(file, layer) : folderNameOrigin(reset.file, reset.layer),
-          deleted: false,
-          children: new Map(),
-        }),
+        children: new Map(origins.children).set(
+          "name",
+          folderNameOrigin(reset ?? { file, layer }, reset !== undefined),
+        ),
       };
     } else document = { ...decoded, name: decoded.name };
     const compiled = LoadScopedLandofile.make({

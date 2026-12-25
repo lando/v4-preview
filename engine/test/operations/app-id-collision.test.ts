@@ -89,6 +89,7 @@ interface Named {
   readonly name: string | undefined;
   readonly layer?: LandofileLayer;
   readonly file?: string;
+  readonly reset?: boolean;
 }
 
 const seedApp = (provider: ReturnType<typeof resetProvider>, owner: AppPlan) =>
@@ -102,6 +103,7 @@ const collide = async (options: {
   readonly named?: Named;
   readonly applied?: readonly AppPlan[];
   readonly recordedName?: string;
+  readonly source?: DesiredAppTarget["source"];
   readonly provider?: ReturnType<typeof resetProvider>;
 }) => {
   const { mine, owner } = options;
@@ -158,12 +160,14 @@ const collide = async (options: {
           options.named.name,
           options.named.layer ?? "canonical",
           options.named.file ?? ".lando.yml",
+          options.named.reset,
         );
   const target: DesiredAppTarget = {
     plan: mine,
     root: mine.root,
     app: { kind: "user", id: mine.id, root: mine.root },
     ...(landofile === undefined ? {} : { landofile }),
+    ...(options.source === undefined ? {} : { source: options.source }),
   };
   return {
     target,
@@ -272,15 +276,24 @@ test.each([
   { name: "shop", layer: "user", file: ".lando.user.yml", line: "name: shop-feature" },
   { name: "shop", layer: "local", file: ".lando.local.ts", line: 'name: "shop-feature",' },
   // A `name: !reset` leaves the app unnamed but keeps the key, and a second key would not load.
-  { name: undefined, layer: "user", file: ".lando.user.yml", line: "name: shop-feature" },
+  { name: undefined, reset: true, layer: "user", file: ".lando.user.yml", line: "name: shop-feature" },
+  {
+    name: undefined,
+    reset: true,
+    layer: "canonical",
+    file: "ci.yml",
+    passed: true,
+    line: "name: shop-feature",
+  },
 ] as const)(
   "a `name:` key in $file is changed there (authored: $name)",
-  async ({ name, layer, file, line }) => {
+  async ({ line, name, layer, file, ...row }) => {
     const parent = workspace();
     const app = await collide({
       owner: appPlan({ root: directory(parent, "shop") }),
       mine: appPlan({ root: directory(parent, "shop-feature") }),
-      named: { name, layer, file },
+      named: { name, layer, file, reset: "reset" in row },
+      ...("passed" in row ? { source: { kind: "file", name: file } } : {}),
     });
 
     expect((await app.refuse()).remediation).toBe(
@@ -288,6 +301,29 @@ test.each([
     );
   },
 );
+
+test.each([
+  { layer: "local", file: ".lando.local.yml", where: ".lando.local.yml", line: "name: shop-feature" },
+  { layer: "user", file: ".lando.user.yml", where: ".lando.user.yml", line: "name: shop-feature" },
+  {
+    layer: "local",
+    file: ".lando.local.ts",
+    where: "the object that .lando.local.ts exports",
+    line: 'name: "shop-feature",',
+  },
+] as const)("an app whose only Landofile is $file gets the line added there", async (row) => {
+  const parent = workspace();
+  const mine = appPlan({ root: directory(parent, "shop-feature") });
+  const app = await collide({
+    owner: appPlan({ root: directory(parent, "shop") }),
+    mine,
+    named: { name: undefined, layer: row.layer, file: row.file },
+  });
+
+  expect((await app.refuse()).remediation).toBe(
+    `Give this app its own name: add this line to ${row.where}, then run \`lando start\` again.\n${row.line}`,
+  );
+});
 
 test("an existing TypeScript local layer gets a TypeScript line", async () => {
   const parent = workspace();

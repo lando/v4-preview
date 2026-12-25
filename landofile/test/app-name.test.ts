@@ -58,7 +58,7 @@ describe("the name of an app whose Landofile sets none", () => {
         const landofile = await load(root);
 
         expect(landofile.document.name).toBe("shop");
-        expect(landofileNameSource(landofile)).toEqual({ kind: "folder" });
+        expect(landofileNameSource(landofile)).toEqual({ kind: "folder", reset: true });
         expect(provenanceOf(landofile)?.origins.children.get("name")?.source).toMatchObject({
           file: join(root, ".lando.user.yml"),
           layer: "user",
