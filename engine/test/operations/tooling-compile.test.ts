@@ -94,7 +94,7 @@ describe("compileToolingInvocations", () => {
 
     // Then each step is separately addressable rather than collapsed into one invocation
     expect(invocations).toHaveLength(2);
-    expect(invocations[0]?.commands).toEqual([["sh", "-c", 'composer validate "$@"', "lando-tooling"]]);
+    expect(invocations[0]?.commands).toEqual([["sh", "-c", "composer validate", "lando-tooling"]]);
     expect(invocations[1]?.commands).toEqual([
       ["sh", "-c", 'vendor/bin/drush "$@"', "lando-tooling", "status", "--field=bootstrap"],
     ]);
