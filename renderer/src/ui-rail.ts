@@ -48,6 +48,7 @@ import {
   toneGlyph,
   truncateToWidth,
   wrapFieldToWidth,
+  wrapIndentedToWidth,
   wrapToWidth,
   wrapVerbatimToWidth,
 } from "./console-layout.ts";
@@ -764,7 +765,9 @@ const pushCodeBlock = (lines: string[], block: UiCodeBlock, budget: number, ctx:
     pushJsonCodeLines(lines, rawLines, budget, ctx);
     return;
   }
-  for (const line of rawLines) {
+  // Prose and other people's words keep to the box. Any other block stays whole, so it can be copied.
+  const pieces = lang === "text" ? rawLines.flatMap((line) => wrapIndentedToWidth(line, budget)) : rawLines;
+  for (const line of pieces) {
     lines.push(bodyLine(line, ctx));
   }
 };

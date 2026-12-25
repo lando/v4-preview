@@ -11,10 +11,9 @@ import {
 } from "@lando/landofile/host-code";
 import { isPathWithin } from "@lando/paths";
 import { resolveHostPath } from "@lando/paths/host-directory";
-import { ToolingCompileError, isErrnoCode } from "@lando/sdk/errors";
-import { ValidationIssuePath } from "@lando/sdk/schema";
+import { type HostApprovalRequest, ToolingCompileError, isErrnoCode } from "@lando/sdk/errors";
 import { HostEnvironment } from "@lando/sdk/services";
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 import { markInvocationRefusal } from "../tooling/event-errors.ts";
 import { physicalBind } from "./exposure-facts.ts";
 
@@ -205,51 +204,42 @@ export const coveredEventFiles = Effect.fnUntraced(function* (input: {
   return covered;
 });
 
-/** A file or app folder outside the project, or one that may be, in an approval that an event step got. */
-export const ApprovedOutsideFile = Schema.Struct({
-  step: Schema.Struct({ file: Schema.String, path: ValidationIssuePath }).annotate({
-    description: "The Landofile that declares the event step, and where in it.",
-  }),
-  path: Schema.String.annotate({ description: "The path the step gives its command." }),
-  leadsTo: Schema.Union([
-    Schema.Struct({ kind: Schema.Literals(["file", "dangling"]), target: Schema.String }),
-    Schema.Struct({ kind: Schema.Literals(["unreadable", "decided-at-run"]) }),
-  ]).annotate({
-    description:
-      "`file` is the file or folder `target`; `dangling` is a link to `target`, which does not exist; Lando cannot follow an `unreadable` path; and `decided-at-run` is an expression that has a value only when the step runs.",
-  }),
-});
-export type ApprovedOutsideFile = typeof ApprovedOutsideFile.Type;
+/** A path outside the project, or one that may be, as an approval item reports it. */
+export type OutsideApproval = NonNullable<HostApprovalRequest["outside"]>[number];
 
-/** A file or folder outside the project that an approved mount or secret gives a container. */
-export const ApprovedOutsidePath = Schema.Struct({
-  setting: Schema.Struct({ file: Schema.String, path: ValidationIssuePath }).annotate({
-    description: "The Landofile that declares the mount or secret, and where in it.",
-  }),
-  path: Schema.String.annotate({
-    description: "The path the setting gives, from the project's root when it starts inside the project.",
-  }),
-  leadsTo: Schema.Struct({ kind: Schema.Literal("path"), target: Schema.String }).annotate({
-    description: "`target` is the file or folder the path leads to, after every link.",
-  }),
-});
-export type ApprovedOutsidePath = typeof ApprovedOutsidePath.Type;
+export const outsideApproval = (path: string, file: OutsideFile | undefined): readonly OutsideApproval[] => {
+  switch (file?.kind) {
+    case undefined:
+    case "inside":
+      return [];
+    case "file":
+      return [{ path, leadsTo: { kind: "path", target: file.target } }];
+    case "dangling":
+      return [{ path, leadsTo: { kind: file.kind, target: file.target } }];
+    case "unreadable":
+      return [{ path, leadsTo: { kind: file.kind } }];
+    default:
+      return file satisfies never;
+  }
+};
 
 /** What someone deciding on an approval needs to know about the path. */
 export const describeOutsideFile = (
-  path: string,
-  file: OutsideFile | (ApprovedOutsideFile | ApprovedOutsidePath)["leadsTo"],
+  named: string,
+  file: OutsideFile | OutsideApproval["leadsTo"],
+  show: (path: string) => string = (path) => path,
 ): string => {
+  const path = show(named);
   switch (file.kind) {
     case "file":
     case "path":
-      return file.target === path
+      return file.target === named
         ? `${path} is outside the project`
-        : `${path} leads to ${file.target}, outside the project`;
+        : `${path} leads to ${show(file.target)}, outside the project`;
     case "inside":
-      return `${path} leads to ${file.target}, inside the project`;
+      return `${path} leads to ${show(file.target)}, inside the project`;
     case "dangling":
-      return `${path} is a link to ${file.target}, which does not exist`;
+      return `${path} is a link to ${show(file.target)}, which does not exist`;
     case "unreadable":
       return `Lando cannot tell where ${path} leads`;
     case "decided-at-run":

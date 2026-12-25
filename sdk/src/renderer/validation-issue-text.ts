@@ -1,16 +1,20 @@
 import type { TaggedErrorJson } from "../schema/machine-output.ts";
 import { formatValidationIssuePath } from "../schema/validation-issue-path.ts";
 
-const isTerminalControl = (codePoint: number): boolean =>
-  (codePoint >= 0x00 && codePoint <= 0x1f) || (codePoint >= 0x7f && codePoint <= 0x9f);
+// Control characters, line separators, and characters that show nothing or reorder what is around them.
+const UNSEEN = /[\p{Cc}\u2028\u2029\p{Default_Ignorable_Code_Point}]/u;
+const EMOJI_OR_UNSEEN = /\p{RGI_Emoji}|[\p{Cc}\u2028\u2029\p{Default_Ignorable_Code_Point}]/gv;
 
+/** Write out every character that a terminal would act on or hide. The joiners inside an emoji stay. */
 export const escapeDiagnosticText = (text: string): string =>
-  Array.from(text, (character) => {
-    const codePoint = character.codePointAt(0);
-    return codePoint !== undefined && isTerminalControl(codePoint)
-      ? `\\u${codePoint.toString(16).padStart(4, "0")}`
-      : character;
-  }).join("");
+  UNSEEN.test(text)
+    ? text.replace(EMOJI_OR_UNSEEN, (match) => {
+        const codePoint = match.codePointAt(0) ?? 0;
+        if (!UNSEEN.test(String.fromCodePoint(codePoint))) return match;
+        const hex = codePoint.toString(16);
+        return codePoint > 0xffff ? `\\u{${hex}}` : `\\u${hex.padStart(4, "0")}`;
+      })
+    : text;
 
 const issuePathText = (path: unknown): string | undefined => {
   if (!Array.isArray(path)) return undefined;

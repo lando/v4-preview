@@ -252,7 +252,8 @@ test("reports host script presence once, without script contents or a change to 
       severity: "info",
       path: [],
       source: { layer: "script", file: join(root, ".lando", "scripts", "ops", "demo.bun.sh"), path: [] },
-      message: "Project declares a host script.",
+      message: "Lando asks before it does this on your computer:",
+      detail: ["Run this script when you use `lando ops:demo`", "  A change to it asks again."],
     },
   ]);
 });

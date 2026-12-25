@@ -237,7 +237,14 @@ describe("public stop route withdrawal", () => {
       Effect.fail(
         new HostApprovalRequiredError({
           appRoot: "/srv/app",
-          items: [{ kind: "event-command", file: ".lando.yml", path: ["events", "post-stop", 0] }],
+          items: [
+            {
+              kind: "event-command",
+              file: ".lando.yml",
+              path: ["events", "post-stop", 0],
+              detail: ["run a step"],
+            },
+          ],
           message: "Host steps need approval.",
           remediation: "Run lando app:trust.",
         }),

@@ -295,22 +295,73 @@ export class ConfigWriteConflictError extends Schema.TaggedError<ConfigWriteConf
   },
 ) {}
 
+const HostApprovalPlace = {
+  file: Schema.String.annotate({ description: "The file that declares the item." }),
+  path: ValidationIssuePath.annotate({ description: "Where in the file. Empty when it is the whole file." }),
+};
+
+const ApprovedPath = Schema.Struct({
+  path: Schema.String.annotate({ description: "The path the project gives." }),
+  leadsTo: Schema.Union([
+    Schema.Struct({ kind: Schema.Literals(["path", "dangling"]), target: Schema.String }),
+    Schema.Struct({ kind: Schema.Literals(["unreadable", "decided-at-run"]) }),
+  ]).annotate({
+    description:
+      "`path` is the file or folder `target`, after every link; `dangling` is a link to `target`, which does not exist; Lando cannot follow an `unreadable` path; and `decided-at-run` is an expression that has a value only when the step runs.",
+  }),
+});
+
+/** One way a project asks to use the user's computer. */
+export const HostApprovalRequest = Schema.Struct({
+  kind: Schema.Literals([
+    "event-command",
+    "tooling-command",
+    "tooling-var",
+    "script",
+    "typescript",
+    "git-credentials",
+    "bind-mount",
+    "secret-file",
+    "container-security",
+    "readiness-command",
+    "agent-forwarding",
+  ]),
+  ...HostApprovalPlace,
+  detail: Schema.NonEmptyArray(Schema.String).annotate({
+    description:
+      "What the item does on this computer, in full, one entry for each line. Lines indented by four spaces or more are the project's own text; the others are Lando's. A line says so when part of the text is hidden.",
+  }),
+  outside: Schema.optionalKey(Schema.NonEmptyArray(ApprovedPath)).annotate({
+    description: "The paths outside the project that the item reaches, or may reach.",
+  }),
+});
+export type HostApprovalRequest = typeof HostApprovalRequest.Type;
+
+/** A check that failed before Lando could tell what the project asks for, so there is nothing to describe. */
+const HostApprovalFailure = Schema.Struct({
+  kind: Schema.Literals([
+    "approval-store",
+    "project-root",
+    "plan-exposure",
+    "scratch-infrastructure",
+    "template-host-exposure",
+  ]),
+  ...HostApprovalPlace,
+  detail: Schema.optionalKey(Schema.Never),
+  outside: Schema.optionalKey(Schema.Never),
+});
+
+export const HostApprovalItem = Schema.Union([HostApprovalRequest, HostApprovalFailure]);
+export type HostApprovalItem = typeof HostApprovalItem.Type;
+
 /** The project has covered host authority that the user has not approved. */
 export class HostApprovalRequiredError extends Schema.TaggedError<HostApprovalRequiredError>()(
   "HostApprovalRequiredError",
   {
     appRoot: Schema.String.annotate({ description: "Canonical root of the project requesting host access." }),
-    items: Schema.NonEmptyArray(
-      Schema.Struct({
-        kind: Schema.String,
-        file: Schema.String,
-        path: ValidationIssuePath,
-        detail: Schema.optionalKey(Schema.String).annotate({
-          description:
-            "What the item reaches when its location alone does not show it, such as a host path or a link's target.",
-        }),
-      }),
-    ).annotate({ description: "Locations requiring approval, without command bodies or secrets." }),
+    items: Schema.NonEmptyArray(HostApprovalItem).annotate({
+      description: "What the project asks to do on this computer, and where it says so.",
+    }),
     message: Schema.String,
     remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
   },

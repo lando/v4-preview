@@ -83,6 +83,7 @@ export const planTerminalFailure = <A, R, RE>(
         context: { commandId: options.command ?? "cli:unknown", coldConfig: options.context?.coldConfig },
         rendererMode: "plain",
         redactor,
+        io: options.io,
       });
       return Effect.succeed({ writes: [diagnosticLine(message)], exitCode });
     }
