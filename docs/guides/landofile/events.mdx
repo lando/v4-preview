@@ -57,7 +57,7 @@ events:
         LANDO_EVENT_APP_ROOT: "{{ event.app.root }}"
 ```
 
-The same rule covers a task that the step runs: if any part of the task runs on your computer, it covers the whole task. To also run such a task by hand, where there is no event, give the variable a fallback, such as `"{{ default(event.app.root, '') }}"`. `event.plan` holds your project's settings, so it works only in `if`.
+The same rule covers a task that the step runs: if any part of the task runs on your computer, it covers the whole task. To also run such a task by hand, where there is no event, give the variable a fallback, such as `"{{ default(event.app.root, '') }}"`. `event.plan` holds your project's settings, so it works only in `if`. A list or an object arrives in the variable as JSON; to get plain words, write `"{{ join(event.services, ' ') }}"`.
 
 If a step uses `event.*` anywhere else, `lando app:config:lint` names the field and what to write instead. So does every command that plans the app, such as `lando start`, `lando app:trust`, or a tooling command, and it stops there. `lando stop` and `lando destroy` still finish, and skip the Landofile's events with a warning.
 
