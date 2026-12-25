@@ -76,6 +76,7 @@ import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
 import { TOOLBOX_IMAGE } from "../../src/recipes/builtin/toolbox/image.ts";
 import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context.ts";
 import * as ScratchInitAppPortLayer from "../../src/runtime/scratch-init-port.ts";
+import { GIT_APP_MOUNT_TRUST } from "../_support/git-mount-trust.ts";
 import * as TestLandofileServiceLayer from "../_support/landofile-layer.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { agentEnvConfigServiceLayer } from "./agent-env-test-config.ts";
@@ -488,6 +489,7 @@ describe("scratchRun", () => {
         });
         expect(recorded.appliedPlans[0]?.services[ServiceName.make("web")]?.environment).toEqual({
           LANDO_HOST_IP: "host.lando.internal",
+          ...GIT_APP_MOUNT_TRUST,
           TOKEN: { _tag: "SecretRef", reference: "SCRATCH_TOKEN" },
         });
       } finally {

@@ -52,7 +52,13 @@ import { derivedServiceSource } from "./derived-source.ts";
 import { endpointsForRoutes, resolveRoute } from "./endpoint-routes.ts";
 import { servicePlanFromDraft } from "./extensions.ts";
 import { collectFileSyncEntries, plannedFileSyncPolicy } from "./file-sync.ts";
-import { type GitHostCheck, readGitDirectories, worktreeGitMounts } from "./git-host-checks.ts";
+import { withGitAppMountTrust } from "./git-app-mount-trust.ts";
+import {
+  type GitHostCheck,
+  containerSeesGit,
+  readGitDirectories,
+  worktreeGitMounts,
+} from "./git-host-checks.ts";
 import { applyServiceHome, homeIntentForArtifact } from "./home.ts";
 import { withLocalCaTrust } from "./local-ca-trust.ts";
 import { deriveMountOverlays, prepareServiceMounts, realizeServiceMounts } from "./mounts.ts";
@@ -278,7 +284,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       ordinaryReason: input.ordinaryFileSyncReason,
     });
     let gitDirectories: GitHostCheck["directories"] = null;
-    if (!accelerate && appMount !== undefined) {
+    if (appMount !== undefined && containerSeesGit(appMount, accelerate)) {
       const gitPath = `${appMount.source}/.git`;
       gitDirectories = yield* readGitDirectories(gitPath, appMount.target, input.fileSystem);
       gitHostChecks.push({ path: gitPath, target: appMount.target, directories: gitDirectories });
@@ -409,7 +415,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       input.providerCapabilities.hostReachability,
     );
     const servicePlan = {
-      ...withLocalCaTrust(planned, input.localCaSource, draft.base),
+      ...withLocalCaTrust(withGitAppMountTrust(planned), input.localCaSource, draft.base),
       ...(logSources.length === 0 ? {} : { logSources }),
       ...(entry.plannedPort === undefined ? {} : { plannedPort: entry.plannedPort }),
       ...(entry.keyValueEndpoint === undefined ? {} : { keyValueEndpoint: entry.keyValueEndpoint }),
