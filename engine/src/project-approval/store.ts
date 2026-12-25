@@ -7,7 +7,7 @@ import { ScratchForkApproval, forkCovers } from "./scratch-fork.ts";
 
 export const HOST_APPROVAL_VERSION = 2;
 
-/** How many approvals a project keeps. What the last yes was given for always stays, however much it is. */
+/** How many approvals a project keeps, besides Git credentials and all that the last yes was given for. */
 const PROJECT_LIMIT = 1000;
 
 const CoveredDigest = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u));
@@ -21,6 +21,9 @@ const Approval = Schema.Struct({
 export const HostApprovals = Schema.Array(Approval);
 type Approval = typeof Approval.Type;
 type Covered = Pick<Approval, "scope" | "digest">;
+
+/** A cached include never asks for its credentials again, so no review and no later yes speaks for these. */
+const isGitCredential = ({ scope }: Covered) => scope.startsWith("git:");
 
 /** Approvals that are saved together, once everything they came from is read. */
 export interface PendingApprovals {
@@ -118,20 +121,16 @@ export const makeHostApprovalStore = Effect.fnUntraced(function* (store: StateSt
         const older = entries.filter(
           (entry) => !renewed.has(answerKey(entry)) && !gone.has(answerKey(entry)),
         );
-        return [...older.reverse().filter(take).reverse(), ...renewed.values()];
+        const kept = older.reverse().filter((entry) => isGitCredential(entry) || take(entry));
+        return [...kept.reverse(), ...renewed.values()];
       },
       verify,
     );
   return {
-    /**
-     * What a new review of the project takes the place of. A cached include never asks for its credentials
-     * again, so a review can't speak for those.
-     */
+    /** What a new review of the project takes the place of. */
     replaceable: (canonicalRoot: string) =>
       Effect.map(bucket.get, (stored) =>
-        (stored ?? []).filter(
-          (entry) => entry.canonicalRoot === canonicalRoot && !entry.scope.startsWith("git:"),
-        ),
+        (stored ?? []).filter((entry) => entry.canonicalRoot === canonicalRoot && !isGitCredential(entry)),
       ),
     /** Those that still need an approval. */
     missing: Effect.fnUntraced(function* <Grant extends Covered>(

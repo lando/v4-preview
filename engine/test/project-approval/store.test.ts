@@ -101,6 +101,22 @@ test("one request may need more approvals than a project keeps", async () => {
   );
 });
 
+test("Git credentials outlive any number of newer approvals", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const store = yield* makeHostApprovalStore(makeTestStateStore().service);
+      const git = grantOf("git:repository");
+      yield* store.approve("/app", [git], verified);
+      yield* store.approve(
+        "/app",
+        Array.from({ length: 1010 }, (_, at) => grantOf(`at:${at}`)),
+        verified,
+      );
+      expect(yield* store.missing("/app", [git])).toEqual([]);
+    }),
+  );
+});
+
 test("a yes for one project leaves another with more approvals than a project keeps", async () => {
   await Effect.runPromise(
     Effect.gen(function* () {
