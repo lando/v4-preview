@@ -44,6 +44,7 @@ import {
   isEventBoundaryError,
   isEventRuntimeError,
 } from "../tooling/event-errors.ts";
+import { eventExpressionContext } from "../tooling/event-expression-context.ts";
 import { EventStepCompileError, compileEventStepProgram } from "../tooling/step-compiler.ts";
 import type { ToolingCommandStepLeaf } from "../tooling/step-program.ts";
 import { runToolingStepProgram } from "../tooling/step-runner.ts";
@@ -534,7 +535,7 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
           ]),
         })),
       ).pipe(mapFailureErrors((error) => eventError(error, event, first.step, redactor, first.source)));
-      const context: ExpressionContext = payload === undefined ? {} : { event: payload };
+      const context = eventExpressionContext(payload);
       const environmentResolver = yield* Effect.serviceOption(EnvironmentValueResolver);
       const processRunner = yield* Effect.serviceOption(ProcessRunner);
       const builds = yield* Effect.serviceOption(BuildOrchestrator);
