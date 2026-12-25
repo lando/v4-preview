@@ -105,7 +105,7 @@ const collide = async (options: {
   readonly applied?: readonly AppPlan[];
   readonly recordedName?: string;
   readonly source?: DesiredAppTarget["source"];
-  readonly runtime?: "running" | "stopped";
+  readonly runtime?: "idle";
   readonly provider?: ReturnType<typeof resetProvider>;
 }) => {
   const { mine, owner } = options;
@@ -259,7 +259,7 @@ test("a dry run without a running runtime refuses a name Lando recorded for anot
     mine: appPlan({ root: directory(parent, "shop-feature") }),
     applied: [owner],
     named: { name: "shop" },
-    runtime: "stopped",
+    runtime: "idle",
   });
 
   const error = await app.run(Effect.flip(previewAppChanges({ operation: "start" }, app.target)));
@@ -269,7 +269,7 @@ test("a dry run without a running runtime refuses a name Lando recorded for anot
     ownerRoot: owner.root,
     suggested: "shop-feature",
   });
-  // A dry run never asks a stopped runtime for its containers, because that can start it.
+  // A dry run never asks an idle runtime for its containers, because that can start it.
   expect(app.listsBeforeFirstEvent()).toBe(0);
 });
 
