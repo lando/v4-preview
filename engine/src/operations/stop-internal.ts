@@ -277,9 +277,14 @@ export const runStopPlan = Effect.fnUntraced(function* (
   } = plan;
   const quiesceRetained = provider.quiesceRetainedFileSync;
   const retainedWriters = plan.kind === "running" ? plan.retainedWriters : undefined;
-  // Windows still removes the retained writers of an unfinished accelerated start before stopping.
+  // Windows still removes the retained writers of an unfinished accelerated start before stopping, unless
+  // a session already failed: the drain below refuses then, and the containers must outlive that refusal.
   let retainedRemoved: readonly ContainerBringDownReceipt[] = [];
-  if (retainedWriters !== undefined && quiesceRetained !== undefined) {
+  if (
+    retainedWriters !== undefined &&
+    quiesceRetained !== undefined &&
+    sessions.every(({ status }) => status !== "errored")
+  ) {
     const before = yield* provider.list({ app: teardownPlan.id, includeUnplanned: true });
     yield* quiesceRetained(retainedWriters);
     retainedRemoved = before.flatMap((row) =>
