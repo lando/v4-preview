@@ -24,6 +24,8 @@ import { LIFECYCLE_COMMAND_EVENTS } from "../commands/event-command-policy.ts";
 import {
   type DesiredAppTarget,
   type ResolvedAppTarget,
+  planLoadedApp,
+  plannedAppTarget,
   reloadAppliedTargetAsDesired,
   resolveDesiredAppTargetReadOnly,
   withTargetPlan,
@@ -33,7 +35,7 @@ import { routeUrlRouterError } from "../lifecycle/route-url-bindings.ts";
 import { projectServiceCertificates } from "../lifecycle/service-certificates.ts";
 import { judgeVolumeOwners } from "../lifecycle/volume-location.ts";
 import { assertParkedServicesSupported } from "../planner/resource-capabilities.ts";
-import { ReserveProjectApprovalPrompt, refusePreviewApproval } from "../project-approval/authorize.ts";
+import { ProjectApprovalPrompt } from "../project-approval/authorize.ts";
 import { recheckProjectExposure } from "../project-approval/exposure.ts";
 import { ensureAppPlacementState, requireOwningEngine } from "../providers/app-placement.ts";
 import { observeRuntime } from "../providers/runtime-observation.ts";
@@ -486,10 +488,19 @@ export const previewAppChanges = Effect.fn("AppOperation.previewChanges")(
         ? yield* resolveDesiredAppTargetReadOnly(PLANNING.purpose)
         : resolved.phase === "applied"
           ? yield* reloadAppliedTargetAsDesired(resolved, PLANNING)
-          : resolved;
+          : resolved.landofile === undefined
+            ? resolved
+            : // An app handle plans for containers that exist, which asks for no approval.
+              {
+                ...resolved,
+                ...plannedAppTarget(
+                  yield* planLoadedApp(resolved.landofile, PLANNING),
+                  resolved.landofile,
+                  PLANNING,
+                ),
+              };
     return yield* previewTarget(options, yield* reconcileDesiredDataIdentity(target, PLANNING));
   },
   Effect.scoped,
-  // An unapproved project fails as it does without a terminal: a preview never asks for approval.
-  Effect.provideService(ReserveProjectApprovalPrompt, refusePreviewApproval),
+  Effect.provideService(ProjectApprovalPrompt, { allowed: false, dryRun: "preview" }),
 );

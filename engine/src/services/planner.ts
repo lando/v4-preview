@@ -22,7 +22,7 @@ import { declaredCapabilitiesFrom, planWithCapabilitySource } from "../planner/c
 import { readAppDataIdentity } from "../planner/data-identity.ts";
 import { DEFAULT_ROUTER_DOMAIN } from "../planner/naming.ts";
 import { FileSyncPolicy } from "../plugins/file-sync-policy.ts";
-import { ReserveProjectApprovalPrompt, pinProjectApprovalRoot } from "../project-approval/authorize.ts";
+import { ProjectApprovalPrompt, pinProjectApprovalRoot } from "../project-approval/authorize.ts";
 import { isUnsafeScratchId, scratchPathsFor } from "../scratch-app/identity.ts";
 
 export { AppPlanner } from "@lando/sdk/services";
@@ -45,7 +45,7 @@ export const layer = Layer.effect(
       plan: Effect.fn("AppPlanner.plan")(function* (landofile, options) {
         const registry = yield* RuntimeProviderRegistry;
         // The layer's context below would replace the caller's, and with it a preview's refusal.
-        const reserveApproval = yield* ReserveProjectApprovalPrompt;
+        const prompt = yield* ProjectApprovalPrompt;
         const kind = options.kind ?? "user";
         const projectRoot = landofile.context.appRoot;
         const scratchName = landofile.document.name;
@@ -116,7 +116,7 @@ export const layer = Layer.effect(
               purpose: options.purpose,
               ...(options.readOnly === true ? { readOnly: true } : {}),
             }).pipe(
-              Effect.provideService(ReserveProjectApprovalPrompt, reserveApproval),
+              Effect.provideService(ProjectApprovalPrompt, prompt),
               Effect.provide(context),
               Effect.provideService(FileSyncPolicy, policy),
             ),

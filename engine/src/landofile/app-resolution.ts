@@ -225,34 +225,27 @@ export const reloadAppTarget = (
  * `capabilities` selects what the replan may consult: activation runs live, while tooling uses
  * the same offline mode ordinary tooling planning uses so a host-only task needs no provider.
  */
-export const reloadAppliedTargetAsDesired = (
+export const reloadAppliedTargetAsDesired = Effect.fnUntraced(function* (
   target: Extract<ResolvedAppTarget, { readonly phase: "applied" }>,
   options: PlanLoadedOptions,
-) =>
-  reloadAppTarget(target, { readOnly: false, ...options }).pipe(
-    Effect.flatMap((reloaded) => {
-      if (reloaded.plan.id !== target.plan.id) {
-        return Effect.fail(
-          new AppResolveError({
-            reason: "mismatch",
-            detail: "app-identity",
-            message: `The Landofile at ${target.root} describes app ${reloaded.plan.id} but ${target.plan.id} is applied.`,
-            remediation:
-              "Restore the Landofile that describes the applied app, or destroy it and open the renamed app explicitly.",
-          }),
-        );
-      }
-      if (reloaded.plan.root !== target.plan.root) {
-        return Effect.fail(
-          new AppResolveError({
-            reason: "mismatch",
-            detail: "canonical-root",
-            message: `The recorded app root ${target.plan.root} now resolves to ${reloaded.plan.root}.`,
-            remediation:
-              "Restore the recorded path, or destroy the applied app and open the moved app explicitly.",
-          }),
-        );
-      }
-      return Effect.succeed(reloaded);
-    }),
-  );
+) {
+  // Planning can ask for approval, which must not be about the project in another directory.
+  const root = yield* canonicalAppRoot(planAppIdentity(target.plan).appRoot);
+  if (root !== target.plan.root)
+    return yield* new AppResolveError({
+      reason: "mismatch",
+      detail: "canonical-root",
+      message: `The recorded app root ${target.plan.root} now resolves to ${root}.`,
+      remediation: "Restore the recorded path, or destroy the applied app and open the moved app explicitly.",
+    });
+  const reloaded = yield* reloadAppTarget(target, { readOnly: false, ...options });
+  if (reloaded.plan.id !== target.plan.id)
+    return yield* new AppResolveError({
+      reason: "mismatch",
+      detail: "app-identity",
+      message: `The Landofile at ${target.root} describes app ${reloaded.plan.id} but ${target.plan.id} is applied.`,
+      remediation:
+        "Restore the Landofile that describes the applied app, or destroy it and open the renamed app explicitly.",
+    });
+  return reloaded;
+});

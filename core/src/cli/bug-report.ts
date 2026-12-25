@@ -4,6 +4,7 @@ import {
   socketAdvice,
   splitGuidanceSentences,
 } from "@lando/container-runtime/podman/socket-guidance";
+import { wasDeclined } from "@lando/engine/project-approval/declined";
 import { type ColdConfigSnapshot, resolveLandoRoots } from "@lando/paths";
 import { InvalidConfigFile, InvalidConfigRoot, RejectedEnvRoot } from "@lando/paths/config-sources";
 import { createStandaloneRedactor } from "@lando/redaction/service";
@@ -230,6 +231,7 @@ const refusedSteps = (error: typeof TaggedErrorJson.Type, redact: RedactComponen
 const diagnosticFields = (
   error: typeof TaggedErrorJson.Type,
   redact: RedactComponent,
+  human: boolean,
   templateExposures?: readonly string[],
 ): ReadonlyArray<readonly [string, string]> => {
   const out: Array<readonly [string, string]> = [];
@@ -259,6 +261,7 @@ const diagnosticFields = (
       error._tag === "HostApprovalRequiredError" &&
       Schema.is(HostApprovalRequiredError.fields.items)(value)
     ) {
+      if (human && wasDeclined(value)) continue;
       const root = asString(error.appRoot) ?? "";
       const items = value.map((item) => hostApprovalItemLines(item, root).map(redact).join("\n"));
       out.push([key, `\n${items.join("\n\n")}\n`]);
@@ -532,7 +535,7 @@ export const buildBugReport = (
   const causeFields = causes
     .toReversed()
     .reduce<ReadonlyArray<readonly [string, string]>>(
-      (fields, cause) => mergeExtraFields(fields, diagnosticFields(cause, redactor.redactString)),
+      (fields, cause) => mergeExtraFields(fields, diagnosticFields(cause, redactor.redactString, human)),
       [],
     );
   const deepest = causes.at(-1);
@@ -542,7 +545,7 @@ export const buildBugReport = (
       ...causeFields,
     ],
     [
-      ...diagnosticFields(error, redactor.redactString, templateExposures),
+      ...diagnosticFields(error, redactor.redactString, human, templateExposures),
       ...contextFields(input.failureContext, redactor.redactString),
     ],
   );
@@ -591,13 +594,16 @@ export const buildBugReport = (
       ? {}
       : {
           additionalErrors: input.additionalErrors.map(({ role, error: additionalError }) => {
-            const additional = buildBugReport({
-              ...input,
-              redactor,
-              error: additionalError,
-              additionalErrors: [],
-              failureContext: undefined,
-            });
+            const additional = buildBugReport(
+              {
+                ...input,
+                redactor,
+                error: additionalError,
+                additionalErrors: [],
+                failureContext: undefined,
+              },
+              human,
+            );
             const identity = [
               ["appId", additional.appId, appId],
               ["providerId", additional.providerId, providerId],

@@ -16,6 +16,8 @@ export interface ApprovalText {
   readonly assigned: (name: string, value: string) => string;
   /** A block of the project's own lines, such as a command. */
   readonly lines: (text: string) => readonly string[];
+  /** Set when items are read as one text. Returns true from the second time it gets a `key`. */
+  readonly repeats?: ((key: string) => boolean) | undefined;
 }
 
 /** A headline, then lines whose indentation says whose words they are, as `projectTextLines` explains. */
@@ -64,6 +66,7 @@ const LATER =
 export const writeApproval = (
   { describe, ...item }: PendingApproval,
   mask: ApprovalMask = reportApprovalMask(createRedactor("secrets")),
+  repeats?: ApprovalText["repeats"],
 ): HostApprovalRequest => {
   let hidden = false;
   let later = false;
@@ -81,6 +84,7 @@ export const writeApproval = (
     assigned: (name, value) =>
       `${quoteProjectText(text(name))}=${quoteProjectText(project(value, mask.assigned(name, value)))}`,
     lines: (value) => projectTextLines(text(value)),
+    repeats,
   });
   const settled = (line: string) => hide(line, mask.line(line));
   const detail: ApprovalDetail = [settled(headline), ...body.map(settled), ...(later ? [LATER] : [])];
@@ -108,9 +112,10 @@ export const saysTheSame = (left: HostApprovalItem, right: HostApprovalItem) => 
 export const writeApprovals = (
   items: Arr.NonEmptyReadonlyArray<PendingApproval | ReportedFailure>,
   mask?: ApprovalMask,
+  repeats?: ApprovalText["repeats"],
 ): Arr.NonEmptyReadonlyArray<HostApprovalItem> =>
   Arr.dedupeWith(
-    Arr.map(items, (item) => ("describe" in item ? writeApproval(item, mask) : item)),
+    Arr.map(items, (item) => ("describe" in item ? writeApproval(item, mask, repeats) : item)),
     saysTheSame,
   );
 

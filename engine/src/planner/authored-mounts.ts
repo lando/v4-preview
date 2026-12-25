@@ -1,8 +1,8 @@
 import { posix, win32 } from "node:path";
 import { reservedHelperTargetConflict } from "@lando/container-runtime/container-helper";
 import { LandofileValidationError } from "@lando/sdk/errors";
-import type { MountPlan, ServiceConfig, ValidationIssuePath } from "@lando/sdk/schema";
-import { landoServiceStorageName, mountTargetCovers } from "@lando/sdk/schema";
+import type { BindMountPlan, MountPlan, ServiceConfig, ValidationIssuePath } from "@lando/sdk/schema";
+import { canonicalMountEntry, landoServiceStorageName, mountTargetCovers } from "@lando/sdk/schema";
 import { compileConfigMounts } from "./authored-config-mounts.ts";
 import {
   type CompiledAuthoredMount,
@@ -207,6 +207,13 @@ export const compileAuthoredMounts = (
     storageByTarget,
   };
 };
+
+/** `bind` with one spelling of each path it excludes or includes. */
+export const canonicalBind = (bind: BindMountPlan): BindMountPlan => ({
+  ...bind,
+  ...(bind.excludes && { excludes: [...new Set(bind.excludes.map(canonicalMountEntry))] }),
+  ...(bind.includes && { includes: [...new Set(bind.includes.map(canonicalMountEntry))] }),
+});
 
 /**
  * Checks that need only authored input, shared by `app:config:lint` and
