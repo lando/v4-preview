@@ -53,6 +53,26 @@ export class AppIdReservedError extends Schema.TaggedError<AppIdReservedError>()
 }
 
 /**
+ * Another app already uses this app's id on the same container engine. Raised by
+ * a start, restart, rebuild, storage reset, or tooling auto-start before it
+ * changes anything. Volumes are named after the folder's recorded data name, so
+ * for a volume `appId` is that data name's id.
+ */
+export class AppIdCollisionError extends Schema.TaggedError<AppIdCollisionError>()("AppIdCollisionError", {
+  message: Schema.String,
+  appId: Schema.String,
+  appRoot: Schema.String,
+  ownerRoot: Schema.String,
+  /** Set only when the other app was started from another Lando data root. */
+  ownerDataRoot: Schema.optionalKey(Schema.String),
+  /** The kind of resource that proved the other app owns the id. */
+  resource: Schema.Literals(["container", "volume"]),
+  /** A free-looking name for this app; absent when a new name would not help. */
+  suggested: Schema.optionalKey(Schema.String),
+  remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
+}) {}
+
+/**
  * Umbrella error for global-app state transitions and path management
  * performed by `GlobalAppService`.
  */
