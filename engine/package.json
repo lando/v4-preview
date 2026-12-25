@@ -231,6 +231,7 @@
     "./project-approval/host-code": "./src/project-approval/host-code.ts",
     "./project-approval/masking": "./src/project-approval/masking.ts",
     "./project-approval/outside-files": "./src/project-approval/outside-files.ts",
+    "./project-approval/plan-exposure": "./src/project-approval/plan-exposure.ts",
     "./project-approval/scratch-fork": "./src/project-approval/scratch-fork.ts",
     "./project-approval/scripts": "./src/project-approval/scripts.ts",
     "./project-approval/store": "./src/project-approval/store.ts",

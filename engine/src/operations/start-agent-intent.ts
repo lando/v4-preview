@@ -83,7 +83,7 @@ export const resolveStartAgentIntent = <Extension, Intent extends { readonly soc
           plan,
           ...(globalConfig === undefined ? {} : { globalConfig }),
         },
-        "ask",
+        "check",
       ).pipe(Effect.catchTag("LandofileValidationError", () => Effect.fail(refused())));
     } else if (extension !== undefined) {
       return yield* refused();

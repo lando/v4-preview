@@ -15,10 +15,12 @@ import { resolveStartAgentIntent } from "../../src/operations/start-agent-intent
 import { resolveStartGpgAgentIntent } from "../../src/operations/start-gpg-agent-intent.ts";
 import { resolveStartSshAgentIntent } from "../../src/operations/start-ssh-agent-intent.ts";
 import { projectApprovalLayer } from "../../src/project-approval/authorize.ts";
+import { requireProjectExposures } from "../../src/project-approval/exposure.ts";
 import { gpgAgentPlanExtension, resolveGpgAgentIntent } from "../../src/subsystems/gpg-agent/intent.ts";
 import { gpgAgentEligibleServices } from "../../src/subsystems/gpg-agent/overlay.ts";
 import { resolveSshAgentIntent, sshAgentPlanExtension } from "../../src/subsystems/ssh/intent.ts";
 import { sshAgentEligibleServices } from "../../src/subsystems/ssh-agent/overlay.ts";
+import { approvedToolingFixture } from "../_support/project-tooling-approval.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
 import { plan } from "../subsystems/gpg-agent/fixture.ts";
 
@@ -105,27 +107,33 @@ const loadFailure = new LandofileParseError({
 });
 
 const withApprovedSyntheticAgent = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  effect.pipe(
-    Effect.provide(projectApprovalLayer(undefined, () => Effect.succeed(true))),
-    Effect.provideService(StateStore, makeTestStateStore().service),
-  );
+  effect.pipe(Effect.provide(approvedToolingFixture(eligiblePlan.root)));
 
 for (const agent of cases) {
   test(`${agent.label} checks the selected host socket at start and exempts managed defaults`, async () => {
     const store = makeTestStateStore().service;
     const field = agent.label === "SSH" ? "sshAgent" : "gpgAgent";
-    const resolve = (context: typeof landofile, decide?: () => Effect.Effect<boolean>) =>
-      agent
-        .existing({ ...target, landofile: context })
-        .pipe(
-          Effect.provide(projectApprovalLayer(undefined, decide)),
-          Effect.provideService(StateStore, store),
-        );
+    const approving = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      effect.pipe(
+        Effect.provide(projectApprovalLayer(undefined, () => Effect.succeed(true))),
+        Effect.provideService(StateStore, store),
+      );
+    // The start asks when it plans the app, so by now a yes comes too late.
+    const resolve = (context: typeof landofile) =>
+      approving(agent.existing({ ...target, landofile: context }));
     const denied = await Effect.runPromise(Effect.flip(resolve(landofile)));
     expect(denied).toBeInstanceOf(HostApprovalRequiredError);
     if (denied._tag === "HostApprovalRequiredError")
       expect(denied.items[0]).toMatchObject({ kind: "agent-forwarding", path: [field, expect.any(String)] });
-    expect(await Effect.runPromise(resolve(landofile, () => Effect.succeed(true)))).toEqual(agent.configured);
+    await Effect.runPromise(
+      approving(
+        requireProjectExposures(
+          { landofile, plan: eligiblePlan, agent: agent.label === "SSH" ? "ssh" : "gpg" },
+          "ask",
+        ),
+      ),
+    );
+    expect(await Effect.runPromise(resolve(landofile))).toEqual(agent.configured);
     const modified = literalTestLandofile({
       ...landofile.document,
       [field]: { ...landofile.document[field], socket: "/app/other-inert-agent" },

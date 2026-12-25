@@ -24,8 +24,14 @@ import { Effect } from "effect";
 import { effectiveToolingForPlan, toolingSourceResolverForPlan } from "../planner/effective-tooling.ts";
 import type { KnownEventSetResolution } from "../planner/event-set.ts";
 import { invocationAuthorityForPlan, shownSitesForPlan } from "../planner/invocation-authority.ts";
+import { planUsesEphemeralSteps } from "../planner/resource-capabilities.ts";
 import { installedPluginCommands } from "../plugins/contribution-graph.ts";
-import { type ApprovalGrant, ProjectApprovals, missingProjectApproval } from "./authorize.ts";
+import {
+  type ApprovalGrant,
+  ProjectApprovals,
+  missingProjectApproval,
+  requireApprovals,
+} from "./authorize.ts";
 import {
   recheckProjectExposure,
   rememberProjectExposure,
@@ -34,7 +40,7 @@ import {
 } from "./exposure.ts";
 import type { ExposureInput } from "./exposure-facts.ts";
 import { retainGeneratedGlobalDefaults } from "./global-defaults.ts";
-import { type HostCode, eventGrant, taskGrant } from "./host-code.ts";
+import { type HostCode, eventGrant, projectRequest, taskGrant } from "./host-code.ts";
 import { findOutsideFiles } from "./outside-files.ts";
 import { ScratchForkApproval } from "./scratch-fork.ts";
 import { reviewProjectScript } from "./scripts.ts";
@@ -179,6 +185,25 @@ export const eventStepGrants = Effect.fnUntraced(function* (
   });
   return grants.flat();
 });
+
+/**
+ * Ask about the steps of `events`, before a command that runs them changes anything. After a "no" the
+ * command goes on until it reaches a step that is not approved, and that step refuses to run.
+ */
+export const askAboutEventSteps = Effect.fnUntraced(
+  function* (plan: AppPlan, events: readonly LandofileEventName[]) {
+    const steps = yield* eventStepGrants(plan, events);
+    // A step in a container of its own gives that container all that the service may use.
+    const reviewed = planUsesEphemeralSteps(
+      Object.fromEntries(events.map((event) => [event, plan.events?.[event] ?? []])),
+    )
+      ? reviewedInput(plan)
+      : undefined;
+    if (reviewed !== undefined) return yield* requireProjectExposures({ ...reviewed, plan }, "ask", steps);
+    if (steps.length > 0) yield* requireApprovals(yield* projectRequest(String(plan.root), steps), "ask");
+  },
+  Effect.catch(() => Effect.void),
+);
 
 export const planExposureGate = Effect.fnUntraced(function* (
   input: {

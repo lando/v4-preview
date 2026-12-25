@@ -26,6 +26,7 @@ import { Clock, type Context, Effect, Option, Result } from "effect";
 import { resolveConnectionClientTask } from "../planner/connection-client-task.ts";
 import { effectiveToolingForPlan, toolingSourcePathForPlan } from "../planner/effective-tooling.ts";
 import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
+import { ApprovalsSettled } from "../project-approval/authorize.ts";
 import { inlineScratchInvocation } from "../services/event-command-executor.ts";
 import { type EventRuntimeError, isEventRuntimeError } from "../tooling/event-errors.ts";
 import { checkToolingService } from "../tooling/service-target.ts";
@@ -472,6 +473,8 @@ export const makeEventStepRunners = (
           ).pipe(
             mapFailures((error) => (isEventRuntimeError(error) ? error : stepFailure(options, leaf, error))),
             Effect.flatMap((execution) => finish(options, execution)),
+            // Another app that a step of the user's own starts may still ask.
+            leaf.source === "project" ? Effect.provideService(ApprovalsSettled, true) : (step) => step,
           ),
     );
   return {

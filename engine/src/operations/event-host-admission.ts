@@ -70,7 +70,7 @@ const requireStep = Effect.fnUntraced(function* (
   sites: readonly EventHostSite[],
 ) {
   const grant = yield* stepGrant(event, index, sites);
-  yield* requireApprovals(yield* projectRequest(String(plan.root), [grant]), "ask");
+  yield* requireApprovals(yield* projectRequest(String(plan.root), [grant]), "check");
 });
 
 /** Approve a project step whose own command runs on the host, whatever planning made of it. */

@@ -7,6 +7,7 @@ import type {
 } from "@lando/sdk/services";
 import { Effect } from "effect";
 
+import { ApprovalsSettled } from "../project-approval/authorize.ts";
 import type { EventRuntimeError } from "../tooling/event-errors.ts";
 import { runAppEvent } from "./events.ts";
 import {
@@ -55,12 +56,15 @@ export const runBracketedInvocations = Effect.fnUntraced(function* <E = never>(
     for (const name of prepared.parked ?? []) if (!parked.includes(name)) parked.push(name);
   };
   const prepare = input.prepareContainerStep;
+  const settled = yield* ApprovalsSettled;
   const prepareBracketStep: PrepareContainerStep<E> | undefined =
     prepare === undefined
       ? undefined
       : (provider, step) =>
           prepare(provider, { ...step, bracket: true }).pipe(
             Effect.tap((prepared) => Effect.sync(() => record(prepared))),
+            // The step may only check, but starting its idle app asks like any other start.
+            Effect.provideService(ApprovalsSettled, settled),
           );
   const eventOptions = {
     ...(input.signal === undefined ? {} : { signal: input.signal }),
