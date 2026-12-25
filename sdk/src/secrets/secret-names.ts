@@ -135,3 +135,8 @@ const COUNT_NAME = /(?:^|\.)tokens$|(?:^|\.)tokens?\.(?:counts?|used|usage|limit
 /** A name that reads as a number of tokens: `prompt_tokens`, `tokenCount`. */
 export const isTokenCountName = (name: string): boolean =>
   COUNT_NAME.test(nameSegments(name).join(".")) && !name.includes(DEFAULT_SECRET_ENV_PREFIX);
+
+/** An input whose name alone makes every value secret: `api_token` and `api_tokens`, not `max_tokens`. */
+export const isSecretInputName = (name: string): boolean =>
+  isSecretEnvName(name) &&
+  !(isTokenCountName(name) && !nameSegments(name).some((segment) => KEY_QUALIFIERS.has(segment)));

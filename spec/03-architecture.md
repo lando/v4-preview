@@ -198,7 +198,7 @@ Both shells MUST provide the generated layer for the resolved level, run with sc
 
 ### 3.7 Secret redaction
 
-Tooling computed vars marked `sensitive: true` or recognized by `isSecretEnvName` register immediately after capture and before the next var runs (§8.5.3). Sensitive caller overrides register before preparation. Their values travel in the invocation's accumulated redaction tokens through host/provider steps, results, and event error projection; a failing or overflowing sensitive var withholds its own diagnostics entirely.
+Tooling computed vars marked `sensitive: true` or recognized by `isSecretInputName`, and a value that is no number under a name that counts tokens, register immediately after capture and before the next var runs (§8.5.3). Sensitive caller overrides register before preparation. Their values travel in the invocation's accumulated redaction tokens through host/provider steps, results, and event error projection; a failing or overflowing sensitive var withholds its own diagnostics entirely.
 
 Redaction is one non-replaceable security invariant shared by logs, events, runners, network and data movement, managed files, build and doctor output, telemetry, config translation, caches, and executable-guide transcripts.
 

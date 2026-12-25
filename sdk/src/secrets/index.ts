@@ -34,6 +34,7 @@ export {
   DEFAULT_SECRET_ENV_PREFIX,
   isSecretEnvName,
   isSecretFieldName,
+  isSecretInputName,
   isSecretStructuralName,
   isSignedQueryName,
   nameSegments,

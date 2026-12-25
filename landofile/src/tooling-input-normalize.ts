@@ -9,7 +9,7 @@ import {
   ToolingInputRevision,
   type ValidationIssue,
 } from "@lando/sdk/schema";
-import { isSecretEnvName } from "@lando/sdk/secrets";
+import { isSecretEnvName, isSecretInputName, isTokenCountField } from "@lando/sdk/secrets";
 import { Result } from "effect";
 import {
   type ToolingInspection,
@@ -19,6 +19,10 @@ import {
 import { toolingIssue } from "./tooling-issues.ts";
 
 export type { ToolingInspection, ToolingNormalizationSource } from "./tooling-inspection.ts";
+
+/** A name that counts tokens is no secret by itself, but a default or choice under it can be. */
+const holdsSecret = (name: string, value: unknown): boolean =>
+  isSecretEnvName(name) && [value].flat().some((item) => !isTokenCountField(name, item));
 
 export const inspectToolingInput = (authored: {
   readonly flags?: Readonly<Record<string, ToolingFlagShape>>;
@@ -35,9 +39,10 @@ export const inspectToolingInput = (authored: {
   const names = new Set(entries.map(([key]) => key));
   const aliases = new Map<string, string>();
   for (const [key, flag] of entries) {
-    const sensitive = flag.sensitive === true || isSecretEnvName(key);
+    const sensitive = flag.sensitive === true || isSecretInputName(key);
     for (const field of ["default", "choices"] as const) {
-      if (sensitive && flag[field] !== undefined) report(["flags", key, field], `sensitive-${field}`);
+      if ((sensitive || holdsSecret(key, flag[field])) && flag[field] !== undefined)
+        report(["flags", key, field], `sensitive-${field}`);
     }
     if (flag.alias !== undefined) {
       const first = aliases.get(flag.alias);
@@ -94,9 +99,10 @@ export const inspectToolingInput = (authored: {
   const args: NormalizedToolingArg[] = [];
   const orders = new Set<number>();
   for (const [index, [key, arg]] of argEntries.entries()) {
-    const sensitive = arg.sensitive === true || isSecretEnvName(key);
+    const sensitive = arg.sensitive === true || isSecretInputName(key);
     for (const field of ["default", "choices"] as const) {
-      if (sensitive && arg[field] !== undefined) report(["args", key, field], `sensitive-${field}`);
+      if ((sensitive || holdsSecret(key, arg[field])) && arg[field] !== undefined)
+        report(["args", key, field], `sensitive-${field}`);
     }
     const order = arg.order ?? index;
     if (ordered && arg.order === undefined) report(["args", key, "order"], "argument-order-missing");

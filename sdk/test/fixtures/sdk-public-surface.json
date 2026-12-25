@@ -2569,6 +2569,7 @@
       "isRedactionTokenBoundaryUnit",
       "isSecretEnvName",
       "isSecretFieldName",
+      "isSecretInputName",
       "isSecretStructuralName",
       "isSignedQueryName",
       "isTokenCountField",

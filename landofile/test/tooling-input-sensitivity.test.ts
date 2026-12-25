@@ -143,3 +143,44 @@ test("round-trips effective sensitivity and ordered parsing semantics", () => {
   expect(roundTrip).toEqual(input);
   expect(roundTrip.flags.map((flag) => flag.sensitive)).toEqual([true, true]);
 });
+
+test("a count of tokens is no secret by its name, and each supplied value is still judged", () => {
+  // Given
+  const counts = Result.getOrThrow(
+    normalizeToolingInput("ask", {
+      flags: { "max-tokens": { alias: "m", default: "4096", choices: ["4096", "8192"] }, "token-count": {} },
+      args: { tokens: { default: "7" } },
+    }),
+  );
+  const forced = Result.getOrThrow(
+    normalizeToolingInput("ask", { flags: { "max-tokens": { sensitive: true } } }),
+  );
+  const raw = (declaration: ToolingInputDeclaration, ...argv: string[]) =>
+    toolingInputRedactionTokens([declaration], { _tag: "RawArgv", argv });
+  const named = (declaration: ToolingInputDeclaration, flags: Record<string, unknown>) =>
+    toolingInputRedactionTokens([declaration], { _tag: "NamedMaps", flags, args: {} });
+  // When / Then
+  expect([...counts.flags, ...counts.args].map((field) => field.sensitive)).toEqual([false, false, false]);
+  expect(raw(counts, "--max-tokens", "4096", "--token-count=12", "-m", "8192", "9")).toEqual([]);
+  expect(raw(counts, "--max-tokens", "hunter2", "--token-count=hunter3", "-m", "hunter4", "hunter5")).toEqual(
+    ["hunter2", "hunter3", "hunter4", "hunter5"],
+  );
+  expect(named(counts, { "max-tokens": "4096", "token-count": "12" })).toEqual([]);
+  expect(named(counts, { "max-tokens": "hunter2", "token-count": "hunter3" })).toEqual([
+    "hunter2",
+    "hunter3",
+  ]);
+  expect(raw(forced, "--max-tokens", "4096")).toEqual(["4096"]);
+  expect(named(forced, { "max-tokens": "4096" })).toEqual(["4096"]);
+});
+
+test.each<ToolingTaskShape>([
+  { flags: { "max-tokens": { default: "canary" } } },
+  { args: { "max-tokens": { choices: ["4096", "canary"] } } },
+  { flags: { "max-tokens": { sensitive: true, default: "4096" } } },
+  { flags: { "api-tokens": { default: "4096" } } },
+])("still refuses a literal the name or the author makes secret: %j", (authored) => {
+  const result = normalizeToolingInput("ask", authored);
+  expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ToolingCompileError" } });
+  expect(JSON.stringify(result)).not.toContain("canary");
+});
