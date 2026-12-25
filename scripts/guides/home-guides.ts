@@ -280,6 +280,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/sql/src/mysql-sql-modes.ts",
       "plugins/sql/src/mysql-statement-scanner.ts",
       "plugins/sql/src/mysql-statement-tokens.ts",
+      "plugins/sql/src/packet-limit.ts",
       "plugins/sql/src/seed-source.ts",
       "plugins/sql/src/seed.ts",
       "plugins/sql/src/snapshot-source.ts",
@@ -1048,7 +1049,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "service-mysql",
     guide: "docs/guides/services/mysql.mdx",
-    sources: ["plugins/service-lando/src/services/mysql.ts"],
+    sources: [
+      "plugins/service-lando/src/services/_database-cnf.ts",
+      "plugins/service-lando/src/services/mysql.ts",
+      "sdk/src/settings/mysql-cnf.ts",
+    ],
   },
   {
     feature: "service-nginx",
@@ -1094,7 +1099,10 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "service-postgres",
     guide: "docs/guides/services/postgres.mdx",
-    sources: ["plugins/service-lando/src/services/postgres.ts"],
+    sources: [
+      "plugins/service-lando/src/services/_postgres-conf.ts",
+      "plugins/service-lando/src/services/postgres.ts",
+    ],
   },
   {
     feature: "service-python",
