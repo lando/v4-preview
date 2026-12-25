@@ -126,7 +126,8 @@ export const infoAppWithObservations = Effect.fn("AppOperation.info")(function* 
   );
   const observed = yield* observeInfoForPlan(selectedPlan, combined, {
     plannedPolicy: desired,
-    appName: landofile?.document.name ?? plan.name,
+    // A scratch app goes by its id; its copied Landofile still carries the source app's name, or none.
+    appName: observedTarget?.app.kind === "scratch" ? plan.name : (landofile?.document.name ?? plan.name),
     desiredOnly,
     removedFromLandofile,
     requested: options?.services,

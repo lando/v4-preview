@@ -52,8 +52,8 @@ export const refuseReservedAppName = (
   return Effect.fail(
     new AppIdReservedError({
       reserved,
-      ...(suggested === undefined ? {} : { suggested }),
-      remediation: `Choose a different app name${suggested === undefined ? "." : `, e.g. --name ${suggested}.`}`,
+      suggested,
+      remediation: `Choose a different app name, e.g. --name ${suggested}.`,
     }),
   );
 };

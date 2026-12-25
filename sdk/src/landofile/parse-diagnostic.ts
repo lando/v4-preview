@@ -1,6 +1,7 @@
 import { LandofileParseError } from "../errors/landofile.ts";
+import { yamlFlowProblemText } from "../yaml/flow-problem.ts";
 import { type YamlPosition, type YamlProblem, YamlReadError } from "../yaml/reader.ts";
-import { flowMappingRemediation } from "./flow-mapping-remediation.ts";
+import { quoteYamlScalar } from "../yaml/scalar.ts";
 
 export type ParseCoordinates =
   | { readonly space: "authored"; readonly columnOffset: number }
@@ -80,20 +81,19 @@ const fromProblem = (
         "Nested block sequences are not supported in Landofiles.",
         "Use a flow list for the nested sequence or quote the whole value to read it as a string.",
       );
-    case "flow":
-      return located(`Malformed YAML flow ${p.opener === "{" ? "mapping" : "array"}.`);
+    case "flow": {
+      const { message, remediation } = yamlFlowProblemText(p);
+      return located(
+        `${message}.`,
+        p.form === "expression"
+          ? `Quote the whole value: ${quoteYamlScalar(text.slice(p.span.start, p.span.end))}`
+          : remediation,
+      );
+    }
     case "scalar":
       return located(p.message, p.remediation);
     case "quoted":
       return parseError(file, "Malformed YAML quoted scalar.", p.token.line, p.token.column);
-    case "flow-mapping":
-      return located(
-        `${p.form === "pair" ? "Flow mappings" : "Inline objects"} are not supported in Landofiles at line ${line}. Use an indented block mapping instead.`,
-        flowMappingRemediation(
-          text.slice(p.span.start, p.span.end),
-          p.parentKey === undefined ? {} : { parentKey: p.parentKey },
-        ),
-      );
     case "block-scalar":
       return located(
         "Block scalar indentation indicators are not supported in Landofiles.",
@@ -120,8 +120,8 @@ const fromProblem = (
           );
         case "position":
           return located(
-            "YAML tags are supported only as !override or !reset on mapping member values.",
-            "Apply !reset to a mapping key, or !override the containing value with a complete valid replacement.",
+            "YAML tags are supported only as !override or !reset on the values of block mapping keys.",
+            "Write the mapping as an indented block and tag the key's value, or !override the containing value.",
           );
         case "second":
           return directive("A merge directive cannot carry a second YAML tag.");

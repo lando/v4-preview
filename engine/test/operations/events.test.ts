@@ -1106,6 +1106,60 @@ describe("runAppEvent tooling-step kernel", () => {
     expect(invocations).toEqual([]);
   });
 
+  test("gives a step the event's times as text, the same in every run", async () => {
+    // Given
+    const timestamp = "2026-08-16T01:02:03.456Z";
+    const resolvedAt = "2026-08-15T00:00:00.000Z";
+    const invocations: ToolingInvocation[] = [];
+    const canonical: EventCommandExecutorInput[] = [];
+    const app = eventPlan();
+    const plan = await compileAuthoredEventPlan(
+      { ...app, metadata: { ...app.metadata, resolvedAt: DateTime.makeUnsafe(resolvedAt) } },
+      {
+        "pre-start": [
+          { for: ["a", "b"], cmd: "{{ event.timestamp }}" },
+          { cmd: "{{ event.plan.metadata.resolvedAt }}" },
+          { cmd: "later", if: "{{ event.timestamp > '2026-08-16' && event.timestamp < '2026-08-17' }}" },
+          { cmd: "earlier", if: "{{ event.timestamp < '2026-08-16' }}" },
+          {
+            command: "app:info",
+            args: {
+              file: "backups/{{ replace(event.timestamp, ':', '-') }}.sql",
+              at: "{{ event.timestamp }}",
+            },
+          },
+        ],
+      },
+    );
+    const event = PreStartEvent.make({
+      scope: "app",
+      triggeredBy: "app:start",
+      app: { kind: "user", id: plan.id, root: plan.root },
+      plan,
+      timestamp: DateTime.makeUnsafe(timestamp),
+    });
+
+    // When
+    const published = await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* publishAndRunAppEvent(plan, "pre-start", event);
+        return yield* (yield* EventService).query("pre-start");
+      }).pipe(Effect.provide(eventRuntime(invocations, canonical))),
+    );
+
+    // Then
+    expect(invocations.map(({ commands, env }) => env?.LANDO_BOUND_VALUE_0 ?? commands[0]?.[2])).toEqual([
+      timestamp,
+      timestamp,
+      resolvedAt,
+      "later",
+    ]);
+    expect(canonical.map(({ args }) => args)).toEqual([
+      { file: "backups/2026-08-16T01-02-03.456Z.sql", at: timestamp },
+    ]);
+    expect(published).toEqual([event]);
+  });
+
   test("rejects an invalid canonical input after its expression resolves and before invocation", async () => {
     // Given
     const invocations: ToolingInvocation[] = [];
@@ -1897,6 +1951,15 @@ describe("events that run while a service may be down", () => {
       expect(run).toEqual({ failure: undefined, warnings: [], notices: [], ran: ["worker"] });
     });
 
+    test("runs in the service a comparison with the event's time picks", async () => {
+      const run = await runAuthored(
+        event,
+        { cmd: "backup", service: "{{ event.timestamp > '2020' ? 'worker' : 'web' }}" },
+        { payload: { timestamp: DateTime.makeUnsafe("2026-08-16T01:02:03.456Z") } },
+      );
+      expect(run).toEqual({ failure: undefined, warnings: [], notices: [], ran: ["worker"] });
+    });
+
     test("is skipped by its resolved name when that service is down", async () => {
       const run = await runAuthored(event, step, { payload: { target: "worker" }, down: true });
       expect(run.ran).toEqual([]);
@@ -1934,6 +1997,29 @@ describe("events that run while a service may be down", () => {
       ]);
     });
 
+    test("is skipped whole when an item names the host, so the app can still come down", async () => {
+      const looped = {
+        ...step,
+        for: ["web", "{{ event.target }}"],
+        service: "{{ item }}",
+        ignoreError: true,
+      };
+      const run = await runAuthored(event, looped, { payload: { target: ":host" } });
+      expect(run).toEqual({
+        failure: undefined,
+        ran: [],
+        notices: [],
+        warnings: [
+          {
+            body: expect.stringContaining(
+              `Skipped events.${event}[0]: Lando can't use its \`service\`. events.${event}[0].service: An expression`,
+            ),
+            remediation: expect.stringContaining('Write `service: ":host"` as text'),
+          },
+        ],
+      });
+    });
+
     test("is skipped with the reason when Lando can't tell which service it runs in", async () => {
       const run = await runAuthored(event, step);
       expect(run).toEqual({
@@ -1942,7 +2028,7 @@ describe("events that run while a service may be down", () => {
         notices: [],
         warnings: [
           {
-            body: `Skipped events.${event}[0]: Lando can't tell which service it runs in. event.target is not available.`,
+            body: `Skipped events.${event}[0]: Lando can't use its \`service\`. event.target is not available.`,
             remediation: `Change events.${event}[0].service to one of: web, worker, ":host", or to an expression Lando can resolve when ${event} runs.`,
           },
         ],
@@ -1958,7 +2044,7 @@ describe("events that run while a service may be down", () => {
       expect(run.failure).toBeUndefined();
       expect(run.ran).toEqual(["web", "worker"]);
       expect(run.warnings.map(({ body }) => body)).toEqual([
-        `Skipped part of events.${event}[0]: Lando can't tell which service it runs in. event.target is not available.`,
+        `Skipped part of events.${event}[0]: Lando can't use its \`service\`. event.target is not available.`,
       ]);
     });
 
@@ -1972,7 +2058,7 @@ describe("events that run while a service may be down", () => {
       expect(run.ran).toEqual([]);
       expect(run.warnings).toEqual([
         {
-          body: `Skipped events.${event}[0]: Lando can't tell which service it runs in. event.target is not available.`,
+          body: `Skipped events.${event}[0]: Lando can't use its \`service\`. event.target is not available.`,
           remediation: `Change events.${event}[0].for to values Lando can resolve when ${event} runs.`,
         },
       ]);

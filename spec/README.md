@@ -129,7 +129,7 @@ If you are looking for a public surface or policy:
 | Retirement of the public `HealthcheckRunner` service tag and test contract; engine-owned healthcheck execution follows the selected provider | 03 + 04 + 06 + 10 + 11 + 16 | §3.4 + §4.2 + §6.7 + §9.4 + §9.5 + §10.5.1 + §18.1 |
 | Engine readiness-attempt delegation, provider start-graph ownership, and private bounded capture | 05 + 11 | §5.3 + §10.5.1 |
 | Native-health observations (including who schedules native checks, `serviceHealth`, and the managed Linux runtime's in-service scheduler) and readiness configuration metadata, without last-proof inference | 05 + 06 | §5.4 + §5.8.1 + §6.10 |
-| Certificates and trust injection | 06 | §6.8 |
+| Certificates and trust injection; the proxy services and image builds receive, `NO_PROXY`, and `LANDO_BUILD_PROXY_UNREACHABLE` | 06 | §6.8 |
 | Service environment precedence, reserved variables, and agent context | 06 | §6.9 |
 | `ServiceInfo`, `StartedService.artifact` image outcome, scoped `ServiceConnection`, `ServiceRoute`, and `ScratchPublishedRoute` | 06 + 19 | §6.10 + §6.13.5 + §21.10 |
 | `ServiceInfo.restartCount`, `ServiceInfo.startedAt`, `ServiceInfo.exitCode`, and `ServiceInfo.oomKilled`: policy restarts, the last container start, and an exited container's code and out-of-memory report, observed from the provider inspect info already makes | 05 + 06 | §5.3 + §6.10 |
@@ -223,6 +223,7 @@ If you are looking for a public surface or policy:
 | Command kinds and namespaces | 08 | §8.1 |
 | Top-level aliases, global and app `commandAliases`, collision errors, and `CommandAliasUnresolvedError` | 08 | §8.1.2 + §8.7 |
 | Tooling tasks that lose a spelling (`built-in-command-id`, `built-in-alias`, `built-in-command-name`, `reserved-token`, `namespace-head`, `plugin-command-id`, `custom-alias`), `LANDO_TOOLING_SHADOWED` | 07 + 08 | §7.8 + §8.1.2 + §8.2.1 + §8.11.1 |
+| Event data in host steps (`host-choice`), `LANDO_EVENT_*` variables | 07 + 08 | §7.9 + §8.2.1 + §8.5 + §8.5.7 |
 | Event-step and tooling targets a run would refuse (`unknown-service`, `unknown-task`, `unknown-command`, `disabled-task`, `refused-command`, `needs-yes`), `LANDO_EVENT_TARGET_INVALID` | 07 + 08 | §7.8 + §8.2.1 + §8.5.7 + §8.11.1 |
 | Same-app wildcard route ties (`wildcard-tie`), `LANDO_ROUTE_WILDCARD_TIE` | 06 + 07 + 08 | §6.6 + §7.8 + §8.11.1 |
 | Built-in command registry | 08 | §8.2 |

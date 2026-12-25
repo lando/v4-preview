@@ -118,13 +118,25 @@ each. `SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE` make a tool read that file instea
 roots, so curl, Python, PHP, Ruby, and Go in the service still verify public hosts such as
 `github.com` and also trust your CA.
 
-That build step needs a shell, `awk`, and either `update-ca-certificates` or `update-ca-trust` in
-the image. It reads the image's public roots from `/etc/ssl/certs/ca-certificates.crt` (Debian,
-Ubuntu, Alpine), `/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem` (Fedora, RHEL), or
-`/etc/ssl/ca-bundle.pem` (openSUSE). An image with none of those files ships no public roots, so
-its bundle holds only the injected CAs. If one of those files is present but can't be read, or the
-image has no trust-store tool, the build fails instead of writing a bundle that drops trust the
-image had.
+That build step needs a shell and `awk`. It reads the image's public roots from
+`/etc/ssl/certs/ca-certificates.crt` (Debian, Ubuntu, Alpine),
+`/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem` (Fedora, RHEL), or `/etc/ssl/ca-bundle.pem`
+(openSUSE). An image with none of those files ships no public roots, so its bundle holds only the
+injected CAs. If one of those files is present but can't be read, the build fails instead of dropping
+trust the image had.
+
+Lando installs the CAs before any step it adds to the image that downloads something, and sets the
+variables above for those steps. Downloads such as a PHP service's database client packages or your Composer global
+packages therefore verify through a TLS-inspecting proxy. If a later step installs the
+`ca-certificates` package on Debian, Ubuntu, or Alpine, Lando rebuilds the bundle so it gains the public
+roots too.
+
+If you write your own `build.dockerfile`, all of it runs before Lando's steps, so it can't use the CAs
+Lando installs. A download in that Dockerfile that needs your CA has to `COPY` the certificate in and
+trust it first.
+
+An image with neither `update-ca-certificates` nor `update-ca-trust`, such as `postgres`, has no
+system trust store to update. Its tools trust your CA when they read `SSL_CERT_FILE`.
 
 The bundled language service types consume that trust material as follows:
 
@@ -212,6 +224,9 @@ this proxy and the CAs in `network.ca`, instead of inside the build container: t
 [Composer, WP-CLI, and the Xdebug source](../tooling/php-composer-workflows.mdx#where-composer-comes-from)
 for a stock PHP service. They work behind the proxy whether or not `injectIntoServices` is on.
 
+Downloads inside the build container are covered in
+[Use the proxy in image builds](#use-the-proxy-in-image-builds).
+
 For Lando-owned outbound requests, `noProxy` matching is case-insensitive and does not resolve DNS.
 `corp.example` matches that hostname and its descendants; `.corp.example` and `*.corp.example`
 match descendants only. An entry such as `registry.corp.example:8443` restricts the match to that
@@ -227,15 +242,44 @@ default. Set `security.inheritNetworkProxy` on one service to override the globa
 service only, independent of `security.inheritNetworkCa`: each flag is `true`, `false`, or omitted,
 and an omitted flag inherits its own global default, not the other flag's setting.
 
-When proxy injection runs for a service, `type: lando` services receive `HTTP_PROXY` only when an
-`http` value resolved and `HTTPS_PROXY` only when an `https` value resolved, both uppercase; there
-is no lowercase `http_proxy`/`https_proxy` pair written into the service. `NO_PROXY` is always
-written when injection runs, as a comma-joined string, even when `noProxy` resolved to an empty
-list (an empty string is still a defined `NO_PROXY=` env entry, not an absent variable).
-Lando appends the hostnames its router answers, so a service's requests to Lando URLs never go
-through the proxy: the `proxy.defaultDomain` suffix, such as `.lndo.site`, which covers every app's
-default and scratch hostnames, and, when the router is enabled, the app's own routes outside that
-domain. A wildcard route such as `*.api.example.com` is added as the suffix `.api.example.com`.
+A service that receives the proxy gets each variable in uppercase and lowercase, because some tools
+read only one spelling:
+
+| Variable | When Lando sets it |
+| --- | --- |
+| `HTTP_PROXY`, `http_proxy` | An `http` value resolved. |
+| `HTTPS_PROXY`, `https_proxy` | An `https` value resolved. |
+| `NO_PROXY`, `no_proxy` | Always. |
+| `NODE_USE_ENV_PROXY=1` | The service type is `node` and it receives a proxy URL. Node.js 22.21 and 24 or later then use the proxy for `fetch` and `http` requests. Earlier releases ignore it. |
+
+Lando builds `NO_PROXY` so that only outside requests use the proxy. To your own `noProxy` entries it
+adds:
+
+- `localhost`, `127.0.0.1`, and `::1`
+- every name in the app: service names, `<service>.<app>.internal`, network aliases, container names,
+  and host aliases such as `host.lando.internal`
+- the `.internal` suffix
+- the hostnames the Lando router answers: the `proxy.defaultDomain` suffix, such as `.lndo.site`, and,
+  when the router is enabled, the app's own routes outside that domain. A wildcard route such as
+  `*.api.example.com` is added as the suffix `.api.example.com`.
+
+If `noProxy` contains `*`, the value is `*` alone, because curl ignores `*` inside a list.
+
+If the proxy runs on your own computer, `localhost` or `127.0.0.1` in its URL would mean the container
+itself. Lando gives the service the same URL with `host.lando.internal` as the host instead, and does
+the same for your computer's LAN address when the service can't reach that address directly. The
+scheme, port, and credentials stay the same. See
+[Use a proxy on your own computer](#use-a-proxy-on-your-own-computer).
+
+A proxy variable you set on the service, in `environment` or an environment file, wins in either
+spelling, and Lando never changes its value. If you set `ALL_PROXY`, Lando adds no `HTTP_PROXY` or `HTTPS_PROXY` of its own:
+
+```yaml
+services:
+  appserver:
+    environment:
+      HTTPS_PROXY: "http://other-proxy.corp.example:3128"
+```
 
 `lando doctor` reports proxy state through `proxyConfigured` (whether an `http` or `https` value
 resolved), `proxyInjectIntoServices`, and `noProxyCount`. It does not print the resolved proxy URL
@@ -247,6 +291,47 @@ prints its environment. Lando masks the username and password inside proxy URLs 
 command output, events, and saved build output. That covers `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`,
 and `FTP_PROXY` in service environment and build args, and your host's own proxy variables. The host
 and port stay readable. See [What is masked](../services/php-build-failures.mdx#what-is-masked).
+
+## Use the proxy in image builds
+
+Every image Lando builds uses the configured proxy, including a build with your own `build.dockerfile`.
+`injectIntoServices` and `inheritNetworkProxy` only control running services, so you can leave both off
+and still build behind the proxy.
+
+Lando passes the proxy as the build arguments that Docker and Podman predefine: `HTTP_PROXY`,
+`HTTPS_PROXY`, and `NO_PROXY`, in both spellings. The build's commands see them, but the engine doesn't
+save them in the image or its history. Changing the proxy doesn't rebuild an image. To use a different
+proxy for one service, set it in that service's `build.args`.
+
+Don't declare `ARG HTTP_PROXY` in your own Dockerfile. The arguments work without it, and declaring one
+makes the engine record its value, including any password, in the image history.
+
+The container engine pulls base images with its own proxy and CA settings. Lando doesn't change them, so
+`network.proxy` and `network.ca` don't apply to those pulls.
+
+Lando can't count on a build reaching a proxy URL whose host is `localhost` or another loopback address.
+It builds without such a proxy and reports `LANDO_BUILD_PROXY_UNREACHABLE`.
+
+## Use a proxy on your own computer
+
+A local proxy such as cntlm, px, or Charles needs two settings to work for both image builds and
+services:
+
+1. Make the proxy listen on your computer's LAN address or on all interfaces. On Linux, containers can't
+   reach a proxy that listens only on `127.0.0.1`. Other machines on your network may be able to use the
+   proxy after this change, so limit who can connect in the proxy or your firewall.
+2. Set `network.proxy.http` and `network.proxy.https` to that LAN address, not to `localhost`:
+
+```yaml
+network:
+  proxy:
+    http: "http://192.0.2.10:3128"
+    https: "http://192.0.2.10:3128"
+    injectIntoServices: true
+```
+
+Lando and image builds use the address as you wrote it. If your computer's address changes, update the
+setting, then run `lando start`.
 
 ## Control outbound redirects and download retries
 

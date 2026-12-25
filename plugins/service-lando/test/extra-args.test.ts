@@ -202,6 +202,7 @@ describe("database extraArgs launchers", () => {
     });
     const resolution = await Effect.runPromise(
       postgresServiceType.resolve({
+        appName: "myapp",
         name: "db",
         service,
         appRoot: "/srv/apps/myapp",
@@ -300,6 +301,7 @@ describe("database extraArgs launchers", () => {
     });
     const resolution = await Effect.runPromise(
       postgresServiceType.resolve({
+        appName: "myapp",
         name: "db",
         service,
         appRoot: "/srv/apps/myapp",

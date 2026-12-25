@@ -323,7 +323,7 @@ const makeRecordingServiceFeatureContext = (input: ServiceFeatureContractHarness
     serviceType: input.serviceType ?? "test",
     base: input.base ?? "lando",
     primary: input.primary ?? false,
-    ...(input.appName === undefined ? {} : { appName: input.appName }),
+    appName: input.appName ?? "myapp",
     appRoot: input.appRoot ?? "/srv/apps/myapp",
     normalizedConfig: input.normalizedConfig ?? { type: "test" },
     authoredMounts: [],

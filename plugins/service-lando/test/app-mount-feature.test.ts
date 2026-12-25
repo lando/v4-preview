@@ -99,6 +99,7 @@ describe("lando.app-mount", () => {
     // When
     const exit = await Effect.runPromiseExit(
       composeService({
+        appName: "myapp",
         base: {
           name: ServiceName.make("web"),
           type: "test",

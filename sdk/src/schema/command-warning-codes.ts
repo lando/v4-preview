@@ -48,6 +48,18 @@ const shutdownIdentity = {
 } as const;
 
 export const COMMAND_WARNING_CODES = {
+  LANDO_APP_FOLDER_RENAMED: {
+    summary:
+      "An app without a `name:` starts for the first time, and a folder beside it that no longer exists held an app whose data may remain, as after a folder rename.",
+    remediation:
+      "If you renamed that folder to this one, run `lando destroy`, then rename this folder back to keep using that data. Otherwise run `lando apps:gc` to see what the missing folders left behind.",
+    context: {
+      app: "App identifier.",
+      missingRoots: "Up to three missing app folders beside this one, separated by commas.",
+      missingRootCount: "Number of missing app folders beside this one.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_APP_RECORD_NOT_REMOVED: {
     summary:
       "Lando could not remove a host-side record of a destroyed app, such as its certificates, private file-mount copies, caches, or logs.",
@@ -84,6 +96,14 @@ export const COMMAND_WARNING_CODES = {
     remediation:
       "For a global app, move the steps to services.<name>.build.app. For a scratch app, keep them: they run when the user app starts.",
     context: { service: "Service that declares the build.prepare steps." },
+    owner: "@lando/engine",
+  },
+  LANDO_BUILD_PROXY_UNREACHABLE: {
+    summary:
+      "The configured proxy has a loopback address, which a build container cannot be assumed to reach, so image builds ran without it.",
+    remediation:
+      "Make the proxy listen on this machine's LAN address or on all interfaces, and set network.proxy.http and network.proxy.https to that LAN address. It then works for builds and for services.",
+    context: { proxy: "Comma-separated host and port of each proxy left out." },
     owner: "@lando/engine",
   },
   LANDO_BUILD_RESULT_NOT_RECORDED: {
@@ -358,7 +378,7 @@ export const COMMAND_WARNING_CODES = {
   },
   LANDO_EVENT_STEP_SKIPPED: {
     summary:
-      "A project event step that runs before Lando stops, restarts, rebuilds, or destroys the app was skipped because its service was not running, the app has no such service, or its `service` expression could not be resolved, or an ephemeral post-stop step was skipped because destroy had already removed its service.",
+      "A project event step that runs before Lando stops, restarts, rebuilds, or destroys the app was skipped because its service was not running, the app has no such service, its `service` expression could not be resolved or chose `:host`, or an ephemeral post-stop step was skipped because destroy had already removed its service.",
     remediation:
       "Start the service before the command when the step must run, change `service` to one the app has, or run the step on the host.",
     context: {
@@ -366,9 +386,9 @@ export const COMMAND_WARNING_CODES = {
       event: "Lifecycle event name.",
       index: "Zero-based step index in the Landofile event.",
       service:
-        "Service the step targets. When Lando can't tell which: the unresolved expression for `unresolved-service`, and empty for `removed`.",
+        "Service the step targets. When Lando can't use the step's `service`: the expression for `unresolved-service`, and empty for `removed`.",
       status:
-        "Observed service state, such as absent or exited; `unknown-service` when the app has no such service; `unresolved-service` when Lando can't tell which service the step runs in.",
+        "Observed service state, such as absent or exited; `unknown-service` when the app has no such service; `unresolved-service` when the step's `service` has no value, or an expression chose `:host`, which only text may do.",
     },
     owner: "@lando/engine",
   },

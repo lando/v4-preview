@@ -409,6 +409,7 @@ test("unattended event and container security reviews deny without prompting or 
             event: "pre-start",
             index: 0,
             step: { cmd: ":", service: ":host" },
+            sites: [],
           }),
         );
         expect(eventRefusal.items[0]?.kind).toBe("event-command");

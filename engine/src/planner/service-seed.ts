@@ -5,7 +5,7 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { CapabilityError, LandofileValidationError, ServiceTypeCollisionError } from "@lando/sdk/errors";
 import type { ExpressionContext } from "@lando/sdk/expressions";
 import { valueOriginAt } from "@lando/sdk/landofile";
-import type { CompilationContext, LandofileShape, ServiceConfig } from "@lando/sdk/schema";
+import type { AbsolutePath, CompilationContext, NamedLandofile, ServiceConfig } from "@lando/sdk/schema";
 import { ServiceConfig as ServiceConfigSchema, validationIssue } from "@lando/sdk/schema";
 import type { FileSystem, PluginRegistry, ServiceTypeInput } from "@lando/sdk/services";
 import { type Context, Effect, Result, Schema } from "effect";
@@ -31,7 +31,7 @@ import { skippedServiceVariants } from "./skipped-variants.ts";
 import { authoredStorageScopes, rejectGlobalScope } from "./storage.ts";
 
 export interface ServiceSeedInput {
-  readonly landofile: LandofileShape;
+  readonly landofile: NamedLandofile;
   readonly provenance?: LandofileProvenance | undefined;
   readonly context: CompilationContext;
   readonly landofilePath: string;
@@ -40,7 +40,7 @@ export interface ServiceSeedInput {
   readonly deferredSites: DeferredExpressionSites;
   readonly pluginRegistry: Context.Service.Shape<typeof PluginRegistry>;
   readonly fileSystem: Context.Service.Shape<typeof FileSystem> | undefined;
-  readonly appRoot: string;
+  readonly appRoot: AbsolutePath;
   readonly appName: string;
   readonly dataName?: string;
   readonly nativeDataSlug?: string;

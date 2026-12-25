@@ -1,15 +1,11 @@
 import type { HostApprovalRequiredError } from "@lando/sdk/errors";
-import type { ToolingTaskShape } from "@lando/sdk/schema";
 import { StateStore } from "@lando/sdk/services";
 import { Context, Effect, Layer } from "effect";
 import { type DecideProjectApproval, missingProjectApproval } from "./authorize.ts";
-import { type LocateHostCode, requireHostCodeGrants, toolingGrant } from "./host-code.ts";
+import { type ToolingGrantInput, requireHostCodeGrants, toolingGrant } from "./host-code.ts";
 
-interface ProjectToolingRequest {
+interface ProjectToolingRequest extends ToolingGrantInput {
   readonly appRoot: string;
-  readonly task: ToolingTaskShape;
-  readonly name: string;
-  readonly locate: LocateHostCode;
 }
 
 type ProjectToolingApproval = (

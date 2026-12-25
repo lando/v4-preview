@@ -30,7 +30,13 @@ describe("redis ServiceType", () => {
     expect(plan.command?.slice(-2)).toEqual(["--port", "16379"]);
     expect(plan.healthcheck?.command).toEqual(["redis-cli", "-p", "16379", "ping"]);
     const resolution = await Effect.runPromise(
-      redisServiceType.resolve({ name: "cache", service, appRoot: "/srv/apps/myapp", metadata }),
+      redisServiceType.resolve({
+        appName: "myapp",
+        name: "cache",
+        service,
+        appRoot: "/srv/apps/myapp",
+        metadata,
+      }),
     );
     expect(resolution.tooling?.["redis-cli"]?.cmd).toEqual(["redis-cli", "-p", "16379"]);
   });
@@ -118,6 +124,7 @@ describe("redis ServiceType", () => {
 
     const resolution = await Effect.runPromise(
       redisServiceType.resolve({
+        appName: "myapp",
         name: "cache",
         service,
         appRoot: "/srv/apps/myapp",

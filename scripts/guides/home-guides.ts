@@ -45,6 +45,15 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  */
 export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
+    feature: "app-name",
+    guide: "docs/guides/landofile/app-name-edge-cases.mdx",
+    sources: [
+      "landofile/src/app-name.ts",
+      "engine/src/operations/app-id-collision.ts",
+      "engine/src/operations/renamed-folder-warning.ts",
+    ],
+  },
+  {
     feature: "app-primary-service",
     guide: "docs/guides/landofile/your-landofile.mdx",
     sources: ["engine/src/planner/primary-service.ts"],
@@ -577,12 +586,14 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: [
       "data-mover/src/host-file.ts",
       "engine/src/operations/event-host-admission.ts",
+      "engine/src/planner/event-host-choices.ts",
       "engine/src/planner/planned-host-code.ts",
       "engine/src/project-approval/events.ts",
       "engine/src/project-approval/host-code-lint.ts",
       "engine/src/project-approval/host-code.ts",
       "engine/src/project-approval/outside-files.ts",
       "landofile/src/event-commands.ts",
+      "landofile/src/event-host-data.ts",
       "landofile/src/host-code.ts",
     ],
   },
@@ -1037,7 +1048,12 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "service-ca-trust",
     guide: "docs/guides/config/corporate-network-trust.mdx",
-    sources: ["plugins/service-lando/src/features/security.ts"],
+    sources: [
+      "engine/src/planner/app-no-proxy.ts",
+      "engine/src/services/no-proxy.ts",
+      "engine/src/services/service-proxy.ts",
+      "plugins/service-lando/src/features/security.ts",
+    ],
   },
   {
     feature: "service-certs",

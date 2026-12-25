@@ -4,6 +4,7 @@ import { landofileValidationError, unavailableEntryPath } from "@lando/landofile
 import { mapFailures } from "@lando/sdk/command-result";
 import { LandofileValidationError, causeMessage } from "@lando/sdk/errors";
 import {
+  type AbsolutePath,
   type AppIdentity,
   type LandofileShape,
   type LoadScopedLandofile,
@@ -35,11 +36,11 @@ import {
 import { compileEffectiveTooling, resolveEffectiveTooling } from "./effective-tooling.ts";
 import { requireServiceProjection } from "./endpoint-availability.ts";
 import { projectEndpoints } from "./endpoint-projection.ts";
+import { eventHostChoiceIssues } from "./event-host-choices.ts";
 import { validEventNames } from "./event-names.ts";
 import { planningHostShellIssues } from "./host-shell-issues.ts";
-import { effectiveInvocationSites } from "./invocation-authority.ts";
+import { effectiveInvocationSites, withRouteCaptures } from "./invocation-authority.ts";
 import { materializeLandofileScopes, pathIsBlocked, serviceScopeContext } from "./landofile-scopes.ts";
-import { DEFAULT_APP_NAME } from "./naming.ts";
 import { ExcludedGlobalPrimaryTargets, electPrimaryService } from "./primary-service.ts";
 import {
   type PlannerIssue,
@@ -71,7 +72,7 @@ export interface KnownEventSetInput<P extends ProviderPlacement | undefined, E> 
    */
   readonly placement: (provider: ProviderId) => Effect.Effect<P, E>;
   readonly file?: string;
-  readonly appRoot?: string;
+  readonly appRoot?: AbsolutePath;
   /** Isolated load failures to keep unavailable during lint resolution. */
   readonly unavailableSites?: readonly PlanningUnavailableSite[];
 }
@@ -97,7 +98,7 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
   let landofile = input.landofile.document;
   const appRoot = input.appRoot ?? input.landofile.context.appRoot;
   const landofilePath = input.file ?? provenanceOf(input.landofile)?.landofilePath ?? appRoot;
-  const appName = landofile.name ?? DEFAULT_APP_NAME;
+  const appName = landofile.name;
   const dataName = input.dataName ?? appName;
   const host = resolveHostFacts();
   const encodedMetadata = {
@@ -354,16 +355,23 @@ export type PlacedLandofile = ResolutionWith<ProviderPlacement>;
 
 /** Invocation-time expression sites of the effective tooling and events, compiled once per resolution. */
 export const invocationSitesOf = Effect.fnUntraced(function* (resolution: ResolvedLandofile) {
-  const { landofile } = resolution;
+  const { landofile, routes } = resolution;
   const { tasks, beforeDefaults } = resolution.toolingResolution;
+  const sites = yield* compileInvocationSites(
+    resolution.pendingSites,
+    serviceScopeContext({ ...resolution, services: resolution.serviceCredsScope }),
+    landofile,
+  );
   return effectiveInvocationSites({
     landofile,
     taskNames: Object.keys(tasks),
     tasksBeforeDefaults: beforeDefaults,
-    sites: yield* compileInvocationSites(
-      resolution.pendingSites,
-      serviceScopeContext({ ...resolution, services: resolution.serviceCredsScope }),
-      landofile,
+    sites: withRouteCaptures(
+      sites,
+      (service) =>
+        routes
+          .get(service)
+          ?.map(({ hostname, scheme, pathPrefix }) => [hostname, scheme ?? null, pathPrefix ?? null]) ?? null,
     ),
   });
 });
@@ -414,6 +422,7 @@ const knownEventSetChecked = Effect.fnUntraced(function* (
     ...resolutionIssues,
     ...toolingAndEventIssues(resolution),
     ...planningHostShellIssues(resolution, invocationSites),
+    ...eventHostChoiceIssues(resolution, invocationSites),
   ];
   const { capabilityRefusals } = resolution;
   // Alone, a refusal keeps its type so a caller can retry with live capabilities; beside other

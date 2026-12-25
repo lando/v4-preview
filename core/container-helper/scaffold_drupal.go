@@ -39,7 +39,7 @@ func runDrupalScaffold(args []string, streams helperIO, crash func(string)) int 
 		if err := major.beforeComposer(streams); err != nil {
 			return err
 		}
-		if err := s.downloadDrupalProject("^" + intent.Major); err != nil {
+		if err := s.createDrupalProject("^" + intent.Major); err != nil {
 			return fmt.Errorf("Drupal scaffold could not stage the project with Composer create-project: %w", err)
 		}
 		constraint, err := intent.prepareComposer(stage)
@@ -68,7 +68,7 @@ func runDrupalScaffold(args []string, streams helperIO, crash func(string)) int 
 				return fmt.Errorf("Drupal scaffold could not run the post-root-package-install hook: %w", err)
 			}
 		}
-		if err := s.runCommand(appRoot, "composer", "--working-dir="+stage, "update", "--no-interaction"); err != nil {
+		if err := s.composerDownload(appRoot, "--working-dir="+stage, "update", "--no-interaction"); err != nil {
 			return fmt.Errorf("Drupal scaffold could not install dependencies: %w", err)
 		}
 		if err := s.runCommand(appRoot, "composer", "--working-dir="+stage, "run-script", "post-create-project-cmd", "--no-interaction"); err != nil {

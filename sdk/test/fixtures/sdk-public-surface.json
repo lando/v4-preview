@@ -102,7 +102,7 @@
     "readonly serviceType: string",
     "readonly base: \"l337\" | \"lando\"",
     "readonly primary: boolean",
-    "readonly appName?: string | undefined",
+    "readonly appName: string",
     "readonly dataName?: string | undefined",
     "readonly appRoot: string",
     "readonly host?: ServiceTypeHostFacts | undefined",
@@ -783,6 +783,7 @@
       "AppFeatureMutationConflictError",
       "AppFeatureSelectorMatchedNothingError",
       "AppFeatureUndeclaredMutationError",
+      "AppIdCollisionError",
       "AppIdReservedError",
       "AppLockTimeoutError",
       "AppNotRunningError",
@@ -1302,7 +1303,6 @@
     "./landofile": [
       "ComposeDispositionMatrixError",
       "EnvironmentAssignment",
-      "GENERIC_FLOW_MAPPING_REMEDIATION",
       "LANDOFILE_LAYER_ORDER",
       "LANDOFILE_LEADING_COMMENT_BLOCKS",
       "LANDOFILE_MERGE_DIRECTIVE",
@@ -1329,7 +1329,6 @@
       "emitLandofileYamlEither",
       "encodeLandofileSourceValue",
       "expandRouteSchemes",
-      "flowMappingRemediation",
       "inertLandofilePath",
       "isLandofileOverride",
       "isLandofileReset",
@@ -1402,7 +1401,6 @@
       "toolingShellDialect",
       "unsupportedSecretReference"
     ],
-    "./landofile/flow-mapping-remediation": ["GENERIC_FLOW_MAPPING_REMEDIATION", "flowMappingRemediation"],
     "./log-follow": [
       "DEFAULT_MAX_LINE_BYTES",
       "DEFAULT_MAX_READ_BYTES",
@@ -1420,6 +1418,7 @@
       "classifyIpLiteral",
       "fetchInitForNetwork",
       "isLexicalLoopbackHost",
+      "proxyVariables",
       "resolveNetworkTrustPlan",
       "shouldBypassProxy"
     ],
@@ -1968,6 +1967,7 @@
       "MountPlan",
       "MssqlServiceConfig",
       "MysqlServiceConfig",
+      "NamedLandofile",
       "NetworkCaConfig",
       "NetworkConfig",
       "NetworkProxyConfig",
@@ -2351,6 +2351,7 @@
       "addVolumeRemovalCounts",
       "appIdentityKey",
       "appliedPlanRecord",
+      "asciiAppSlug",
       "assertJsonSchemaDeprecationsValid",
       "assertPublicSchemaAnnotations",
       "authoredProbeTargetError",
@@ -2891,6 +2892,7 @@
       "resolveYamlPlainScalar",
       "yamlChild",
       "yamlDocumentValue",
+      "yamlFlowProblemText",
       "yamlLine",
       "yamlMappingKeyText",
       "yamlScalarText"
