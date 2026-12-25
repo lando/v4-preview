@@ -7,10 +7,7 @@ export {
   LandofileOverride,
   LandofileReset,
 } from "../schema/landofile-directive.ts";
-export {
-  decodeLandofileSourceValue,
-  encodeLandofileSourceValue,
-} from "../schema/landofile-directive-codec.ts";
+export { encodeLandofileSourceValue } from "../schema/landofile-directive-codec.ts";
 export type { LandofileDecodedOverlay, LandofileOverlayInput } from "../schema/landofile-overlay.ts";
 export type { ImportRefValue as ImportRef } from "../schema/landofile-reference.ts";
 export { decodeLandofileAuthoringLayer } from "./authoring-layer-decode.ts";

@@ -69,7 +69,7 @@ const jsonDeprecationEventLine = Effect.fnUntraced(function* (
   use: DeprecationUse,
 ): Effect.fn.Return<string, never, RedactionService> {
   const redaction = yield* RedactionService;
-  const redactor = yield* redaction.forProfile("secrets", { hostEnv: (yield* CliInvocation).env });
+  const redactor = yield* redaction.forProfile("secrets", { sourceEnv: (yield* CliInvocation).env });
   return yield* encodeStreamEventFrame({
     event: "deprecation-used",
     payload: { _tag: "deprecation-used", use },

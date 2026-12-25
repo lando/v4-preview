@@ -20,10 +20,10 @@ export const listMcpCatalog = Effect.fnUntraced(function* (
   pending: readonly string[],
 ) {
   const redaction = yield* Effect.serviceOption(RedactionService);
-  const hostEnv = (yield* CliInvocation).env;
+  const sourceEnv = (yield* CliInvocation).env;
   const redactor = Option.isSome(redaction)
-    ? yield* redaction.value.forProfile("secrets", { hostEnv })
-    : createStandaloneRedactor("secrets", { hostEnv });
+    ? yield* redaction.value.forProfile("secrets", { sourceEnv })
+    : createStandaloneRedactor("secrets", { sourceEnv });
   const policy = mcpAllowPolicyOf(options);
   const toolingIds = new Set(
     options.tooling

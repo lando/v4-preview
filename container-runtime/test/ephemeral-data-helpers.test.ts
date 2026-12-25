@@ -10,7 +10,7 @@ import {
 
 const redactor = {
   redactString: (value: string) => value.replaceAll("SENSITIVE", "[REDACTED]"),
-  redactPrefix: (value: string) => ({ text: value.replaceAll("SENSITIVE", "[REDACTED]"), open: undefined }),
+  redactPrefix: (value: string) => value.replaceAll("SENSITIVE", "[REDACTED]"),
   redactValue: (value: unknown) => value,
 } satisfies Redactor;
 
@@ -148,7 +148,7 @@ describe("data helper diagnostics", () => {
       const remediation = volumeInUseRemediation({
         ...redactor,
         redactString: (value) => value.replaceAll("lando doctor", "[REDACTED]"),
-        redactPrefix: (value) => ({ text: value.replaceAll("lando doctor", "[REDACTED]"), open: undefined }),
+        redactPrefix: (value) => value.replaceAll("lando doctor", "[REDACTED]"),
       });
       expect(remediation).toContain("[REDACTED]");
       expect(remediation).not.toContain("lando doctor");

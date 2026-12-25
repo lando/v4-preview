@@ -60,7 +60,7 @@ export const startDetachedAgentRelayWorker = Effect.fn("AgentRelay.startDetached
   options: DetachedAgentRelayWorkerOptions,
 ): Effect.fn.Return<AgentRelaySession, SshAgentTransportError> {
   const redaction = yield* Effect.serviceOption(RedactionService);
-  const redactorOptions = { hostEnv: { ...process.env } };
+  const redactorOptions = { sourceEnv: { ...process.env } };
   const redactor =
     redaction._tag === "Some"
       ? yield* redaction.value.forProfile("secrets", redactorOptions)

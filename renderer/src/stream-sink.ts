@@ -75,13 +75,13 @@ export const makeStreamFrameSink = Effect.fnUntraced(function* (
 ) {
   const renderer = yield* Renderer;
   const redaction = yield* RedactionService;
-  const hostEnv = (yield* RendererHost)?.env ?? process.env;
-  const redactor = yield* redaction.forProfile("secrets", { hostEnv });
+  const sourceEnv = (yield* RendererHost)?.env ?? process.env;
+  const redactor = yield* redaction.forProfile("secrets", { sourceEnv });
   const bodyRedactor = yield* redaction.forProfile("secrets", {
-    hostEnv,
+    sourceEnv,
     excludeWholeTokenValues: true,
   });
-  const values = yield* redaction.payloadValues({ hostEnv });
+  const values = yield* redaction.payloadValues({ sourceEnv });
   const encoder = new TextEncoder();
   const channels = new Map<string, Channel>();
   const lock = Semaphore.makeUnsafe(1);

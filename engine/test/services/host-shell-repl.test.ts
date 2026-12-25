@@ -358,48 +358,6 @@ test("secret-shaped env values split across output chunks never reach IO", async
   expect(decodeText(stdout)).not.toContain("env-split-secret");
 });
 
-test.each([
-  { source: "host", service: true, output: "root" },
-  { source: "host", service: false, output: "root" },
-  { source: "session", service: true, output: "[redacted]" },
-  { source: "session", service: false, output: "[redacted]" },
-])(
-  "DB_PASSWORD=root from the $source environment prints $output with service=$service",
-  async ({ source, service, output }) => {
-    // Given
-    const previous = process.env.DB_PASSWORD;
-    if (source === "host") process.env.DB_PASSWORD = "root";
-    const stdout: Chunk[] = [];
-    const events: LandoEvent[] = [];
-    try {
-      // When
-      await Effect.runPromise(
-        runHostShellRepl({
-          ...(source === "session" ? { env: { DB_PASSWORD: "root" } } : {}),
-          resolveSecret: () => Effect.die("secret not expected"),
-          io: replIo([{ _tag: "line", line: "printf 'user root\\n'" }, { _tag: "eof" }], {
-            stdout: (chunk) => stdout.push(chunk),
-          }),
-        }).pipe(
-          Effect.provide(
-            service
-              ? Layer.merge(eventLayer(events), Layer.succeed(RedactionService, makeRedactionService()))
-              : eventLayer(events),
-          ),
-        ),
-      );
-    } finally {
-      if (previous === undefined) delete process.env.DB_PASSWORD;
-      else process.env.DB_PASSWORD = previous;
-    }
-    // Then
-    expect(decodeText(stdout)).toBe(`user ${output}\n`);
-    expect(events.find((event) => event._tag === "post-shell-exec")).toMatchObject({
-      stdout: `user ${output}\n`,
-    });
-  },
-);
-
 test("a resolved secret split from stdout into stderr is masked on the channel where it began", async () => {
   // Given: the child writes a marker and the secret's first half to stdout, then waits until
   // the REPL has delivered the marker before writing the second half to stderr.

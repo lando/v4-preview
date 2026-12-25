@@ -219,13 +219,13 @@ test("container dynamic vars use task placement and share a lazy provider", asyn
       service: "worker",
       user: "override",
       cwd: "/app/src",
-      command: ["sh", "-c", 'first "$@"', "lando-tooling"],
+      command: ["sh", "-c", "first", "lando-tooling"],
     },
     {
       service: "worker",
       user: "override",
       cwd: "/app/src",
-      command: ["sh", "-c", 'second "$@"', "lando-tooling"],
+      command: ["sh", "-c", "second", "lando-tooling"],
     },
   ]);
   expect(f.calls[0]?.env).not.toHaveProperty("TASK_ENV");
@@ -340,7 +340,7 @@ test("container dynamic vars honor the app's agent env opt-out", async () => {
     if (previous === undefined) Reflect.deleteProperty(process.env, "CLAUDECODE");
     else process.env.CLAUDECODE = previous;
   }
-  expect(f.calls[0]?.command).toEqual(["sh", "-c", 'compute "$@"', "lando-tooling"]);
+  expect(f.calls[0]?.command).toEqual(["sh", "-c", "compute", "lando-tooling"]);
   expect(f.calls[0]?.env ?? {}).not.toHaveProperty("CLAUDECODE");
 });
 

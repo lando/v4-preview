@@ -30,7 +30,7 @@ for (const source of ["resolved", "registered", "authoritative", "caller", "env"
     const options = {
       authoritativeTokens: source === "authoritative" ? [secret] : [],
       redactionTokens: source === "caller" ? [secret] : [],
-      declaredEnv: source === "env" ? { APP_SECRET: secret } : {},
+      sourceEnv: source === "env" ? { APP_SECRET: secret } : {},
       wholeTokenValues: source === "whole-token" ? [secret] : [],
     };
     const strings = await Effect.runPromise(service.forProfile("secrets", options));
@@ -96,7 +96,7 @@ test("unusable encoded variants are dropped rather than suppressing strings or c
 
 test.each(["lando", "landolando"])("heuristic default %s keeps encoded forms", async (secret) => {
   // Given
-  const options = { hostEnv: { DB_PASSWORD: secret } };
+  const options = { sourceEnv: { DB_PASSWORD: secret } };
   const strings = createStandaloneRedactor("secrets", options);
   const service = makeRedactionService();
   const getValues = await Effect.runPromise(service.payloadValues(options));

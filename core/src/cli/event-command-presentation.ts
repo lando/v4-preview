@@ -23,7 +23,7 @@ export const presentEventCommandResult = Effect.fnUntraced(function* (
   presentation: EventCommandPresentation,
 ) {
   const { target, input, value, exitCode, redactionTokens } = presentation;
-  const hostEnv = (yield* CliInvocation).env;
+  const sourceEnv = (yield* CliInvocation).env;
   switch (target.kind) {
     case "built-in": {
       if (target.spec.render === undefined) return;
@@ -37,7 +37,7 @@ export const presentEventCommandResult = Effect.fnUntraced(function* (
           format: "text",
           ...(yield* ResultTerminal),
         },
-        hostEnv,
+        sourceEnv,
         redactionTokens,
         routerDefaultDomain: yield* resolveRouterDefaultDomain,
       });
@@ -62,7 +62,7 @@ export const presentEventCommandResult = Effect.fnUntraced(function* (
         commandInput: input,
         value,
         exitCode,
-        hostEnv,
+        sourceEnv,
         redactionTokens,
       });
     case "tooling":

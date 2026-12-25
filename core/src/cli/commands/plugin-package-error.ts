@@ -9,11 +9,11 @@ export const redactPluginPackageError = Effect.fnUntraced(function* (
   output?: { readonly stderr: string; readonly stdout: string },
 ) {
   const redaction = yield* Effect.serviceOption(RedactionService);
-  const hostEnv = (yield* CliInvocation).env;
+  const sourceEnv = (yield* CliInvocation).env;
   const redactor =
     redaction._tag === "None"
-      ? createStandaloneRedactor("secrets", { hostEnv })
-      : yield* redaction.value.forProfile("secrets", { hostEnv });
+      ? createStandaloneRedactor("secrets", { sourceEnv })
+      : yield* redaction.value.forProfile("secrets", { sourceEnv });
   const parts =
     output === undefined
       ? error.detail === undefined

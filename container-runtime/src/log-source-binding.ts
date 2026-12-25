@@ -15,7 +15,7 @@ export type ResolveContainerHelper = (
 interface ProviderLogSourceOptions {
   readonly redactor?: Redactor;
   /** Explicit host env snapshot for log-file helper redaction. Never process.env. */
-  readonly hostEnv: Readonly<Record<string, string | undefined>>;
+  readonly sourceEnv: Readonly<Record<string, string | undefined>>;
   readonly providerId: string;
   readonly logFileAccess: LogFileAccess | undefined;
   /** The container platform; with `resolveHelper` it enables file sources without reading helper bytes. */
@@ -50,7 +50,7 @@ export const makeProviderLogSourceBinding = (options: ProviderLogSourceOptions) 
         api,
         container,
         resolveHelper: resolveHelper(helperTarget),
-        hostEnv: options.hostEnv,
+        sourceEnv: options.sourceEnv,
         ...(options.redactor === undefined ? {} : { redactor: options.redactor }),
       }),
     };

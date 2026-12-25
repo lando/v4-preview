@@ -195,7 +195,7 @@ export const buildDegradedCheck = Effect.fnUntraced(function* (
   cause?: unknown,
   refreshContext?: () => Effect.Effect<DoctorFinding["context"], never>,
 ): Effect.fn.Return<DoctorFinding, never> {
-  const { redactor } = yield* resolveSecretsRedactor({ hostEnv: (yield* CliInvocation).env });
+  const { redactor } = yield* resolveSecretsRedactor({ sourceEnv: (yield* CliInvocation).env });
   const serviceId = typeof baseContext.subsystemId === "string" ? baseContext.subsystemId : "unknown";
 
   if (fix && spec.recovery === "automatic" && runSetup !== undefined) {

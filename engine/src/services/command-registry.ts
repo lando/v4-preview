@@ -3,8 +3,9 @@ import { findAppRoot } from "@lando/landofile/discovery";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import { provenanceOf } from "@lando/landofile/provenance";
 import { getLandofileValueSource } from "@lando/landofile/validation";
-import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
+import { RedactionService, collectSecretEnvValues } from "@lando/redaction/service";
 import type { CommandAliasConflictError, CommandAliasTargetError } from "@lando/sdk/errors";
+import { createRedactor } from "@lando/sdk/secrets";
 import { CommandRegistry, LandofileService, PathsService, type RegisteredCommand } from "@lando/sdk/services";
 /**
  * `CommandRegistry` Live Layer.
@@ -120,8 +121,8 @@ export const layerWith = (
           const redaction = yield* Effect.serviceOption(RedactionService);
           const redactor =
             redaction._tag === "Some"
-              ? yield* redaction.value.forProfile("secrets", { hostEnv: env })
-              : createStandaloneRedactor("secrets", { hostEnv: env });
+              ? yield* redaction.value.forProfile("secrets", { sourceEnv: env })
+              : createRedactor("secrets", { values: collectSecretEnvValues(env) });
           const entries = compileInspectedAppCommands({
             landofile,
             provenance,

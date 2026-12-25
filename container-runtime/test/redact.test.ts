@@ -4,7 +4,7 @@ import { Effect } from "effect";
 
 import { redactDetails, redactString, runtimeDiagnosticContext, withApiReason } from "../src/redact.ts";
 
-const patternRedactor = createStandaloneRedactor("secrets", { hostEnv: {} });
+const patternRedactor = createStandaloneRedactor("secrets", { sourceEnv: {} });
 
 let fixtureRedaction = makeRedactionService();
 beforeEach(() => {

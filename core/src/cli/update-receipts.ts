@@ -82,7 +82,7 @@ export const surfaceDeferredUpdateReceipts = async (
       formatBugReport({
         ...failure,
         redactor,
-        hostEnv: env,
+        sourceEnv: env,
         context: { commandId: "meta:update", coldConfig },
         rendererMode: renderer.mode,
       }),

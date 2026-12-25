@@ -68,7 +68,7 @@ describe("combined command failures", () => {
           resultFormat: "text",
           command: "app:start",
           io,
-          hostEnv: {},
+          sourceEnv: {},
           extraRedactionTokens: ["private-rollback-token"],
           failureExitCode: (error) => (error === primary ? 7 : 9),
           setExitCode: (code) => exitCodes.push(code),

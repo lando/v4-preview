@@ -79,7 +79,7 @@ export const planTerminalFailure = <A, R, RE>(
         return Effect.succeed({ writes: interruptionFreshLine(options.io), exitCode });
       const message = formatBugReport({
         ...outcome,
-        ...(options.context && { hostEnv: options.context.env }),
+        ...(options.context && { sourceEnv: options.context.env }),
         context: { commandId: options.command ?? "cli:unknown", coldConfig: options.context?.coldConfig },
         rendererMode: "plain",
         redactor,

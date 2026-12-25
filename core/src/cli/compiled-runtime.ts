@@ -65,7 +65,7 @@ export const commandErrorMessage = (
     context,
     rendererMode,
     ...(redactor === undefined ? {} : { redactor }),
-    ...(invocation === undefined ? {} : { hostEnv: invocation.env }),
+    ...(invocation === undefined ? {} : { sourceEnv: invocation.env }),
     ...(usage ? { usage } : {}),
   });
 };

@@ -199,12 +199,12 @@ export const matchYaml = (
   if (blanks === 0) return undefined;
   const block = matchYamlBlockScalar(text, prefixStart, runStart, valueStart);
   if (block !== undefined) return block;
-  const quoted = readQuoted(text, valueStart, undefined, undefined, true);
+  const quoted = readQuoted(text, valueStart);
   let value: ClosedValue | undefined;
   if (quoted === undefined) {
     value = readYamlScalar(text, valueStart);
   } else if ("open" in quoted) {
-    return openQuotedConstruct(text, prefixStart, valueStart, true, true);
+    return openQuotedConstruct(text, prefixStart, valueStart, true);
   } else {
     value = quoted;
   }

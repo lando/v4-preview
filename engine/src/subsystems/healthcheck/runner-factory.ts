@@ -55,8 +55,9 @@ interface TimeoutContext {
 
 const resolveRedactor = Effect.gen(function* () {
   const redaction = yield* Effect.serviceOption(RedactionService);
-  if (redaction._tag === "None") return createStandaloneRedactor("secrets", { hostEnv: { ...process.env } });
-  return yield* redaction.value.forProfile("secrets", { hostEnv: { ...process.env } });
+  if (redaction._tag === "None")
+    return createStandaloneRedactor("secrets", { sourceEnv: { ...process.env } });
+  return yield* redaction.value.forProfile("secrets", { sourceEnv: { ...process.env } });
 });
 
 const makeAttempt = Effect.fnUntraced(function* <E extends { readonly message: string }>(

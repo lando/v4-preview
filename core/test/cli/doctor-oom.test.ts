@@ -11,7 +11,7 @@ import { makeDoctorReport } from "../../src/cli/commands/doctor-report.ts";
 import { renderDoctorReportAsNdjson } from "./doctor-report-fixture";
 
 const CONTEXT = { platform: "linux" as const };
-const REDACTOR = createStandaloneRedactor("secrets", { hostEnv: {} });
+const REDACTOR = createStandaloneRedactor("secrets", { sourceEnv: {} });
 
 const solutionText = (solutions: ReadonlyArray<{ readonly description: string }>): string =>
   solutions

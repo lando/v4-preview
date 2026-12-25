@@ -30,7 +30,7 @@ test("SQL host read diagnostics reach the CLI envelope with a redacted path", as
         command: "db:import",
         resultSchema: Schema.Struct({ path: Schema.String, digest: Schema.String }),
         extraRedactionTokens: [secret],
-        hostEnv: {},
+        sourceEnv: {},
         io,
         formatError: ({ error }) => String(error),
         setExitCode: (code) => {

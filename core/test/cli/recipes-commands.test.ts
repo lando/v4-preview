@@ -2,11 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { RedactionService, makeRedactionService } from "@lando/redaction/service";
-import { Effect } from "effect";
-import { metaRecipesValidateSpec } from "../../src/cli/command-specs/meta-recipes.ts";
-import type { RecipesValidateResult } from "../../src/cli/commands/recipes.ts";
-import { renderBuiltInHumanResult } from "../../src/cli/human-result-render.ts";
 import { type RunResult, runSource } from "./subprocess-support.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
@@ -342,56 +337,4 @@ describe("recipe verb forms share JSON command identity", () => {
       }
     }
   }, 60_000);
-});
-
-describe("meta:recipes:validate answer labels", () => {
-  test("masks an answer before quoting it, so the lines after a secret stay", async () => {
-    // Given
-    const value: RecipesValidateResult = {
-      valid: false,
-      id: "shop",
-      source: "shop",
-      prompts: 1,
-      files: 0,
-      lint: { status: "not-checked" },
-      variants: [
-        {
-          status: "blocked",
-          answers: { script: "export API_TOKEN=abc123\nnpm run seed\n", key: 'known"value', port: 8080 },
-          stage: "encode",
-        },
-      ],
-      fixedOptions: [],
-      truncated: false,
-      initializable: true,
-      readiness: "ready",
-      conflicts: [],
-      missingAnswers: [],
-      historyEligible: true,
-    };
-    // When
-    const write = await Effect.runPromise(
-      renderBuiltInHumanResult({
-        value,
-        resultSchema: metaRecipesValidateSpec.resultSchema,
-        render: (result, ctx) => metaRecipesValidateSpec.render?.(result, undefined, ctx),
-        renderContext: {
-          mode: "plain",
-          format: "text",
-          columns: undefined,
-          isTTY: false,
-          colorMode: "never",
-        },
-        hostEnv: {},
-        redactionTokens: ['known"value'],
-      }).pipe(Effect.provideService(RedactionService, makeRedactionService())),
-    );
-    // Then
-    expect(write).toMatchObject({
-      channel: "stdout",
-      text: expect.stringContaining(
-        String.raw`script="export API_TOKEN=[redacted]\nnpm run seed\n", key="[redacted]", port=8080: preparation blocked at encode.`,
-      ),
-    });
-  });
 });

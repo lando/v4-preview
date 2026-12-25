@@ -113,6 +113,39 @@ const hostSteps: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   },
 };
 
+/** Adds an app-local plugin whose command has a bug, so running it crashes. */
+const writeBuggyPlugin = Effect.fnUntraced(function* (context: ScenarioContext) {
+  const name = "@acme/lando-plugin-buggy";
+  const plugin = { name, version: "1.0.0" };
+  yield* write(
+    context,
+    ".lando/plugins/registry.json",
+    JSON.stringify({ [name]: { ...plugin, path: join(context.testDir, ".lando/plugins/buggy") } }),
+  );
+  yield* write(
+    context,
+    ".lando/plugins/buggy/package.json",
+    JSON.stringify({
+      landoPlugin: {
+        ...plugin,
+        api: 4,
+        entry: "index.ts",
+        contributes: { commands: [{ id: "buggy:notify", summary: "Send a notice." }] },
+      },
+    }),
+  );
+  yield* write(
+    context,
+    ".lando/plugins/buggy/index.ts",
+    `import { Effect, Schema } from "effect";
+export const commands = new Map([["buggy:notify", async () => ({
+  id: "buggy:notify", namespace: "buggy", bootstrap: "minimal", resultSchema: Schema.Void,
+  run: () => Effect.sync(() => { throw new TypeError("notice has no recipient"); }),
+})]]);
+`,
+  );
+});
+
 export const cases: readonly GuideCase[] = [
   {
     id: "new-host-event-needs-approval",
@@ -456,6 +489,54 @@ secrets:
         const text = yield* context.runCli("lando app:trust", { cwd });
         expect(text.stdout).toContain(`services.web.mounts[0]: ${mount}, outside the project`);
         expect(text.stdout).toContain(`secrets.token.file: ${secret}, outside the project`);
+      }),
+  },
+  {
+    id: "nested-command-crash-is-fatal",
+    reason: "A crash in a command that a post event runs must not shrink to a warning (#2584).",
+    tags: ["events"],
+    layer: "scenario",
+    timeout: 120000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const app = (event: string) => `name: event-crash
+services:
+  web:
+    type: compose
+    image: alpine
+events:
+  ${event}:
+    - lando: app:config
+    - lando: buggy:notify
+      ignoreError: true
+`;
+        yield* writeBuggyPlugin(context);
+        for (const [event, command, status] of [
+          ["post-start", "start", "running"],
+          ["post-stop", "stop", "stopped"],
+          ["post-stop", "restart", "stopped"],
+          ["post-stop", "rebuild --yes", "stopped"],
+          ["post-destroy", "destroy --yes", "stopped"],
+        ] as const) {
+          yield* write(context, ".lando.yml", app(event));
+          yield* context.runCli("lando app:trust --format=json");
+          const crashed = yield* context.runCli(`lando ${command} --format=json`);
+          expect(crashed.exitCode, `${command}\n${crashed.stdout}`).toBe(1);
+          const output = JSON.parse(crashed.stdout.trim().split("\n").at(-1) ?? "");
+          expect(output.envelope ?? output, command).toMatchObject({
+            ok: false,
+            error: {
+              _tag: "LandoInternalError",
+              context: { eventStep: `${event} step 2`, eventCommand: "buggy:notify" },
+            },
+          });
+          const info = yield* context.runCli("lando info --format=json");
+          expect(JSON.parse(info.stdout).result.services, command).toMatchObject([
+            { service: "web", status },
+          ]);
+        }
+        const list = yield* context.runCli("lando list --format=json");
+        expect(JSON.parse(list.stdout).result.apps).toEqual([]);
       }),
   },
 ];

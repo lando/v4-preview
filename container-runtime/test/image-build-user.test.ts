@@ -61,7 +61,7 @@ const buildWithInspection = (
       labels: { "dev.lando.test": "user" },
       ref: "lando-build-docker-web-privilege-key",
     },
-    { providerId, api: { request }, hostEnv: {} },
+    { providerId, api: { request }, sourceEnv: {} },
   );
 };
 
