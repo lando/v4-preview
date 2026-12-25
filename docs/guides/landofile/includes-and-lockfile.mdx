@@ -172,12 +172,12 @@ the merged config and in the plan, the same as one written in `.lando.yml`. A ba
 runs a tooling command that needs the value; `lando app:config` shows the
 reference as a typed descriptor and never reads a store. A tooling or event
 command can hold a reference in its text too. A profile can also declare top-level `secrets:`
-that a service reads as [files](../config/secret-stores.mdx#put-a-secret-in-a-file)
-or during its [image build](../config/secret-stores.mdx#use-a-secret-in-an-image-build).
+that a service reads as [files](../config/secret-files.mdx)
+or during its [image build](../config/build-secrets.mdx).
 A reference you write anywhere else, such as a `build.args` value or a
 `build.app` step, fails loading with `LandofileValidationError`, and the error
 says what to write instead; see
-[Where you still bind the secret yourself](../config/secret-stores.mdx#where-you-still-bind-the-secret-yourself).
+[Where Lando refuses a reference](../config/secrets-in-commands.mdx#where-lando-refuses-a-reference).
 
 No profile is loaded automatically. Opting in trusts its build and tooling
 commands, not just its environment values. Profiles must use `.yml` or `.yaml`;

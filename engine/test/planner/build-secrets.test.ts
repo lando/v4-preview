@@ -51,6 +51,26 @@ describe("build secrets in a plan", () => {
     }),
   );
 
+  test("take a reference where the build uses it", () =>
+    withApp(
+      built(`
+    - '\${secret:NPM_TOKEN}'
+    - source: '\${secret:op://team/npm/token}'
+      target: other-token`),
+      async ({ plan, lint }) => {
+        const defaults = { uid: 0, gid: 0, mode: 0o444 };
+        const from = (reference: string) => ({
+          kind: "value",
+          value: { _tag: "SecretRef", reference },
+        });
+        expect<unknown>(secretsOf(await plan(SUPPORTED), "web")).toEqual([
+          { ...defaults, name: "NPM_TOKEN", id: "NPM_TOKEN", source: from("NPM_TOKEN") },
+          { ...defaults, name: "other-token", id: "other-token", source: from("op://team/npm/token") },
+        ]);
+        expect((await lint(SUPPORTED)).violations).toEqual([]);
+      },
+    ));
+
   test.each([
     ["target: npm", { id: "npm" }],
     ["uid: 33", { uid: 33 }],
@@ -97,7 +117,36 @@ describe("build secrets in a plan", () => {
 });
 
 test.each([
-  { label: "an undeclared secret", grants: "[api_kye]", path: [0], advice: /top-level secrets/u },
+  {
+    label: "an undeclared secret",
+    grants: "[api_kye]",
+    path: [0],
+    advice: /top-level secrets.*'\$\{secret:api_kye\}'/u,
+  },
+  {
+    label: "a reference inside other text",
+    grants: "['user:${secret:API_KEY}']",
+    path: [0],
+    advice: /top-level secret.*content/u,
+  },
+  {
+    label: "a reference that is no id, without a target",
+    grants: "['${secret:op://team/npm/token}']",
+    path: [0],
+    advice: /target: npm-token/u,
+  },
+  {
+    label: "a store path in an entry that has its id",
+    grants: "[{source: 'op://vault/item/field', target: npm}]",
+    path: [0],
+    advice: /^Set source to '\$\{secret:op:\/\/vault\/item\/field\}' to read it from a secret store\.$/u,
+  },
+  {
+    label: "an inline and a named secret with one id",
+    grants: "[{source: dsn, target: API_KEY}, '${secret:API_KEY}']",
+    path: [1],
+    advice: /own target/u,
+  },
   {
     label: "two secrets with one id",
     grants: "[api_key, {source: dsn, target: api_key}]",

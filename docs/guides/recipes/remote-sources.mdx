@@ -506,7 +506,7 @@ Lando applies the base `config` first and then each matching variant in the orde
 
 ## Use a secret in a recipe command
 
-A recipe can write `${secret:NAME}` wherever the generated Landofile resolves it: at the [secret binding sites](../config/secret-stores.mdx#where-references-resolve), such as a service `environment` value or a tooling `env` value, and straight in the text of a tooling command, an event step, or a tooling var's `sh` command. Lando writes the reference into `.lando.yml` as is and substitutes the secret when the command runs; see [Use a secret in a command](../config/secret-stores.mdx#use-a-secret-in-a-command).
+A recipe can write `${secret:NAME}` wherever the generated Landofile resolves it: at the [secret binding sites](../config/secret-stores.mdx#where-references-resolve), such as a service `environment` value or a tooling `env` value, and straight in the text of a tooling command, an event step, or a tooling var's `sh` command. Lando writes the reference into `.lando.yml` as is and substitutes the secret when the command runs; see [Use a secret in a command](../config/secrets-in-commands.mdx).
 
 ```yaml
 id: deployer

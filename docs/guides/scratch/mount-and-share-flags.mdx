@@ -95,7 +95,7 @@ Isolation decides where the app mount and every mount with a relative source, su
 | `baked` on a fork | Not mounted. |
 | `cwd` | The directory you ran the command from, in every service. |
 
-A [secret](../config/secret-stores.mdx#put-a-secret-in-a-file) with a relative `file:` is read from the same place, except that a `baked` fork reads it from the source app.
+A [secret](../config/secret-files.mdx) with a relative `file:` is read from the same place, except that a `baked` fork reads it from the source app.
 
 Mounts with absolute sources pass through in every mode. Under `full` and recipe `baked`, a relative mount that leads outside the scratch's directory, for example `../shared` or a symlink pointing elsewhere, is not mounted. Lando warns with code `LANDO_SCRATCH_MOUNT_DROPPED`, and `--format=json` names the service and container path in the warning's `context.service` and `context.target`, with the fix in its `remediation`. Use an absolute source when a scratch really needs that directory.
 

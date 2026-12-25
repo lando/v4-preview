@@ -1,16 +1,16 @@
 import { Effect, Predicate, Schema, SchemaTransformation } from "effect";
 
 import { ArtifactBuildScript, BuildScript } from "./artifacts.ts";
-import { BuildSecretEntry, composeGrantInput } from "./compose-grants.ts";
+import { BuildSecretEntry, secretGrantInput } from "./compose-grants.ts";
 import { executionSiteKey } from "./execution-site.ts";
 import { indexedPropertyNameCheck, propertyNameCheckedRecord } from "./property-name-check.ts";
 
 const anti = Schema.optionalKey(Schema.Never);
 
 const secretsField = Schema.optionalKey(
-  composeGrantInput(
+  secretGrantInput(
     BuildSecretEntry,
-    "Secrets the image build can read, as names of top-level secrets or long entries. A Dockerfile reads one with RUN --mount=type=secret,id=<name>, and a build.artifact step reads it from /run/secrets/<name>. The value stays out of the image and its history. Changing where a secret comes from rebuilds the image; changing only its value does not.",
+    "Secrets the image build can read, as secret store references such as ${secret:NAME}, names of top-level secrets, or long entries. A Dockerfile reads one with RUN --mount=type=secret,id=<name>, and a build.artifact step reads it from /run/secrets/<name>. The value stays out of the image and its history. Changing where a secret comes from rebuilds the image; changing only its value does not.",
   ),
 );
 

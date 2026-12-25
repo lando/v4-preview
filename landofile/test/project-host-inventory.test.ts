@@ -288,8 +288,30 @@ describe("project host inventory", () => {
         unused: { file: "/other/unused" },
       },
       services: {
-        app: { secrets: ["inside", { source: "outside" }, "content", "variable", "undeclared"] },
-        builder: { build: { secrets: ["inside", "outside", "content"], artifact: "true" } },
+        app: {
+          secrets: [
+            "inside",
+            { source: "outside" },
+            "content",
+            "variable",
+            "undeclared",
+            "${secret:outside}",
+            "{{ secrets.outside }}",
+            "{{ env.SECRET_NAME }}",
+          ],
+        },
+        builder: {
+          build: {
+            secrets: [
+              "inside",
+              "outside",
+              "content",
+              { source: "${secret:op://team/npm/token}", target: "npm" },
+              { source: "{{ secrets['op://team/npm/token'] }}", target: "other" },
+            ],
+            artifact: "true",
+          },
+        },
       },
     });
     const items = inspect({
@@ -312,6 +334,7 @@ describe("project host inventory", () => {
     expect(items.map(({ kind, status, path }) => [kind, status, path])).toEqual([
       ["secret-file", "effective", ["services", "app", "secrets", 1]],
       ["secret-file", "unresolved", ["services", "app", "secrets", 4]],
+      ["secret-file", "unresolved", ["services", "app", "secrets", 7]],
       ["secret-file", "effective", ["services", "builder", "build", "secrets", 1]],
     ]);
     expect(items[0]?.related?.[0]?.source.path).toEqual(["secrets", "outside", "file"]);
