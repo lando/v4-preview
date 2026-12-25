@@ -9,6 +9,7 @@ import { DATABASE_FAMILY_ENV_KEYS } from "@lando/sdk/database-creds";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
+  type BoundText,
   type ComposeSecretConfig,
   type LandofileShape,
   type MountPlan,
@@ -16,12 +17,15 @@ import {
   SECRET_FILE_NAME_PATTERN,
   type SecretFilePlan,
   type SecretFileSource,
+  type SecretRef,
   type ServiceConfig,
   type ServicePlan,
   type ValidationIssuePath,
   validationIssue,
 } from "@lando/sdk/schema";
+import { parseSecretReference } from "@lando/sdk/secrets";
 import type { ServiceTypeResolution } from "@lando/sdk/services";
+import { Result } from "effect";
 import {
   type MountAuthoringContext,
   bindSource,
@@ -34,6 +38,11 @@ import { plannedContainerDestination } from "./storage.ts";
 export interface AuthoredSecretFile {
   readonly plan: SecretFilePlan;
   readonly path: ValidationIssuePath;
+}
+
+interface GrantedSecret {
+  readonly name: string;
+  readonly source: SecretFileSource;
 }
 
 export interface SecretIssue {
@@ -128,29 +137,95 @@ const permissions = (value: number | string | undefined): number | undefined => 
 
 type Grant = NonNullable<ServiceConfig["secrets"]>[number];
 
+const fileNameFrom = (text: string): string => {
+  const name = text.replace(/[^A-Za-z0-9_.-]+/gu, "-");
+  return /[A-Za-z0-9]/u.test(name) ? name : "secret";
+};
+
+/** A target for a reference that cannot be a file name. */
+const suggestedTarget = (id: string): string => {
+  const [path = id] = id.split("?");
+  return fileNameFrom(path.split("/").slice(-2).join("-"));
+};
+
+const hasLayout = ({ source, ...layout }: Grant): boolean => Object.keys(layout).length > 0;
+
 /**
- * The top-level secret a grant names. A grant whose definition is wrong yields nothing, because
- * `secretDefinitionIssues` reports it once at the definition.
+ * How to read `id` from a store in this grant, keeping the fields it already has; undefined when `id`
+ * is no valid reference.
+ */
+const inlineGrant = (id: string, grant: Grant): string | undefined => {
+  if (Result.isFailure(parseSecretReference(id))) return undefined;
+  const reference = `'\${secret:${id}}'`;
+  const target =
+    SECRET_FILE_NAME_PATTERN.test(id) || grant.target !== undefined ? undefined : suggestedTarget(id);
+  if (hasLayout(grant))
+    return `set source to ${reference}${target === undefined ? "" : ` and target to ${target}`}`;
+  return target === undefined
+    ? `write ${reference}`
+    : `write an entry with source: ${reference} and target: ${target}`;
+};
+
+/** A secret a grant reads from a store itself. Its name is the reference's id, or its target's file name. */
+const inlineSecret = (
+  service: string,
+  source: SecretRef | BoundText,
+  grant: Grant,
+  path: ValidationIssuePath,
+): GrantedSecret | SecretIssue => {
+  if (source._tag === "BoundText")
+    return {
+      path,
+      message: `Service ${service} mixes a secret reference with other text.`,
+      suggestion:
+        "Write one ${secret:...} reference and nothing else. For text around references, declare a top-level secret with that text as its content and list its name here.",
+    };
+  const { reference } = source;
+  if (SECRET_FILE_NAME_PATTERN.test(reference))
+    return { name: reference, source: { kind: "value", value: source } };
+  if (grant.target === undefined)
+    return {
+      path,
+      message: `Service ${service} uses secret reference ${reference}, which cannot be a file name.`,
+      suggestion: hasLayout(grant)
+        ? `Add target: ${suggestedTarget(reference)} to this entry, or another target.`
+        : `Give it a target: ${inlineGrant(reference, grant)}.`,
+    };
+  return { name: fileNameFrom(posix.basename(grant.target)), source: { kind: "value", value: source } };
+};
+
+/**
+ * The secret a grant asks for: the reference it holds, or the top-level secret it names. A grant whose
+ * definition is wrong yields nothing, because `secretDefinitionIssues` reports it once at the definition.
  */
 export const grantedSecret = (
   context: Pick<MountAuthoringContext, "appRoot" | "serviceName">,
   definitions: LandofileShape["secrets"],
-  { source: name }: Grant,
+  grant: Grant,
   path: ValidationIssuePath,
-): { readonly name: string; readonly source: SecretFileSource } | SecretIssue | undefined => {
+): GrantedSecret | SecretIssue | undefined => {
+  const { source: name } = grant;
   if (name === undefined)
     return {
       path,
       message: `Service ${context.serviceName} has a secret without a source.`,
-      suggestion: "Set source to the name of an entry under top-level secrets.",
+      suggestion:
+        "Set source to a ${secret:...} reference, or to the name of an entry under top-level secrets.",
     };
+  if (typeof name !== "string") return inlineSecret(context.serviceName, name, grant, path);
   const secret = Object.hasOwn(definitions ?? {}, name) ? definitions?.[name] : undefined;
-  if (secret === undefined)
+  if (secret === undefined) {
+    const inline = inlineGrant(name, grant);
+    const declare = `Declare ${name} under top-level secrets with content, file, or environment`;
     return {
       path,
       message: `Service ${context.serviceName} uses undeclared secret ${name}.`,
-      suggestion: `Declare ${name} under top-level secrets with content, file, or environment.`,
+      suggestion:
+        inline === undefined
+          ? `${declare}.`
+          : `${SECRET_FILE_NAME_PATTERN.test(name) ? `${declare}, or ${inline}` : `${inline.charAt(0).toUpperCase()}${inline.slice(1)}`} to read it from a secret store.`,
     };
+  }
   if (definitionIssues(name, secret).length > 0) return undefined;
   const source = planSource(secret, context.appRoot);
   return source === undefined ? undefined : { name, source };
@@ -302,7 +377,7 @@ export const coveredSecretFileError = (
     context,
     files.flatMap(({ plan, path }): readonly SecretIssue[] => {
       const { name, target } = plan;
-      const suggestion = `Leave the target out to use ${SECRET_FILES_DIRECTORY}/${name}, then point the program at that path with its own setting or environment variable.`;
+      const suggestion = `Set target to ${SECRET_FILES_DIRECTORY}/${name}, then point the program at that path with its own setting or environment variable.`;
       const covering = mounts.find((mount) => mount.type !== "tmpfs" && targetCovers(mount.target, target));
       if (covering !== undefined)
         return [

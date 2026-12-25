@@ -88,7 +88,7 @@ By default the bundled SSH-agent sidecar loads keys from the host `~/.ssh` direc
 
 To use your own agent instead (1Password, YubiKey, gpg-agent), set `sshAgent.sidecar: false` in the Landofile or global config. The host agent is forwarded through a per-app relay and signs on the host. See [Use your host SSH agent](../subsystems/ssh-host-agent.mdx).
 
-When a service must hold a key file itself, such as a deploy key for a tool that can't use an agent, deliver it as a [secret file](../config/secret-stores.mdx#put-a-secret-in-a-file). Set its `uid` and `gid` to the user that runs `ssh` and its `mode` to `0400`, because `ssh` refuses a private key other users can read. Then pass the path with `ssh -i`.
+When a service must hold a key file itself, such as a deploy key for a tool that can't use an agent, deliver it as a [secret file](../config/secret-files.mdx). Set its `uid` and `gid` to the user that runs `ssh` and its `mode` to `0400`, because `ssh` refuses a private key other users can read. Then pass the path with `ssh -i`.
 
 `lando ssh --sidecar` and `lando ssh --subsystem` are not supported.
 

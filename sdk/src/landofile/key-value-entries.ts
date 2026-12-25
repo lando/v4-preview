@@ -1,6 +1,6 @@
 import { Result } from "effect";
 import { parseLandofileValueEither } from "../expressions/parser.ts";
-import { eligibleBindingPath } from "./secret-binding-sites.ts";
+import { secretReferenceSite } from "./secret-binding-sites.ts";
 import { landofilePolicyPath } from "./variant-path.ts";
 
 type ConfigPath = readonly (string | number)[];
@@ -9,7 +9,7 @@ type ConfigPath = readonly (string | number)[];
 export const keyValueEntryPath = (authored: ConfigPath): boolean => {
   const path = landofilePolicyPath(authored);
   return (
-    eligibleBindingPath(path) ||
+    secretReferenceSite(path) === "binding" ||
     (path[0] === "services" && path[2] === "labels" && path.length === 4) ||
     (path[0] === "services" && path[2] === "build" && path[3] === "args" && path.length === 5)
   );

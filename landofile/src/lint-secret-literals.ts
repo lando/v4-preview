@@ -1,4 +1,4 @@
-import { eligibleBindingPath, isPlainRecord, landofilePolicyPath } from "@lando/sdk/landofile";
+import { isPlainRecord, landofilePolicyPath, secretReferenceSite } from "@lando/sdk/landofile";
 import { type ConfigLintViolation, LANDO_DOCS_URL, type ValidationIssuePath } from "@lando/sdk/schema";
 import {
   credentialTokenKind,
@@ -144,12 +144,12 @@ export const secretLiteralFiles = (
   }
   const context: Context = { publicValues, hosts: localHosts(composed), hostsComplete };
   return scanned.flatMap((source) => {
-    const literals = [...authoredNamedLiterals(source.document, eligibleBindingPath)].flatMap(
-      ({ path, name, value }) => {
-        const found = literalKind(landofilePolicyPath(path), name, value, context);
-        return found === undefined ? [] : [{ path, name, ...found }];
-      },
-    );
+    const literals = [
+      ...authoredNamedLiterals(source.document, (path) => secretReferenceSite(path) === "binding"),
+    ].flatMap(({ path, name, value }) => {
+      const found = literalKind(landofilePolicyPath(path), name, value, context);
+      return found === undefined ? [] : [{ path, name, ...found }];
+    });
     return literals.length === 0 ? [] : [{ source, committed: COMMITTED_LAYERS.has(source.layer), literals }];
   });
 };

@@ -1,0 +1,15 @@
+name: build-secrets-npm
+primary: app
+services:
+  app:
+    type: "node:22"
+    build:
+      secrets:
+        - npmrc
+      artifact:
+        - NPM_CONFIG_USERCONFIG=/run/secrets/npmrc npm install --global @acme/cli
+secrets:
+  npmrc:
+    content: |
+      @acme:registry=https://npm.example.com/
+      //npm.example.com/:_authToken=${secret:NPM_TOKEN}

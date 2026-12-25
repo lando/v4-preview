@@ -62,7 +62,9 @@ const permissions = {
 };
 
 export const SecretFilePlan = Schema.Struct({
-  name: secretName.annotate({ description: "Top-level secrets entry this file comes from." }),
+  name: secretName.annotate({
+    description: "Name of the top-level secrets entry or inline reference this file comes from.",
+  }),
   target: PortablePath.annotate({ description: "File path inside the container." }),
   ...permissions,
   source: SecretFileSource,
@@ -74,7 +76,9 @@ export const SecretFilePlan = Schema.Struct({
 export type SecretFilePlan = typeof SecretFilePlan.Type;
 
 export const BuildSecretPlan = Schema.Struct({
-  name: secretName.annotate({ description: "Top-level secrets entry this build secret comes from." }),
+  name: secretName.annotate({
+    description: "Name of the top-level secrets entry or inline reference this build secret comes from.",
+  }),
   id: secretName.annotate({
     description:
       "Id the image build reads it by, and its file name under /run/secrets in build.artifact steps.",
