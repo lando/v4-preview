@@ -934,6 +934,9 @@ test("renaming a definition changes nothing a config command shows, in any forma
     for (const { section, definitions, invalid } of namedDefinitions)
       for (const definition of definitions) {
         const shown = new Map<string, string>();
+        // A list where a service belongs has no field names to judge, so a secret-looking name masks it.
+        const misplaced = section[0] === "services" && Array.isArray(definition);
+        const baseline = misplaced ? names[0] : "web";
         for (const name of ["web", ...names]) {
           const record = section.reduceRight<unknown>((inner, key) => ({ [key]: inner }), {
             [name]: definition,
@@ -967,8 +970,9 @@ test("renaming a definition changes nothing a config command shows, in any forma
                 // Quoting and box widths follow the name's spelling, not the rule.
                 const normal = text.replaceAll(name, "NAME").replace(/["'\\[\]. ─]+/gu, " ");
                 const key = `${label} ${index}`;
-                if (name === "web") shown.set(key, normal);
-                else expect(normal, key).toBe(shown.get(key) ?? "");
+                if (misplaced && name !== "web") expect(text, key).not.toContain("plain");
+                if (name === baseline) shown.set(key, normal);
+                else if (name !== "web") expect(normal, key).toBe(shown.get(key) ?? "");
               }
             }
           }
