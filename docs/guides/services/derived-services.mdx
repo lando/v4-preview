@@ -72,7 +72,7 @@ Set `command` to a nonblank string for `sh -c`, as in the pipeline above, or a n
 
 When the source is a Lando service with `init` enabled, Lando [supervises the worker's command](./stop-cleanly.mdx#what-supervision-covers) the same way it supervises a command you set on the source.
 
-Keep `environment` and `build` on the source service. The worker uses the same working directory and environment, including secrets, but its `LANDO_SERVICE_NAME` is `worker`. It also gets the source's [secret files](../config/secret-stores.mdx#put-a-secret-in-a-file) at the same paths. It joins the same networks without taking the source's aliases, ports, routes or health checks. If Lando warns about a shared setting, fix it on the source service, even if you started only the worker.
+Keep `environment` and `build` on the source service. The worker uses the same working directory and environment, including secrets, but its `LANDO_SERVICE_NAME` is `worker`. It also gets the source's [secret files](../config/secret-files.mdx) at the same paths. It joins the same networks without taking the source's aliases, ports, routes or health checks. If Lando warns about a shared setting, fix it on the source service, even if you started only the worker.
 
 The worker inherits `user:` from the source. Without a user set on the source, the worker runs as the project user, or as the image's default user if Lando didn't map an account. With stock PHP and a mapped `www-data` account, the files the worker writes to the app mount belong to you on the host. See [Who owns your app files](./file-ownership.mdx).
 

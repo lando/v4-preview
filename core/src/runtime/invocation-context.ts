@@ -27,6 +27,8 @@ export interface CliInvocationContext {
   readonly coldConfig?: ColdConfigSnapshot;
   readonly cwd: string;
   readonly explicitlyTrustedProjectRoot?: string;
+  /** `--trust-project` approves the scratch fork this command starts, and saves nothing. */
+  readonly trustScratchFork?: true;
   readonly projectApprovalRootPin?: NonNullable<typeof ProjectApprovalRootPin.Service>;
   readonly observeProjectApprovalWrite?: ObserveProjectApprovalWrite;
   readonly reserveProjectApprovalPrompt?: () => boolean;

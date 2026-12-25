@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   dockerApiVersionUnavailable,
   negotiateDockerApiVersion,
@@ -89,4 +92,29 @@ describe("provider-docker isAvailable", () => {
       expect(error.remediation).toStartWith("Start Colima (`colima start`)");
     }
   });
+
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "an operation refused by the socket's permissions says how to get access",
+    async () => {
+      // Given a socket path this user may not open
+      const root = await mkdtemp(join(tmpdir(), "lando-docker-denied-"));
+      const dockerHost = join(root, "docker.sock");
+      try {
+        await writeFile(dockerHost, "", { mode: 0o000 });
+        const provider = await Effect.runPromise(
+          RuntimeProvider.pipe(Effect.provide(makeProviderLayer({ platform: "linux", env: {}, dockerHost }))),
+        );
+
+        // When
+        const error = await Effect.runPromise(Effect.flip(provider.getStatus));
+
+        // Then
+        expect(error.message).toContain("Permission denied");
+        expect(error.remediation).toContain("`docker` group");
+        expect(error.remediation).not.toContain("Start Docker");
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 });

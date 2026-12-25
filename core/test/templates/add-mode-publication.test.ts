@@ -72,7 +72,6 @@ async function setupWorkspace() {
           commandId: "apps:create",
           caller: "native-cli",
           ref: starter,
-          exportCheckpoint: false,
         });
         const acquired = yield* acquire(located, { cwd: project, home: base, describing: false });
         return yield* plan(acquired, {

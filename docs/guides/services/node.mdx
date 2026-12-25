@@ -675,7 +675,7 @@ expect(lastRun.stdout + lastRun.stderr).toMatch(/owns its toolchain through a cu
 
 ### Install from a private registry
 
-npm reads its registry settings and token from the file that `NPM_CONFIG_USERCONFIG` names. Give the service that file as a [secret file](../config/secret-stores.mdx#put-a-secret-in-a-file) and point npm at it. Add these two blocks to your Landofile, with your own registry in place of `npm.example.com`:
+npm reads its registry settings and token from the file that `NPM_CONFIG_USERCONFIG` names. Give the service that file as a [secret file](../config/secret-files.mdx) and point npm at it. Add these two blocks to your Landofile, with your own registry in place of `npm.example.com`:
 
 ```yaml
 secrets:
@@ -694,7 +694,7 @@ services:
 
 Export `LANDO_SECRET_NPM_TOKEN` on your host, then run `lando start`. `lando npm install`, a `build.app` step, and `:node-install-run` all read the file, and the token stays out of the service's environment. While the variable is set, npm ignores an `.npmrc` in the service home. Run `lando npm config get @acme:registry` to check that npm sees your registry.
 
-To install a private package while the image is built, see [Use a secret in an image build](../config/secret-stores.mdx#use-a-secret-in-an-image-build).
+To install a private package while the image is built, see [Use a secret in an image build](../config/build-secrets.mdx).
 
 ### Run a binary your project installed
 

@@ -90,7 +90,7 @@ The implementation must satisfy every item below; binary-shipping criteria remai
 - `apps:poweroff` destroys the scratches it finds after one approval, or keeps them with `--keep-scratch`; an unapproved run stops nothing, one that appears after the answer is kept, and keep flags compose. Scratch ids and user slugs are separate namespaces keyed by `AppRef.kind`; every consumer considers both kind and id.
 - Library scratch acquisition finalizes on scope close and remains steady-state under runtime reuse. The scratch contract suite covers copy, recipes, isolation, storage rewrite, routes, finalization, registry concurrency, and orphan GC.
 - Programmable execution remains opt-in and local-development-first: minimal host work needs no app/provider, borrowed apps survive closure, config-backed scratch retains its source, admission survives captured-context delegation, process outcomes remain truthful, and artifacts follow explicit lifetime ownership. Existing commands/hooks/budgets are unchanged (§22).
-- Templates run no host code, never overwrite a pre-existing file, undo a failed step from a private snapshot, and need consent keyed to a digest of what they run; recipes run nothing (§23, §8.8).
+- Templates run no host code, never overwrite, restore, or delete a pre-existing file, and need consent keyed to a digest of what they run; recipes run nothing (§23, §8.8).
 
 - Compatible stock Python services share one app-scoped environment; fresh consumers wait for requirements preparation, unchanged warm starts skip the job, and unchanged tracked inputs remain offline after stop/start. A failed first apply leaves the job logs available. Selected restart permits additive updates while an unselected sibling runs (§5.3, §6.5.1, §6.12.1, §6.15, §8.2, §13.1).
 

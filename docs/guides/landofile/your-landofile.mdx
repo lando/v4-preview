@@ -51,7 +51,7 @@ MySQL and Postgres already wait on their own probe. To wait on your app, set `re
 
 Use `appMount:` to configure the project mount. See [the app mount guide](../setup/file-sync-excludes.mdx) and the [app mount fields](../../reference/schemas/app-mount-input.mdx).
 
-For additional mounts, `mounts:` supports `bind`, `volume`, `tmpfs`, and `inline`, which [writes a small read-only file](../config/compose-service-block.mdx#write-a-small-file-in-the-landofile) from text in the Landofile. The [mount input reference](../../reference/schemas/mount-input.mdx) lists the authored fields. For a password, key, or token, use a [secret file](../config/secret-stores.mdx#put-a-secret-in-a-file) instead of a mount.
+For additional mounts, `mounts:` supports `bind`, `volume`, `tmpfs`, and `inline`, which [writes a small read-only file](../config/compose-service-block.mdx#write-a-small-file-in-the-landofile) from text in the Landofile. The [mount input reference](../../reference/schemas/mount-input.mdx) lists the authored fields. For a password, key, or token, use a [secret file](../config/secret-files.mdx) instead of a mount.
 
 Use `storage:` for named data or cache storage. A target path by itself gets a generated service-scoped store name, so two services that use the same target path get separate stores. The object form uses `store` and `target`, not `source` and `destination`. See the [storage input reference](../../reference/schemas/storage-input.mdx). It accepts `scope: global`, but Lando refuses it on a data store because it does not share data across apps. Use `kind: cache` with its own `key` for rebuildable data that every app may share, or a `mounts:` host bind for data that must survive and be shared; see [Share storage across apps](../cli/storage.mdx#share-storage-across-apps).
 
@@ -420,6 +420,8 @@ lando app:config --format=json
 A `.lando.*.ts` layer uses the same operations through helpers. Save this as `.lando.local.ts` next to the `.lando.yml` above and inspect the same merged result:
 
 A TypeScript Landofile runs code on your host, even when a command only reads configuration. Review the layer and its imports before you approve it. Run `lando app:trust` to save approval for this project. The command saves newly reviewed grants together after discovery succeeds. In a non-interactive invocation, `--trust-project` explicitly approves the reviewed configuration. Lando evaluates the reviewed module snapshot and asks for new approval when the TypeScript layer or its selected imports change. Use literal imports so Lando can capture the module graph. A graph that needs runtime module resolution is refused before evaluation. Use `lando app:trust --revoke` to remove the project's saved approval.
+
+Lando also asks before it mounts a folder, config file, or [secret file](../config/secret-files.mdx) from outside the project. A link counts too, even though it looks like an ordinary folder. The question, `lando app:trust`, and `lando app:config:lint` all name the real path the link leads to. Check it before you approve. If the link later points somewhere else, Lando asks again.
 
 An interactive command asks at most once. If it discovers additional host access after loading an approved TypeScript layer, Lando lists the additional locations for review before that access takes effect.
 
