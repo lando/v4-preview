@@ -298,15 +298,24 @@ check_destination() {
     [ ! -L "$record" ] || reject_destination
     [ -f "$record" ] || reject_destination
     [ -r "$record" ] || reject_destination
-    # Compare encoded paths, never evaluate file content as shell code.
+    # Compare encoded paths, never evaluate file content as shell code. The
+    # destination is owned when it matches the recorded executable whole, or
+    # the whole pending candidate an interrupted self-update published before
+    # refreshing the record; a digest from one paired with the size of the
+    # other proves nothing.
     RECORD_PATH=$(json_string "$destination") RECORD_SHA="\"$(file_digest "$destination")\"" \
       RECORD_SIZE=$(wc -c < "$destination" | tr -d '[:space:]') LC_ALL=C awk "$json_document_awk"'
       END {
         base = "/\"data\"/\"executable\""
+        pending = base "/\"pending\""
         if (types[""] != "{" || types["/\"data\""] != "{" || types[base] != "{" ||
-            values["/\"version\""] != "1" || values[base "/\"path\""] != ENVIRON["RECORD_PATH"] ||
-            values[base "/\"sha256\""] != ENVIRON["RECORD_SHA"] ||
-            values[base "/\"size\""] != ENVIRON["RECORD_SIZE"]) exit 1
+            values["/\"version\""] != "1" || values[base "/\"path\""] != ENVIRON["RECORD_PATH"]) exit 1
+        if (values[base "/\"sha256\""] == ENVIRON["RECORD_SHA"] &&
+            values[base "/\"size\""] == ENVIRON["RECORD_SIZE"]) exit 0
+        if (types[pending] == "{" &&
+            values[pending "/\"sha256\""] == ENVIRON["RECORD_SHA"] &&
+            values[pending "/\"size\""] == ENVIRON["RECORD_SIZE"]) exit 0
+        exit 1
       }
     ' "$record" || reject_destination
   }

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   CONFIG_LINT_RULES,
+  ConfigLintRule,
   ConfigLintViolation,
   ValidationIssue,
   getJsonSchemaWithDeprecations,
@@ -8,6 +9,10 @@ import {
 import { Result, Schema } from "effect";
 
 describe("config lint rule contracts", () => {
+  test("names a constant for every catalog rule and no others", () => {
+    expect((Object.values(ConfigLintRule) as string[]).sort()).toEqual(Object.keys(CONFIG_LINT_RULES).sort());
+  });
+
   for (const schema of [ConfigLintViolation, ValidationIssue]) {
     test.each([
       { rule: "landofile.nope", accepted: false },

@@ -1,6 +1,6 @@
 import { type ExpressionNode, type ExpressionTemplate, expressionScopeMembers } from "@lando/sdk/expressions";
 import { readsServiceUrl } from "@lando/sdk/landofile/execution-sites";
-import type { ParsedPendingSite, ToolingTaskShape } from "@lando/sdk/schema";
+import { ConfigLintRule, type ParsedPendingSite, type ToolingTaskShape } from "@lando/sdk/schema";
 
 export const dynamicToolingNames = (task: ToolingTaskShape): ReadonlySet<string> =>
   new Set(
@@ -31,7 +31,7 @@ export const dynamicToolingReferenceIssues = (
     )
     .map((site) => ({
       reason: "dynamic-var-reference",
-      rule: "landofile.tooling" as const,
+      rule: ConfigLintRule.LandofileTooling,
       path: site.path,
       source: site.source,
       message: "Dynamic tooling vars cannot be read by var definitions or task-level service, user, or dir.",
@@ -70,7 +70,7 @@ export const serviceUrlPlacementIssues = (sites: readonly ParsedPendingSite[]) =
     .filter((site) => placementPath(site.path) && readsDynamicToolingVar(site.template, names))
     .map((site) => ({
       reason: "service-url-placement",
-      rule: "landofile.tooling" as const,
+      rule: ConfigLintRule.LandofileTooling,
       path: site.path,
       source: site.source,
       message: "A var that reads a public route fact cannot choose a task or step's service, user, or dir.",

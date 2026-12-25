@@ -3,6 +3,7 @@ import type { LandofileFormConflictError, LandofileNotFoundError } from "@lando/
 import { LandofileLoadFailure, landofileLoadFailures } from "@lando/sdk/errors";
 import {
   type ConfigLintResult,
+  ConfigLintRule,
   type ConfigLintSkip,
   type ConfigLintViolation,
   type LoadScopedLandofile,
@@ -250,7 +251,10 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
         violations.push(
           attributeLintIssue(
             {
-              rule: `${role}.execution-target`,
+              rule:
+                role === "healthcheck"
+                  ? ConfigLintRule.HealthcheckExecutionTarget
+                  : ConfigLintRule.ReadinessExecutionTarget,
               severity: "error",
               path: ["services", name, role],
               message: invalid.message,
@@ -296,7 +300,7 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
       // A rejected Compose key or refused tooling key already has a located finding; a pathless copy only repeats it.
       const reportedRejection =
         (error._tag === "ComposeKeyRejectedError" &&
-          violations.some((violation) => violation.rule === "landofile.compose-rejection")) ||
+          violations.some((violation) => violation.rule === ConfigLintRule.LandofileComposeRejection)) ||
         isToolingRefusal(assembledValue, violations, error) ||
         deferredRefusals.some((refusal) => refusal.error === error);
       if (error._tag === "LandofileValidationError")
@@ -333,7 +337,7 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
   violations.push(...secretLiteralWarnings(literalFiles, states, dirname(file)));
   for (const { file, layer, reason, message, suggestion } of warnings)
     violations.push({
-      rule: "landofile.local-override-git",
+      rule: ConfigLintRule.LandofileLocalOverrideGit,
       reason,
       severity: "warning",
       path: [],
