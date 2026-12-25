@@ -157,7 +157,8 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
           authorizeHost: () => authorizeHost,
         }),
         register,
-        validate: (task) => validateToolingTargets(task, admitted.values, input.options.lookupKey),
+        validate: (task) =>
+          Effect.fromResult(validateToolingTargets(task, admitted.values, input.options.lookupKey)),
       },
       input.eventData,
     );

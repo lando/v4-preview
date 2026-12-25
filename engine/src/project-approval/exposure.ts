@@ -30,7 +30,7 @@ import {
 import { managedGlobalRootPin } from "./global-defaults.ts";
 import { lintApproval, reportApprovals } from "./masking.ts";
 import { rememberReviewedSecretFiles } from "./reviewed-secret-files.ts";
-import { ScratchForkApproval, reportAtSource } from "./scratch-fork.ts";
+import { CurrentScratchApproval, reportAtSource } from "./scratch-approval.ts";
 
 export { rememberScratchInfrastructureMounts } from "./scratch-infrastructure.ts";
 export { enrollTemplateProjectExposures, prepareTemplateProjectExposures } from "./template-exposure.ts";
@@ -63,7 +63,8 @@ const exposureGrants = Effect.fnUntraced(function* (root: string, items: readonl
 /** What the project exposes, as one request to approve it. */
 const exposureRequest = Effect.fnUntraced(function* (input: ExposureInput) {
   const appRoot = input.landofile.context.appRoot;
-  const { fork } = input;
+  const { scratch } = input;
+  const source = scratch?.source;
   const file = provenanceOf(input.landofile)?.landofilePath ?? join(appRoot, ".lando.yml");
   const rootItem = [{ kind: "project-root", file, path: [] }] as const;
   const root = yield* Effect.tryPromise({
@@ -80,13 +81,14 @@ const exposureRequest = Effect.fnUntraced(function* (input: ExposureInput) {
   const verifyProject = verifyDirectory(async () => {
     if ((await realpath(appRoot)) !== root) throw new Error("Project root changed");
     if (globalPin !== undefined) await verifyNativeProjectRootPin(globalPin, appRoot);
-    if (fork !== undefined) await verifyNativeProjectRootPin(fork.source.pin, fork.source.root);
+    if (source !== undefined) await verifyNativeProjectRootPin(source.pin, source.root);
     if (scratchOwner !== undefined) await verifyNativeProjectRootPin(scratchOwner.project, appRoot);
     else if (planRoot !== undefined && (await realpath(planRoot)) !== root)
       throw new Error("Plan root does not match the project");
   });
   const verifyManaged = verifyDirectory(async () => {
-    if (fork?.managed !== undefined) await verifyNativeProjectRootPin(fork.managed.pin, fork.managed.root);
+    if (scratch?.managed !== undefined)
+      await verifyNativeProjectRootPin(scratch.managed.pin, scratch.managed.root);
     if (scratchOwner !== undefined && planRoot !== undefined)
       return (await verifyNativeProjectRootPin(scratchOwner.owner, planRoot)).root;
     return root;
@@ -98,9 +100,9 @@ const exposureRequest = Effect.fnUntraced(function* (input: ExposureInput) {
     : scratchOwner === undefined
       ? verifyDirectory(() => realpath(planRoot))
       : verifyRoot;
-  if (globalPin !== undefined || fork !== undefined) yield* verifyRoot;
+  if (globalPin !== undefined || scratch !== undefined) yield* verifyRoot;
   // An app needs no approval for its own files, so its fork needs none for them either.
-  const roots = [...new Set([bindRoot, root, ...(fork === undefined ? [] : [fork.source.root])])];
+  const roots = [...new Set([bindRoot, root, ...(source === undefined ? [] : [source.root])])];
   const secretFiles =
     input.agent === undefined ? yield* collectSecretFileExposures(input, roots, file) : undefined;
   const items = [
@@ -113,10 +115,10 @@ const exposureRequest = Effect.fnUntraced(function* (input: ExposureInput) {
       rememberReviewedSecretFiles(input.plan, secretFiles.paths);
   };
   const request: ApprovalRequest = {
-    canonicalRoot: fork?.source.root ?? root,
+    canonicalRoot: source?.root ?? root,
     grants: yield* exposureGrants(root, items),
     verify: Effect.asVoid(verifyRoot),
-    rootPin: fork?.source.pin ?? globalPin,
+    rootPin: (source ?? scratch?.managed)?.pin ?? globalPin,
   };
   return { request, rememberSecretFiles };
 });
@@ -128,10 +130,10 @@ const approveExposures = Effect.fnUntraced(
     rememberSecretFiles();
     return request.grants;
   },
-  (approval, { fork }) =>
-    fork === undefined
+  (approval, { scratch }) =>
+    scratch === undefined
       ? approval
-      : approval.pipe(Effect.provideService(ScratchForkApproval, fork), reportAtSource(fork)),
+      : approval.pipe(Effect.provideService(CurrentScratchApproval, scratch), reportAtSource(scratch)),
 );
 
 /** `grants` are asked about together with what the project exposes. */
@@ -177,7 +179,7 @@ export const recheckProjectExposure = Effect.fnUntraced(function* (
       Effect.catchTag("LandofileValidationError", (error) =>
         Effect.fail(landofileInvalid(plan.root, file, error)),
       ),
-      reportAtSource(input.fork),
+      reportAtSource(input.scratch),
     );
     return;
   }

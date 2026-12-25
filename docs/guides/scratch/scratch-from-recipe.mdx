@@ -57,6 +57,20 @@ lando scratch:start --from ./tool-runner-ts --yes --detach --trust
 
 Without `--trust`, a start that can't ask (no terminal, `--yes`, or `--no-interactive`) fails with `ScratchAppError` before it creates a scratch. Its `cause` is a `RecipeTrustRequiredError` with `reason: "non-interactive"`, or `reason: "declined"` if you answered no, and the remediation tells you to pass `--trust`. A scratch started by an MCP tool or a Landofile event step fails with `reason: "caller-not-authorized"` instead: it can't grant trust with `--trust`, and Lando doesn't ask anyone on its behalf. See [Consent to run recipe.ts](../recipes/programmatic-recipe.mdx#consent-to-run-recipets). `lando run --from` accepts the same `--trust` flag (see [Run a command in a disposable scratch](./disposable-tool-runner.mdx#pick-a-recipe-and-service)). See [Write a programmatic recipe](../recipes/programmatic-recipe.mdx) for what Lando checks before it evaluates `recipe.ts`.
 
+## Approve what a recipe uses on your computer
+
+A recipe can mount a folder from outside the scratch app, read a secret file, or change container security settings. Lando lists each of these and asks before it starts the scratch app. When it can't ask, such as in a script, the start fails with `ScratchAppError`, caused by a `HostApprovalRequiredError` that shows the same list.
+
+Review the list, then pass `--trust-project`. For example, if `network-tools/` holds a recipe that gives its container the `NET_ADMIN` capability, run:
+
+```sh
+lando scratch:start --from ./network-tools --yes --detach --trust-project
+```
+
+The flag approves this one scratch app and nothing in your current directory. Lando saves neither the flag nor a yes to the question, so every start needs its own approval, and `lando app:trust` doesn't apply.
+
+`--trust` is separate: it only lets a local `recipe.ts` run. A `recipe.ts` that also uses your computer in one of these ways needs both flags. Forks can use the approval of their app instead; see [Fork an app that uses files outside its folder](./fork-existing-app.mdx#fork-an-app-that-uses-files-outside-its-folder).
+
 ## Inspect and destroy
 
 Replace `<id>` with the scratch id from the list. The final command destroys that
@@ -119,6 +133,15 @@ lando start
     <Step name="start-trusted-recipe-ts">
       <Run command="lando scratch:start --from ./tool-runner-ts --yes --detach --trust --format=json" />
       <Verify command="lando scratch:list --format=json" expect={{ stdout: { regex: "\"ref\":\\s*\"\\./tool-runner-ts\"" } }} />
+    </Step>
+    <Step name="refuse-unapproved-host-access">
+      <Run command="lando scratch:start --from ./network-tools --yes --detach --format=json" expectExit={1} />
+      <Verify errorTag="ScratchAppError" expect={{ regex: "\"_tag\":\\s*\"HostApprovalRequiredError\"" }} />
+      <Verify errorTag="ScratchAppError" expect={{ regex: "NET_ADMIN" }} />
+    </Step>
+    <Step name="start-approved-host-access">
+      <Run command="lando scratch:start --from ./network-tools --yes --detach --trust-project --format=json" />
+      <Verify command="lando scratch:list --format=json" expect={{ stdout: { regex: "\"ref\":\\s*\"\\./network-tools\"" } }} />
     </Step>
   </Scenario>
   <Scenario id="scratch-invalid-recipe" layer="scenario" render={false} reason="Regression for #4170: a recipe Lando found but can't use reports its own error">

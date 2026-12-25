@@ -13,6 +13,7 @@ import {
   effectiveToolingForPlan,
   toolingSourceResolverForPlan,
 } from "@lando/engine/planner/effective-tooling";
+import { readEventCommandInputs } from "@lando/engine/planner/event-command-inputs";
 import { projectFileSnapshotFor } from "@lando/engine/planner/project-file-snapshot";
 import { eventTargetWarnings } from "@lando/engine/planner/target-issues";
 import { toolingNameShadowWarnings } from "@lando/engine/planner/tooling-name-shadows";
@@ -208,7 +209,12 @@ export const refreshAppCache = Effect.fn("AppCacheRefresh.refresh")(function* (
   const inspection = yield* inspectBunShellScripts({ appRoot: plan.root });
   const io = inspection.problems.find((problem) => problem.io);
   if (io !== undefined) return yield* Effect.fail(io.error);
-  yield* publishCommandWarnings(eventTargetWarnings(plan, { landofile, manifests, scripts: inspection }));
+  const inputs = yield* readEventCommandInputs(
+    Object.values(plan.events ?? {}).flatMap((entries) => entries.map(({ step }) => step)),
+  );
+  yield* publishCommandWarnings(
+    eventTargetWarnings(plan, { landofile, manifests, scripts: inspection, inputs }),
+  );
   const redaction = yield* Effect.serviceOption(RedactionService);
   const planValues = yield* registerPlanRedaction(plan);
   const redactor = Option.isSome(redaction)
