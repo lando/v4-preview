@@ -16,7 +16,7 @@ import { authoringJsonContainer } from "./landofile-authoring-wire.ts";
 import { SchemaExtensionValueAnnotationId, directiveMember } from "./landofile-directive-codec.ts";
 import { isInertLandofileValue } from "./landofile-inert-fields.ts";
 import { isSecretReferenceSite } from "./secret-site-annotation.ts";
-import { SchemaUserNamedKeysAnnotationId, userNamedKeys } from "./user-named-keys.ts";
+import { SchemaUserNamedKeysAnnotationId } from "./user-named-keys.ts";
 
 export interface DeriveAuthoringOptions {
   readonly partial: boolean;
@@ -56,8 +56,11 @@ const union = (members: readonly AST.AST[], annotations?: Schema.Annotations.Ann
 const authoringAnnotations = (ast: AST.AST, partial: boolean): Schema.Annotations.Annotations | undefined => {
   const identifier = AST.resolveIdentifier(ast);
   // A checked record resolves to its check's annotations, which would lose what its keys are.
-  const names = ast.annotations?.[SchemaUserNamedKeysAnnotationId] === true ? userNamedKeys : undefined;
-  const annotations = names === undefined ? AST.resolve(ast) : { ...AST.resolve(ast), ...names };
+  const names = ast.annotations?.[SchemaUserNamedKeysAnnotationId];
+  const annotations =
+    names === undefined
+      ? AST.resolve(ast)
+      : { ...AST.resolve(ast), [SchemaUserNamedKeysAnnotationId]: names };
   if (annotations === undefined) return undefined;
   const authored = { ...annotations };
   // The strict runtime projection cannot represent fragment expressions or merge directives.

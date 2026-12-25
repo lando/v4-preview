@@ -16,7 +16,7 @@
  * consumer decides how long to suppress and when the bound ends it.
  */
 
-import { bearerTokenEnd, isBearerWord, looksLikeCredential } from "./secret-bearer.ts";
+import { bearerTokenEnd, isBearerWord } from "./secret-bearer.ts";
 import type { OpenSecretConstruct } from "./secret-constructs.ts";
 import {
   SENTINEL,
@@ -30,6 +30,7 @@ import {
   runsIntoSecret,
   singleQuotedEnd,
 } from "./secret-lexeme.ts";
+import { looksLikeCredential } from "./secret-value-mask.ts";
 
 const BACKSLASH = 92;
 const QUOTE_DOUBLE = 34;
@@ -82,7 +83,7 @@ export const startSecretContinuation = (
   if (construct.yamlBlockIndent !== undefined)
     return { kind: "yaml-block", keyIndent: construct.yamlBlockIndent, lineIndent: 0 };
   if (construct.quote === undefined)
-    return isBearerWord(text, construct.start) ? { kind: "bearer" } : undefined;
+    return isBearerWord(text.slice(construct.start), 0) ? { kind: "bearer" } : undefined;
   const escapeRun = countBackslashes(text, construct.valueStart);
   const mark = text.charCodeAt(construct.start);
   const suffix: ContinuationSuffix = construct.keepsValueQuoting

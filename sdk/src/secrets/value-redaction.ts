@@ -2,6 +2,7 @@ import { isWholeReference } from "./env-placeholder.ts";
 import { inlineMountContentMask } from "./inline-content.ts";
 import { isPublicDefaultCredential } from "./public-default-credentials.ts";
 import { REDACTED } from "./redactor.ts";
+import { isReadableTokenCount } from "./secret-code.ts";
 
 /**
  * Structural knowledge about a runtime value that a schema-backed caller can
@@ -80,6 +81,27 @@ const isProvenHarmless = (scope: ValueRedactionScope | undefined, value: unknown
     return false;
   }
 };
+
+/**
+ * True when a field's secret-looking name does not put its value under {@link redactSecretField}: the name counts
+ * tokens beside a count, or the user chose it to name something. Both walkers decide it here.
+ *
+ * With it, the rules for a number are, in order:
+ * 1. Under a secret-looking name without this exemption, or anywhere inside such a field, the number stays only
+ *    where the schema accepts a number and no free text. Anywhere else it is `[redacted]`.
+ * 2. Any other number is ordinary. Where the schema accepts free text it is text written without quotes, so it is
+ *    masked when its spelling is ({@link redactNumber}). Anywhere else it stays as written.
+ *
+ * A count whose spelling is masked, such as a registered number, has no exemption, so rule 1 judges it.
+ */
+export const isExemptSecretName = (
+  redactString: (text: string) => string,
+  key: string,
+  field: unknown,
+  parent: object,
+  scope: ValueRedactionScope | undefined,
+): boolean =>
+  isReadableTokenCount(key, field, redactString) || scope?.keyIsName?.(key, parent, field) === true;
 
 /** What the secret-named-field rule does with one value. */
 export type SecretFieldRedaction =
@@ -386,7 +408,7 @@ export const redactValueWith = (
           const fieldMode =
             mode === "secret" ||
             ((isSecretKey(key) || isSecretKey(outputKey)) &&
-              currentScope?.keyIsName?.(key, current, field) !== true)
+              !isExemptSecretName(redactString, key, field, current, currentScope))
               ? "secret"
               : "ordinary";
           output[outputKey] = visit(field, childScope, fieldMode);

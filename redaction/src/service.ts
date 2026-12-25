@@ -15,7 +15,6 @@ import { LONGEST_MATCHED_VALUE, cutLongValues, expandRedactionValues } from "./e
 import { collectHostSecretEnvValues, collectSecretEnvValues } from "./heuristic-values.ts";
 
 export {
-  DEFAULT_SECRET_ENV_PREFIX,
   collectHostSecretEnvValues,
   collectSecretEnvValues,
   collectSecretStructuralValues,

@@ -7,3 +7,9 @@ export const SchemaUserNamedKeysAnnotationId = "lando/schema/UserNamedKeys" as c
  * describe their values: variables, labels, options, and free-form settings.
  */
 export const userNamedKeys = { [SchemaUserNamedKeysAnnotationId]: true };
+
+/**
+ * Annotates a record of tooling flags or arguments. A name there describes the input's value, so it is judged as a
+ * field name unless it is one that only counts tokens (`isCountInputName`).
+ */
+export const inputNamedKeys = { [SchemaUserNamedKeysAnnotationId]: "inputs" };

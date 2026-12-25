@@ -6,7 +6,12 @@ import { collectSecretEnvValues, collectSecretStructuralValues } from "@lando/re
 import { maskedSelections, redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
 import { decodeLandofileSourceValue, encodeLandofileSourceValue } from "@lando/sdk/landofile";
 import { type ValidationIssuePath, parseConfigSelector, parseValidationIssuePath } from "@lando/sdk/schema";
-import { isSecretFieldName, isSecretStructuralName, isWholeReference } from "@lando/sdk/secrets";
+import {
+  isSecretFieldName,
+  isSecretStructuralName,
+  isTokenCountField,
+  isWholeReference,
+} from "@lando/sdk/secrets";
 import { Effect, Schema } from "effect";
 import type { LandoCommandSpec } from "../spec/command-spec";
 
@@ -38,9 +43,8 @@ const collectConfigValues = (
   const tokens: string[] = [];
   for (const [key, value] of Object.entries(result)) {
     const kept = typeof shown === "object" && shown !== null ? Reflect.get(shown, key) : undefined;
-    tokens.push(
-      ...collectConfigValues(value, [...path, key], sensitive || isSecretStructuralName(key), kept),
-    );
+    const isSecret = isSecretStructuralName(key) && !isTokenCountField(key, value);
+    tokens.push(...collectConfigValues(value, [...path, key], sensitive || isSecret, kept));
   }
   return tokens;
 };
@@ -83,7 +87,12 @@ export const configRedactionTokens = (result: unknown): readonly string[] => {
       collectConfigValues(
         "value" in result ? result.value : undefined,
         path,
-        path?.some((part) => typeof part === "string" && isSecretStructuralName(part)),
+        path?.some(
+          (part, index) =>
+            typeof part === "string" &&
+            isSecretStructuralName(part) &&
+            !(index === path.length - 1 && "value" in result && isTokenCountField(part, result.value)),
+        ),
       ),
     ),
   ];
@@ -147,16 +156,19 @@ export const maskNamedField = <A>(name: string, value: A): A => readMasked({ [na
 export const maskSelectionByName = <A extends object>(result: A): A => {
   const path = "key" in result ? result.key : "path" in result ? result.path : undefined;
   if (typeof path !== "string") return result;
-  const name =
-    parseConfigSelector(path)
-      ?.flatMap((segment) => (segment._tag === "Key" ? [segment.key] : []))
-      .find(isSecretFieldName) ?? "value";
+  const segments = parseConfigSelector(path) ?? [];
+  const index = segments.findIndex((segment) => segment._tag === "Key" && isSecretFieldName(segment.key));
+  const named = segments[index];
+  const name = named?._tag === "Key" ? named.key : "value";
+  // A number directly under `tokens` is a count, but one deeper inside it is not.
+  const isBelow = named !== undefined && index < segments.length - 1;
+  const mask = (value: unknown): unknown =>
+    isBelow ? readMasked({ [name]: [value] }, [name, 0]) : maskNamedField(name, value);
   const entries = Object.entries(result).map(([field, value]) => {
     if (field !== "value" && field !== "layers") return [field, value];
-    if (!("source" in result && result.source === "raw" && Array.isArray(value)))
-      return [field, maskNamedField(name, value)];
+    if (!("source" in result && result.source === "raw" && Array.isArray(value))) return [field, mask(value)];
     const layers = value.map((layer) =>
-      layer.document === undefined ? layer : { ...layer, document: maskNamedField(name, layer.document) },
+      layer.document === undefined ? layer : { ...layer, document: mask(layer.document) },
     );
     return [field, layers];
   });

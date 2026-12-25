@@ -30,6 +30,7 @@
 import {
   type Redactor,
   type ValueRedactionScope,
+  isCountInputName,
   isSecretFieldName,
   redactValueWith,
 } from "@lando/sdk/secrets";
@@ -56,7 +57,10 @@ export interface StructuralRedactionNode extends ValueRedactionScope {
   readonly element: (index: number, length: number) => StructuralRedactionNode | undefined;
   /** True when every live candidate declares `key` as a property signature. */
   readonly keyIsDeclared: (key: string, value: object) => boolean;
-  /** True when every live candidate is a record of user-chosen names and accepts a value like `field` there. */
+  /**
+   * True when every live candidate is a record that marks `key` as a name (`userNamedKeys`, `inputNamedKeys`) and
+   * accepts a value like `field` there.
+   */
   readonly keyIsName: (key: string, value: object, field: unknown) => boolean;
   /** True when some candidate accepts a value of this kind; an expression string proves nothing. */
   readonly accepts: (value: unknown) => boolean;
@@ -359,7 +363,10 @@ const makeNode = (
     const live = forObject(value);
     return (
       live.length > 0 &&
-      live.every((candidate) => candidate.annotations?.[SchemaUserNamedKeysAnnotationId] === true) &&
+      live.every((candidate) => {
+        const names = candidate.annotations?.[SchemaUserNamedKeysAnnotationId];
+        return names === true || (names === "inputs" && isCountInputName(key));
+      }) &&
       childEntry(key, value).child?.accepts(field) === true
     );
   };

@@ -142,7 +142,7 @@ describe("definitions under a secret-looking name", () => {
   test("a plan keeps a secret-looking service readable and masks its environment", () => {
     const plan = makeAppPlanFixture({
       services: {
-        "auth-token": makeServicePlanFixture({
+        [ServiceName.make("auth-token")]: makeServicePlanFixture({
           name: ServiceName.make("auth-token"),
           type: "node:22",
           environment: { DB_PASSWORD: "hunter2" },
@@ -397,6 +397,55 @@ describe("a number that spells a known secret", () => {
     ).toEqual({ count: 78_124_321, free: REDACTED });
     const authored = { port: 78_124_321 };
     expect(shown({ services: { web: authored } })).toEqual({ services: { web: authored } });
+  });
+});
+
+// Built from parts, because GitHub refuses a push that holds this format as a literal.
+const vendorToken = ["ghp", "Zq7Rk2Vx9Lm4Np8Ts3Wd6Yb1Hc5Jf0Ga7Ue2"].join("_");
+const countDocument = (name: string, count: unknown, shownSeed: unknown, token: string) => ({
+  services: {
+    [name]: {
+      image: `registry.example.com/${token}`,
+      command: `serve ${token}`,
+      environment: { MAX_TOKENS: count, ACCESS_TOKEN: shownSeed },
+      build: { context: ".", args: { LANDO_SECRET_SEED_TOKENS: shownSeed, max_tokens: count } },
+    },
+  },
+  tooling: {
+    [`reset-${name}`]: {
+      cmd: "seed",
+      flags: {
+        "max-tokens": { description: `How many ${token}`, default: count },
+        "token-limit": { default: "unlimited" },
+        "github-tokens": { description: token, default: shownSeed },
+        dbpassword: { default: shownSeed },
+      },
+    },
+  },
+});
+
+test.each([
+  ["no number", [], 128_000],
+  ["the count", ["128000"], REDACTED],
+])("a count under a user-chosen name with %s registered", (_label, values, count) => {
+  const known = createRedactor("secrets", { values });
+  for (const schema of [LandofileSourceTree, LandofileShape])
+    for (const name of ["auth-token", "web"])
+      expect(
+        redactValueWithPolicy(
+          known,
+          structuralRedaction(schema),
+          countDocument(name, 128_000, 64_000_001, vendorToken),
+        ),
+      ).toEqual(countDocument(name, count, REDACTED, REDACTED));
+});
+
+test("a flag that counts tokens shows no text the schema does not expect there", () => {
+  const flags = { "max-tokens": "hunter2", "token-count": { bogus: { password: "hunter2" } } };
+  expect(mask({ tooling: { a: { cmd: "seed", flags } } })).toEqual({
+    tooling: {
+      a: { cmd: "seed", flags: { "max-tokens": REDACTED, "token-count": { bogus: { password: REDACTED } } } },
+    },
   });
 });
 

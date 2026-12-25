@@ -4,7 +4,7 @@ import { mapFailureCause, projectToolingDiagnostic } from "@lando/sdk/command-re
 import { ToolingCompileError, ToolingExecError } from "@lando/sdk/errors";
 import type { ExpressionContext } from "@lando/sdk/expressions";
 import type { AppPlan, ToolingInputRevision, ToolingInvocationInput } from "@lando/sdk/schema";
-import { createRedactor, isSecretEnvName } from "@lando/sdk/secrets";
+import { createRedactor, isSecretInputName } from "@lando/sdk/secrets";
 import { numberText } from "@lando/sdk/yaml";
 import { Effect, Option } from "effect";
 import { toolingSourceResolverForPlan } from "../planner/effective-tooling.ts";
@@ -55,7 +55,8 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
   const redaction = yield* Effect.serviceOption(RedactionService);
   const register = Effect.fnUntraced(function* (name: string, value: unknown) {
     const definition = input.options.task.vars?.[name];
-    if (!(isSecretEnvName(name) || (typeof definition === "object" && definition.sensitive === true))) return;
+    if (!(isSecretInputName(name) || (typeof definition === "object" && definition.sensitive === true)))
+      return;
     if (
       (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") ||
       value === ""

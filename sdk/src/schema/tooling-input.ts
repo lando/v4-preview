@@ -2,6 +2,7 @@ import { Schema } from "effect";
 import { DeprecationNotice } from "./deprecation.ts";
 import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
 import { ToolingVarLiteral } from "./primitives.ts";
+import { inputNamedKeys } from "./user-named-keys.ts";
 
 // ==== Authored input declarations
 const PROMPT_DESCRIPTION =
@@ -74,10 +75,14 @@ export const ToolingArgShape = Schema.Struct({
 export type ToolingArgShape = typeof ToolingArgShape.Type;
 
 export const ToolingAuthoredInputFields = {
-  flags: Schema.optionalKey(Schema.Record(Schema.String, ToolingFlagShape)).annotateKey({
+  flags: Schema.optionalKey(
+    Schema.Record(Schema.String, ToolingFlagShape).annotate(inputNamedKeys),
+  ).annotateKey({
     description: "Named flags accepted by tooling.",
   }),
-  args: Schema.optionalKey(Schema.Record(Schema.String, ToolingArgShape)).annotateKey({
+  args: Schema.optionalKey(
+    Schema.Record(Schema.String, ToolingArgShape).annotate(inputNamedKeys),
+  ).annotateKey({
     description: "Named positional arguments accepted by tooling.",
   }),
   arguments: Schema.optionalKey(Schema.Literal(false)).annotateKey({

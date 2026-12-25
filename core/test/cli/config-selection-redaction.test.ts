@@ -719,6 +719,57 @@ test.each<{ readonly planted: string; readonly document: Record<string, unknown>
 });
 
 test.each([
+  { registered: [], count: 128_000 },
+  { registered: ["128000"], count: "[redacted]" },
+])(
+  "a count of tokens reads $count in every view and selection with $registered registered",
+  async (entry) => {
+    const { registered, count } = entry;
+    await withRoot(async (root) => {
+      const plain = { type: "node:22", environment: { TEAM: "ops" } };
+      await writeDocument(root, {
+        services: {
+          "auth-token": {
+            ...plain,
+            environment: { MAX_TOKENS: 128_000 },
+            build: { context: ".", args: { LANDO_SECRET_SEED_TOKENS: "64000001" } },
+          },
+        },
+        tooling: {
+          "reset-password": { cmd: "seed", flags: { "max-tokens": { default: 128_000 } } },
+          copy: "echo 64000001",
+        },
+      });
+      const service = makeRedactionService();
+      await Effect.runPromise(service.registerValues(registered));
+      const counts: ReadonlyArray<Path> = [
+        ["services", "auth-token", "environment", "MAX_TOKENS"],
+        ["tooling", "reset-password", "flags", "max-tokens", "default"],
+      ];
+      for (const read of reads) {
+        if (read.name.startsWith("meta:config")) continue;
+        const whole = await envelope(root, service, read.documentSpec ?? read.spec, read.document);
+        expect(JSON.stringify(whole), read.name).not.toContain("64000001");
+        for (const path of counts) {
+          expect(String(at(read.documentOf(whole), path)), read.name).toBe(String(count));
+          for (let length = 1; length <= path.length; length += 1) {
+            const input = read.select(formatValidationIssuePath(path.slice(0, length)));
+            const label = `${read.name} ${path.slice(0, length).join(".")}`;
+            const value = read.valueOf(await envelope(root, service, read.spec, input));
+            expect(String(at(value, path.slice(length))), label).toBe(String(count));
+            for (const text of await texts(root, service, read.spec, input)) {
+              expect(text, label).toContain(String(count));
+              expect(text, label).not.toContain("64000001");
+              if (count !== 128_000) expect(text, label).not.toContain("128000");
+            }
+          }
+        }
+      }
+    });
+  },
+);
+
+test.each([
   ["app:config:set", appConfigSetSpec],
   ["meta:global:config:set", metaGlobalConfigSetSpec],
 ])("%s hides the variables it wrote", async (_, spec) => {
@@ -846,7 +897,7 @@ test("renaming a definition changes nothing a config command shows, in any forma
     const service = makeRedactionService();
     for (const { section, definitions, invalid } of namedDefinitions)
       for (const definition of definitions) {
-        const shown = new Map<string, unknown>();
+        const shown = new Map<string, string>();
         for (const name of ["web", ...names]) {
           const record = section.reduceRight<unknown>((inner, key) => ({ [key]: inner }), {
             [name]: definition,
@@ -881,7 +932,7 @@ test("renaming a definition changes nothing a config command shows, in any forma
                 const normal = text.replaceAll(name, "NAME").replace(/["'\\[\]. ─]+/gu, " ");
                 const key = `${label} ${index}`;
                 if (name === "web") shown.set(key, normal);
-                else expect(normal, key).toBe(shown.get(key));
+                else expect(normal, key).toBe(shown.get(key) ?? "");
               }
             }
           }

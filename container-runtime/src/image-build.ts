@@ -1,7 +1,7 @@
 import { collectProxyUrls } from "@lando/redaction/plan-values";
 import { type ArtifactBuildError, ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
 import type { ServicePlan } from "@lando/sdk/schema";
-import { isSecretEnvName } from "@lando/sdk/secrets";
+import { isSecretEnvName, isTokenCountField } from "@lando/sdk/secrets";
 import type { ArtifactBuildRequest, ProviderArtifactRef, ResolvedBuildSecret } from "@lando/sdk/services";
 import { Effect } from "effect";
 
@@ -192,7 +192,9 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
   const secretValues = [
     ...secrets.redaction.substring,
     ...(artifact?.kind === "build" && artifact.args !== undefined
-      ? Object.entries(artifact.args).flatMap(([name, value]) => (isSecretEnvName(name) ? [value] : []))
+      ? Object.entries(artifact.args).flatMap(([name, value]) =>
+          isSecretEnvName(name) && !isTokenCountField(name, value) ? [value] : [],
+        )
       : []),
   ];
   const wholeTokenValues = secrets.redaction.wholeToken;

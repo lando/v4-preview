@@ -49,22 +49,31 @@ export const renderConfigPresentation = (
   ctx: RenderContext | undefined,
   redactionTokens: readonly string[],
 ): string => {
-  const redactor = createStandaloneRedactor("secrets", { redactionTokens });
+  const standalone = createStandaloneRedactor("secrets", { redactionTokens });
+  // The host's redactor knows the values registered while the command ran.
+  const redactString = (text: string) => {
+    const masked = standalone.redactString(text);
+    return ctx?.redact === undefined ? masked : ctx.redact(masked);
+  };
   const encoded = () =>
-    redactValueWithPolicy(redactor, structuralRedaction(schema), Schema.encodeUnknownSync(schema)(result));
-  const serialize = (document: ResultDocument) => document.serialize(encoded(), redactor.redactString);
-  if (typeof presented === "string") return redactor.redactString(presented);
+    redactValueWithPolicy(
+      { redactString },
+      structuralRedaction(schema),
+      Schema.encodeUnknownSync(schema)(result),
+    );
+  const serialize = (document: ResultDocument) => document.serialize(encoded(), redactString);
+  if (typeof presented === "string") return redactString(presented);
   if (presented._tag === "ResultDocument")
     return presented.doc === undefined
       ? serialize(presented)
-      : renderUiResult(presented.doc(encoded(), redactor.redactString), ctx, () => serialize(presented));
+      : renderUiResult(presented.doc(encoded(), redactString), ctx, () => serialize(presented));
   const { doc, plain } = presented;
   const plainText = () => {
     const text = typeof plain === "function" ? plain() : plain;
-    return typeof text === "object" ? serialize(text) : redactor.redactString(text ?? "");
+    return typeof text === "object" ? serialize(text) : redactString(text ?? "");
   };
   return renderUiResult(
-    redactUiDocument(doc, redactor.redactString),
+    redactUiDocument(doc, redactString),
     ctx,
     plain === undefined ? undefined : plainText,
   );
