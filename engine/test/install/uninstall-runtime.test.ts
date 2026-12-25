@@ -6,6 +6,7 @@ import { resolveManagedRuntimeDir } from "@lando/container-runtime/podman/manage
 import { makeLandoPaths } from "@lando/paths";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { Effect } from "effect";
+import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import { UninstallRelocatedStorageError } from "../../src/install/relocated-storage-refusal.ts";
 import { UninstallResourceCleanupError } from "../../src/install/uninstall-cleanup-error.ts";
 import { makePrepareUninstallCleanup } from "../../src/install/uninstall-discovery.ts";
@@ -243,7 +244,7 @@ test("a missing runtime tree is not prepared or spawned", async () => {
 test.skipIf(process.platform !== "linux")(
   "a missing runtime tree under default seams does not create a private runtime dir",
   async () => {
-    const root = mkdtempSync(join(tmpdir(), "lando-uninstall-missing-tree-"));
+    const root = makeProcessTestDir("lando-uninstall-missing-tree-");
     const userDataRoot = join(root, "data");
     mkdirSync(userDataRoot, { recursive: true });
     const runtimeDir = makeLandoPaths({ userDataRoot }).runtimeDir;
@@ -272,7 +273,7 @@ test.skipIf(process.platform !== "linux")(
 );
 
 test("cleanup passes prepared XDG_RUNTIME_DIR and injected host env to every managed spawn", async () => {
-  const root = mkdtempSync(join(tmpdir(), "lando-uninstall-seams-"));
+  const root = makeProcessTestDir("lando-uninstall-seams-");
   const userDataRoot = join(root, "data");
   const userCacheRoot = join(root, "cache");
   const runtimeDir = makeLandoPaths({ userDataRoot }).runtimeDir;
@@ -321,7 +322,7 @@ test("cleanup passes prepared XDG_RUNTIME_DIR and injected host env to every man
 test.each(["reused", "replaced", "verified"] as const)(
   "requires a root-owned receipt and a live VM match before using lando-root: %s",
   async (scenario) => {
-    const root = mkdtempSync(join(tmpdir(), "lando-uninstall-vm-"));
+    const root = makeProcessTestDir("lando-uninstall-vm-");
     const state = join(root, "providers", "provider-lando");
     mkdirSync(state, { recursive: true });
     writeFileSync(

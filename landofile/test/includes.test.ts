@@ -6,6 +6,7 @@ import { isAbsolute, join } from "node:path";
 import { type LandofileShape, ServiceName } from "@lando/sdk/schema";
 import type { GitTransport } from "@lando/source-acquisition";
 import { Effect } from "effect";
+import { makeProcessTestDir } from "../../scripts/test-preload-teardown.ts";
 import type { ResolveIncludesError } from "../src/includes.ts";
 import {
   authoredRecipe,
@@ -633,7 +634,7 @@ describe("resolveLandofileIncludes", () => {
   });
 
   test("rejects local includes outside the app root", async () => {
-    const outside = join(await mkdtemp(join(tmpdir(), "lando-outside-")), "fragment.yml");
+    const outside = join(makeProcessTestDir("lando-outside-"), "fragment.yml");
     await writeFile(outside, "services:\n  web:\n    type: node\n", "utf8");
 
     const error = await Effect.runPromise(

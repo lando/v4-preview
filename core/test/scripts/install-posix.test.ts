@@ -1,27 +1,17 @@
 // allow: SIZE_OK — installer scenarios share this exclusive two-file workstream; fixtures stay local.
 
 import { describe, expect, test } from "bun:test";
-import {
-  chmod,
-  lstat,
-  mkdir,
-  mkdtemp,
-  readFile,
-  readdir,
-  readlink,
-  symlink,
-  writeFile,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, lstat, mkdir, readFile, readdir, readlink, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { Effect } from "effect";
+import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
 const installerPath = resolve(repoRoot, "scripts/install.sh");
 
 const fileUrl = (path: string): string => `file://${path}`;
 
-const makeTempRoot = (): Promise<string> => mkdtemp(join(tmpdir(), "lando-install-posix-"));
+const makeTempRoot = (): string => makeProcessTestDir("lando-install-posix-");
 
 const writeExecutable = async (path: string, content: string): Promise<void> => {
   await writeFile(path, content);
@@ -116,7 +106,7 @@ const runInstaller = async (
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> => {
   const proc = Bun.spawn(["sh", installerPath], {
     cwd: repoRoot,
-    env: { ...hostEnvWithoutLandoRoots(), HOME: await makeTempRoot(), ...env },
+    env: { ...hostEnvWithoutLandoRoots(), HOME: makeTempRoot(), ...env },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -131,7 +121,7 @@ const runInstaller = async (
 describe("scripts/install.sh", () => {
   test.each(["install", "a b$c;d'e\\\"f"])("records an atomic lando install in %s", async (directory) => {
     // Given a verified release and an isolated destination.
-    const root = await makeTempRoot();
+    const root = makeTempRoot();
     const fixture = await createReleaseFixture(root);
     const { gpgPath, logPath } = await createFakeGpg(root);
     const installDir = join(root, directory);
@@ -178,7 +168,7 @@ describe("scripts/install.sh", () => {
 
   /** Installs once, then gives the record `shellProfiles` the way `lando setup` rewrites it. */
   const installWithRecordedProfiles = async (shellProfiles: unknown) => {
-    const root = await makeTempRoot();
+    const root = makeTempRoot();
     const fixture = await createReleaseFixture(root);
     const { gpgPath, logPath } = await createFakeGpg(root);
     const env = {
@@ -245,7 +235,7 @@ describe("scripts/install.sh", () => {
 
   test.each(["regular", "symlink"])("preserves preinstalled Lando 3 %s", async (kind) => {
     // Given a hostile Lando 3 executable.
-    const root = await makeTempRoot();
+    const root = makeTempRoot();
     const fixture = await createReleaseFixture(root);
     const { gpgPath, logPath } = await createFakeGpg(root);
     const installDir = join(root, "bin");
@@ -292,7 +282,7 @@ describe("scripts/install.sh", () => {
     "wrong-path",
   ])("bounds replacement when destination is %s", async (kind) => {
     // Given a destination with independently seeded ownership evidence.
-    const root = await makeTempRoot();
+    const root = makeTempRoot();
     const fixture = await createReleaseFixture(root);
     const { gpgPath, logPath } = await createFakeGpg(root);
     const installDir = join(root, "bin");
@@ -372,7 +362,7 @@ describe("scripts/install.sh", () => {
     expect(await readdir(installDir)).toEqual(["lando"]);
   });
   test("verifies SHA256SUMS.asc with the vendored GPG trust root", async () => {
-    const root = await makeTempRoot();
+    const root = makeTempRoot();
     const fixture = await createReleaseFixture(root, "stable", { manifestSignatureStyle: "cosign" });
     const { gpgPath, logPath } = await createFakeGpg(root);
     const installDir = join(root, "install");
@@ -396,7 +386,7 @@ describe("scripts/install.sh", () => {
   });
 
   test("keeps GPG verification for manifests that explicitly point at an armored signature", async () => {
-    const root = await makeTempRoot();
+    const root = makeTempRoot();
     const fixture = await createReleaseFixture(root, "stable", { manifestSignatureStyle: "gpg" });
     const { gpgPath, logPath } = await createFakeGpg(root);
     const installDir = join(root, "install");
@@ -421,7 +411,7 @@ describe("scripts/install.sh", () => {
   });
 
   test("fails closed when the vendored GPG trust root is missing", async () => {
-    const root = await makeTempRoot();
+    const root = makeTempRoot();
     const fixture = await createReleaseFixture(root, "stable", { manifestSignatureStyle: "gpg" });
     const { gpgPath, logPath } = await createFakeGpg(root);
     const installDir = join(root, "install");
@@ -444,7 +434,7 @@ describe("scripts/install.sh", () => {
   });
 
   test("matches SHA256SUMS entries that use release-style ./dist/ path prefixes", async () => {
-    const root = await makeTempRoot();
+    const root = makeTempRoot();
     const fixture = await createReleaseFixture(root, "stable", { sumsPathStyle: "release" });
     const { gpgPath, logPath } = await createFakeGpg(root);
     const installDir = join(root, "install");
@@ -465,7 +455,7 @@ describe("scripts/install.sh", () => {
   });
 
   test("installs the verified linux-x64 binary into LANDO_INSTALL_DIR", async () => {
-    const root = await makeTempRoot();
+    const root = makeTempRoot();
     const fixture = await createReleaseFixture(root);
     const { gpgPath, logPath } = await createFakeGpg(root);
     const installDir = join(root, "install dir with spaces");
@@ -490,7 +480,7 @@ describe("scripts/install.sh", () => {
   });
 
   test("prints the shellenv command that puts lando on PATH", async () => {
-    const root = await makeTempRoot();
+    const root = makeTempRoot();
     const fixture = await createReleaseFixture(root);
     const { gpgPath, logPath } = await createFakeGpg(root);
     const userDataRoot = join(root, "data root with spaces");
@@ -513,7 +503,7 @@ describe("scripts/install.sh", () => {
   });
 
   test("runs post-install setup when explicitly opted in", async () => {
-    const root = await makeTempRoot();
+    const root = makeTempRoot();
     const setupLog = join(root, "setup.log");
     const fixture = await createReleaseFixture(root, "stable", {
       binaryScript: '#!/bin/sh\nprintf "%s\\n" "$*" >> "$LANDO_SETUP_LOG"\nexit 0\n',
@@ -540,7 +530,7 @@ describe("scripts/install.sh", () => {
   });
 
   test("skips post-install setup in non-interactive mode", async () => {
-    const root = await makeTempRoot();
+    const root = makeTempRoot();
     const setupLog = join(root, "setup.log");
     const fixture = await createReleaseFixture(root, "stable", {
       binaryScript: '#!/bin/sh\nprintf "%s\\n" "$*" >> "$LANDO_SETUP_LOG"\nexit 0\n',
@@ -567,7 +557,7 @@ describe("scripts/install.sh", () => {
   });
 
   test("resolves stable, next, and dev manifests from the selected channel", async () => {
-    const root = await makeTempRoot();
+    const root = makeTempRoot();
     const fixtures = [];
     for (const channel of ["stable", "next", "dev"] as const) {
       fixtures.push(await createReleaseFixture(root, channel));
@@ -597,7 +587,7 @@ describe("scripts/install.sh", () => {
   });
 
   test("defaults to the configured user data bin directory when LANDO_INSTALL_DIR is unset", async () => {
-    const root = await makeTempRoot();
+    const root = makeTempRoot();
     const fixture = await createReleaseFixture(root);
     const { gpgPath, logPath } = await createFakeGpg(root);
     const userDataRoot = join(root, "custom data root");
@@ -620,7 +610,7 @@ describe("scripts/install.sh", () => {
   });
 
   test("ignores hostile Lando 3 config when install env overrides are unset", async () => {
-    const root = await makeTempRoot();
+    const root = makeTempRoot();
     const fixture = await createReleaseFixture(root);
     const { gpgPath, logPath } = await createFakeGpg(root);
     const confRoot = join(root, ".lando");
@@ -661,7 +651,7 @@ describe("scripts/install.sh", () => {
   });
 
   test("uses the CLI userDataRoot default on Darwin when config and install env are unset", async () => {
-    const root = await makeTempRoot();
+    const root = makeTempRoot();
     const fixture = await createReleaseFixture(root, "stable", { platform: "darwin-x64" });
     const { gpgPath, logPath } = await createFakeGpg(root);
 
@@ -683,7 +673,7 @@ describe("scripts/install.sh", () => {
   });
 
   test("ignores duplicate Lando 3 roots in favor of XDG data home", async () => {
-    const root = await makeTempRoot();
+    const root = makeTempRoot();
     const fixture = await createReleaseFixture(root);
     const { gpgPath, logPath } = await createFakeGpg(root);
     const confRoot = join(root, ".lando");
@@ -735,7 +725,7 @@ userDataRoot: ${finalRoot}
   });
 
   test("leaves non-string Lando 3 config and siblings untouched", async () => {
-    const root = await makeTempRoot();
+    const root = makeTempRoot();
     const fixture = await createReleaseFixture(root);
     const { gpgPath, logPath } = await createFakeGpg(root);
     const confRoot = join(root, ".lando");
@@ -780,7 +770,7 @@ userDataRoot: ${finalRoot}
   });
 
   test("maps Darwin x64 and verifies checksums with the portable shasum path", async () => {
-    const root = await makeTempRoot();
+    const root = makeTempRoot();
     const fixture = await createReleaseFixture(root, "stable", { platform: "darwin-x64" });
     const { gpgPath, logPath } = await createFakeGpg(root);
     const installDir = join(root, "install");
@@ -801,7 +791,7 @@ userDataRoot: ${finalRoot}
   });
 
   test("fails closed when signature verification fails", async () => {
-    const root = await makeTempRoot();
+    const root = makeTempRoot();
     const fixture = await createReleaseFixture(root);
     const gpgPath = join(root, "failing-gpg.sh");
     await writeExecutable(gpgPath, '#!/bin/sh\ncase "$*" in *"--import"*) exit 0 ;; *) exit 1 ;; esac\n');
@@ -822,7 +812,7 @@ userDataRoot: ${finalRoot}
   });
 
   test("fails closed when the downloaded binary does not match SHA256SUMS", async () => {
-    const root = await makeTempRoot();
+    const root = makeTempRoot();
     const fixture = await createReleaseFixture(root, "stable", { checksum: "0".repeat(64) });
     const { gpgPath, logPath } = await createFakeGpg(root);
     const installDir = join(root, "install");
@@ -843,7 +833,7 @@ userDataRoot: ${finalRoot}
   });
 
   test("rejects unsupported POSIX platform constraints before installing", async () => {
-    const root = await makeTempRoot();
+    const root = makeTempRoot();
     const fixture = await createReleaseFixture(root);
     const { gpgPath, logPath } = await createFakeGpg(root);
     const installDir = join(root, "install");

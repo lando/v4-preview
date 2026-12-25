@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, mkdtempDisposable, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtempDisposable, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -21,6 +21,7 @@ import {
 } from "@lando/sdk/schema";
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
+import { makeProcessTestDir } from "../../scripts/test-preload-teardown.ts";
 
 const providerId = ProviderId.make("docker");
 const appId = AppId.make("build-app");
@@ -87,7 +88,7 @@ const tarEntries = (archive: Uint8Array): readonly TarEntry[] => {
 };
 
 test("packBuildContext applies ordered dockerignore patterns and preserves tar metadata", async () => {
-  const root = await mkdtemp(join(tmpdir(), "lando-context-pack-"));
+  const root = makeProcessTestDir("lando-context-pack-");
   await mkdir(join(root, "dist"));
   await mkdir(join(root, "src"));
   await writeFile(join(root, ".dockerignore"), "# comment\ndist/\n!dist/keep.txt\n*.log\n");
@@ -117,7 +118,7 @@ test("packBuildContext applies ordered dockerignore patterns and preserves tar m
 
 test("packBuildContext retains a nested path beyond the name field", async () => {
   // Given
-  const root = await mkdtemp(join(tmpdir(), "lando-context-long-name-"));
+  const root = makeProcessTestDir("lando-context-long-name-");
   const folder = "a".repeat(70);
   const name = `${folder}/${"b".repeat(79)}`;
   await mkdir(join(root, folder));
@@ -320,7 +321,7 @@ test("buildContainerArtifact pins a resolved base digest in derived Dockerfiles"
 test("buildContainerArtifact redacts raw and encoded build args from provider errors", async () => {
   const rawSecret = "topsecret";
   const encodedSecret = encodeURIComponent(rawSecret);
-  const context = await mkdtemp(join(tmpdir(), "lando-context-error-"));
+  const context = makeProcessTestDir("lando-context-error-");
   await writeFile(join(context, "Dockerfile"), "FROM alpine\n");
   const error = new ProviderUnavailableError({
     providerId,
@@ -364,7 +365,7 @@ test("buildContainerArtifact redacts raw and encoded build args from provider er
 test("buildContainerArtifact keeps a build error readable when it contains an ordinary build arg", async () => {
   // Given
   const token = "npm-token-canary";
-  const context = await mkdtemp(join(tmpdir(), "lando-context-args-"));
+  const context = makeProcessTestDir("lando-context-args-");
   await writeFile(join(context, "Dockerfile"), "FROM alpine\n");
   const api = {
     request: () =>
@@ -411,7 +412,7 @@ test("buildContainerArtifact keeps a build error readable when it contains an or
 
 test("injects the inline Dockerfile into the packed context and preserves real context entries", async () => {
   // Given
-  const context = await mkdtemp(join(tmpdir(), "lando-context-inline-"));
+  const context = makeProcessTestDir("lando-context-inline-");
   await writeFile(join(context, "context-marker.txt"), "preserved\n");
   let requestBody: Uint8Array = new Uint8Array();
   const api = {
@@ -457,7 +458,7 @@ test("injects the inline Dockerfile into the packed context and preserves real c
 
 test("uses a root-owned inline Dockerfile when the context contains a .lando symlink", async () => {
   // Given
-  const context = await mkdtemp(join(tmpdir(), "lando-context-inline-symlink-"));
+  const context = makeProcessTestDir("lando-context-inline-symlink-");
   await symlink("outside", join(context, ".lando"));
   let requestBody: Uint8Array = new Uint8Array();
   let requestPath = "";
@@ -507,7 +508,7 @@ test("uses a root-owned inline Dockerfile when the context contains a .lando sym
 
 test("points the daemon dockerfile param at the Lando owned path", async () => {
   // Given
-  const context = await mkdtemp(join(tmpdir(), "lando-context-inline-path-"));
+  const context = makeProcessTestDir("lando-context-inline-path-");
   let requestPath = "";
   const api = {
     request: (request: ContainerBuildHttpRequest) => {
@@ -545,7 +546,7 @@ test("points the daemon dockerfile param at the Lando owned path", async () => {
 
 test("drops a colliding user entry at the Lando owned path", async () => {
   // Given
-  const context = await mkdtemp(join(tmpdir(), "lando-context-inline-collision-"));
+  const context = makeProcessTestDir("lando-context-inline-collision-");
   await writeFile(join(context, ".lando.Dockerfile.inline"), "FROM user-content");
   let requestBody: Uint8Array = new Uint8Array();
   const api = {
@@ -587,7 +588,7 @@ test("drops a colliding user entry at the Lando owned path", async () => {
 
 test("builds from the packed context unchanged when specInline is absent", async () => {
   // Given
-  const context = await mkdtemp(join(tmpdir(), "lando-context-file-spec-"));
+  const context = makeProcessTestDir("lando-context-file-spec-");
   await writeFile(join(context, "Containerfile"), "FROM alpine:3.20");
   await writeFile(join(context, "context-marker.txt"), "preserved\n");
   let capturedRequest: ContainerBuildHttpRequest | undefined;

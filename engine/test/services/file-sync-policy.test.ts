@@ -117,7 +117,7 @@ test("plans exact transport filtering while retaining nested includes and tmpfs"
     expect(result.fileSync[0]).toMatchObject({
       engineId: "alternative",
       session: {
-        excludes: ["secret.txt", "vendor", "memory", "vendor/subdir", ".git"],
+        excludes: ["secret.txt", "vendor", "/memory", "vendor/subdir", ".git"],
       },
     });
     const mounts = result.services[ServiceName.make("web")]?.mounts;
