@@ -46,7 +46,7 @@ export interface WindowsPublishedLifecycle {
   ) => Effect.Effect<void, ProviderError>;
   readonly occupiedPublishPorts?: RuntimeProviderShape["occupiedPublishPorts"];
   readonly matchingPublishPorts?: RuntimeProviderShape["matchingPublishPorts"];
-  /** Drops the port receipt of each container a teardown removed. */
+  /** Drops the port receipt of each container a teardown removed or found gone. */
   readonly forgetRemovedServices: (
     appId: string,
     containers: ReadonlyArray<ContainerBringDownReceipt>,
@@ -161,6 +161,11 @@ export const makeWindowsPublishedLifecycle = (
           ),
           hostPortOwners: recoveryHostOwners,
           deleteRule: recoveryDeleteRule,
+          containerExists: (containerId) =>
+            recoveryRequest({
+              method: "GET",
+              path: `/containers/${encodeURIComponent(containerId)}/json`,
+            }).pipe(Effect.map(({ status }) => status !== 404)),
           facts: Effect.fn("ProviderLando.publishedPortFacts")(function* (containerId) {
             const request = recoveryRequest;
             const containerResponse = yield* request({
@@ -259,9 +264,9 @@ export const makeWindowsPublishedLifecycle = (
       ? Effect.void
       : Effect.forEach(
           containers,
-          ({ action, containerId, service }) =>
-            action === "removed" && containerId !== undefined
-              ? publishedRecovery.forgetRemoved(appId, service, containerId)
+          ({ action, service }) =>
+            action === "removed" || action === "absent"
+              ? publishedRecovery.forgetRemoved(appId, service)
               : Effect.void,
           { discard: true },
         );
